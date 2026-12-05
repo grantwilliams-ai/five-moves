@@ -1,0 +1,9 @@
+# What a test run leaves inside the repository by default (see docs/TESTING.md).
+__pycache__/
+*.pyc
+# The kit's results: kit/results/ (kit/results-windows/ on Windows, or another --results folder here).
+kit/results/
+kit/results-*/
+# The runner's dry run: realmodel/dry-run/ by default, realmodel/dry-run-new/ as TESTING.md writes it.
+realmodel/dry-run/
+realmodel/dry-run-*/

@@ -82,7 +82,8 @@ def post(port, path="/v1/messages", method="POST", headers=None, payload=None):
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body if method == "POST" else None, method=method,
                                  headers=dict({"content-type": "application/json", "authorization": "Bearer what-claude-code-was-given", "x-api-key": "what-claude-code-was-given"}, **(headers or {})))
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        # Twelfth pass: straight to 127.0.0.1, never through a proxy the system may name (as the kit does).
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=20) as r:
             return r.status, r.read().decode("utf-8", "replace")[:300]
     except urllib.error.HTTPError as err:
         return err.code, err.read().decode("utf-8", "replace")[:300]

@@ -1,0 +1,4 @@
+# Every file arrives with the bytes that were tested, on every system: Git changes no line ends here,
+# whatever its own setting (Git for Windows turns LF into CRLF by default). The reading page's sample
+# pages are compared byte for byte, and the sample conversations are read line by line.
+* -text

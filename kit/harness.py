@@ -248,24 +248,58 @@ def base_env(case_dir, port, term="dumb"):
             "DISABLE_AUTOUPDATER": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_BUG_COMMAND": "1"})
 
 
+# Twelfth pass (A2): the kit asks its own stand-in on 127.0.0.1 with no proxy of any kind. (On a Mac, urllib
+# otherwise asks the system's network settings for a proxy, and a proxy set there could take even a
+# 127.0.0.1 request.)
+class StandinDidNotStart(RuntimeError):
+    """The kit's own stand-in did not answer; its text says why, try by try (kept whole in a kit fault)."""
+
+
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+STANDIN_WAIT = 20  # seconds one try waits for the stand-in to answer (a slower machine's first start)
+
+
 def start_standin(script_path, log_path, extra=()):
-    """Start the stand-in and confirm that this very server answers before Claude Code starts."""
-    for _ in range(5):
+    """Start the stand-in and confirm that this very server answers before Claude Code starts.
+    Twelfth pass (A2): if it does not, the fault says why, for each try: the stand-in's exit code and
+    the end of what it wrote to its error stream if it ended, or the last error of the /ready look if
+    it ran and was never reached."""
+    tries = []
+    for n in range(1, 6):
         port = free_port()
         ident = uuid.uuid4().hex
-        srv = subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.join(KIT, "fake_model.py"),
-                                str(port), script_path, log_path, ident, *extra], env=os_env())
-        for _ in range(50):
+        err_path = f"{log_path}.stand-in-errors-{n}.txt"
+        with open(err_path, "wb") as err:
+            srv = subprocess.Popen([sys.executable, "-I", "-X", "utf8", os.path.join(KIT, "fake_model.py"),
+                                    str(port), script_path, log_path, ident, *extra], env=os_env(), stderr=err)
+        last, began = "no answer yet", time.monotonic()
+        while time.monotonic() - began < STANDIN_WAIT:
             if srv.poll() is not None:
                 break
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/ready", timeout=0.5) as r:
+                with _DIRECT.open(f"http://127.0.0.1:{port}/ready", timeout=2) as r:
                     if json.load(r).get("ident") == ident:  # this very server, not another on a reused port
                         return srv, port
-            except Exception:
+                    last = "another server answered on that port"
+            except Exception as e:
+                last = f"{type(e).__name__}: {e}"
                 time.sleep(0.1)
-        srv.kill()
-    raise RuntimeError("the stand-in did not start")
+        code = srv.poll()
+        if code is None:
+            srv.kill()
+            try:
+                srv.wait(10)
+            except Exception:
+                pass
+            tries.append(f"try {n}: running, never reached at /ready in {STANDIN_WAIT} s (last: {last[:200]})")
+        else:
+            try:
+                with open(err_path, "rb") as f:
+                    said = f.read().decode("utf-8", "replace").strip()[-400:]
+            except OSError:
+                said = "(its error stream could not be read)"
+            tries.append(f"try {n}: ended with code {code}; it wrote: {said or '(nothing)'}")
+    raise StandinDidNotStart("the stand-in did not start. " + " | ".join(tries))
 
 
 class Launch:
@@ -548,7 +582,7 @@ class Case:
             elif c.get("note"):
                 print(f"      NOTE, not counted as a check: {c['what']}")
             elif not c["ok"]:
-                print(f"      MISSED: {c['what']}  (saw: {json.dumps(c['seen'])[:300]})")
+                print(f"      MISSED: {c['what']}  (saw: {json.dumps(c['seen'])[:4000 if 'the stand-in did not start' in str(c['seen']) else 300]})")
         sys.stdout.flush()
         return rec
 

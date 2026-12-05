@@ -973,6 +973,28 @@ ninth pass changed corners of the plugin, the kit and the runner. What the next 
 - The GitHub workflow files (`.github\workflows\`) are in the repository but have not run anywhere; this
   run does not use them.
 
+### What the eleventh pass's build showed on Windows (2026-12-05)
+
+On the laptop (15:03 to 17:13 EST, Python 3.13.7 and 3.10.11) and on GitHub's Windows Server 2022
+(Python 3.13.17): each 205 cases, 183 passed, 16 known limits, 5 not run there, 1 failed, I5 (below).
+T32, U37, U38, U39, A20 and A21 passed (on GitHub, T27 and U18 too). A report made on the laptop said "System: Windows",
+withheld nothing, and counted its 16 lines; a reading page made there read right, with no script and
+nothing fetched. On GitHub two offline tests and two reading tests also failed (A1, A4 and A5 below).
+
+### Changed in the twelfth pass (on Linux), and what the next run must show
+
+- **I5:** the Python in "py dir" is now a junction to the folder of the kit's own Python (a copied
+  `python.exe` alone did not start, and the plugin rightly passed it over on the Lenovo). The command the
+  plugin prints must name `...\py dir\python.exe`, quoted. If it does not, the case's JSON now holds what
+  the plugin's search tried and why (`/fm-status details`). After the case, "py dir" must be gone and the
+  Python it led to untouched.
+- **The kit's stand-in** is asked with no proxy, waits up to 20 seconds a try, and says why if it does
+  not start.
+- **The offline tests** hold in any time zone (three of them leaned on New York's) and on any drive
+  (the test world knew only C: as the top of a drive); 574 on Linux (two new: a session opened at `D:\`).
+- **`.gitattributes`:** a clone on Windows has the same bytes as here (no CRLF); the reading tests'
+  sample pages then match.
+
 ### The checklist written before those runs (kept as it was; the runs above covered it)
 
 **Python is found by the plugin itself.** Nothing on this page changes for the kit: every case still

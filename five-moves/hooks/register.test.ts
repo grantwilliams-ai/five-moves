@@ -5,6 +5,23 @@ import type { ReportFacts } from './register'
 import type { MarkIO, MarkSeen } from './register'
 import type { TestBody, TestOptions } from 'claude-code/testing'
 
+// Twelfth pass (A1): the words for a time depend on the zone of the computer the tests run on (the plugin
+// says local time with its zone's name, or UTC and says so). Worked out here from the machine's own zone,
+// with the same rule, so the test holds in any zone; 08:00 UTC on 15 Jan is "15 Jan, 03:00
+// (America/New_York time)" in New York and "15 Jan, 08:00 UTC" on a machine set to UTC.
+function localWordsForTest(at: string): string {
+  const d = new Date(at)
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (zone && !/^(Etc\/)?(UTC|GMT|Universal|Zulu)$/i.test(zone)) {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d)
+    const p = (k: string) => parts.find(x => x.type === k)?.value ?? ''
+    return `${p('day')} ${p('month')}, ${p('hour')}:${p('minute')} (${zone} time)`
+  }
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`
+}
+const forRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 // Every test gets a Python setting, as a person's settings or the plugin's own search would give
 // it (v1.22 second pass: a full path, which the made-up computer below has); a test may name another.
 const test = (name: string, ...rest: [TestBody] | [TestOptions, TestBody]) => {
@@ -347,7 +364,9 @@ function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unread
     const real = landsOn(e.path)
     const isLink = real !== e.path
     if (pythonAt(real) || pythonAt(e.path)) return { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink, ...(e.resolve ? { realPath: real } : {}) } }
-    if (['/', 'C:\\', '/ws', '/home/u', '/home/u/proj', '/cfg', 'C:\\Users\\u', 'C:\\Users\\u\\proj', ...(faults.dirs ?? [])].includes(e.path) && !(faults.gone ?? []).includes(e.path) || Object.values(faults.links ?? {}).includes(e.path) || Object.keys(faults.links ?? {}).includes(e.path))
+    // Twelfth pass (A5): the top of any drive is a folder of this made-up computer, not only C: (on GitHub's
+    // Windows machine the tests run on drive D, and "/" arrives there as D:\).
+    if ((/^[A-Za-z]:\\$/.test(e.path) || ['/', 'C:\\', '/ws', '/home/u', '/home/u/proj', '/cfg', 'C:\\Users\\u', 'C:\\Users\\u\\proj', ...(faults.dirs ?? [])].includes(e.path)) && !(faults.gone ?? []).includes(e.path) || Object.values(faults.links ?? {}).includes(e.path) || Object.keys(faults.links ?? {}).includes(e.path))
       return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink, ...(e.resolve ? { realPath: real } : {}) } }
     throw new Error(' failed: ENOENT')
   })
@@ -4641,7 +4660,7 @@ test('v1.21 item 14: /fm-status is short; the technical part is in /fm-status de
   world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'toolu_p1'), hold: { move: 'pause', at: '2026-12-03T10:00:00.000Z', toolUseId: 'toolu_p1', note: 'waiting on you' } }) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'))
   const short = await status($)
   expect(short.split('\n')).toEqual([
-    expect.stringMatching(/^this session is PAUSED, since 3 Dec, \d\d:\d\d (\(.+ time\)|UTC), by the agent\.$/), // second pass (item 5): a time a person reads
+    `this session is PAUSED, since ${localWordsForTest('2026-12-03T10:00:00.000Z')}, by the agent.`, // second pass (item 5), in any zone since the twelfth pass (A1): a time a person reads
     'The agent\'s note: "waiting on you"',
     'To go on, type /fm-release by itself in the message box. To leave instead: /exit.',
     '(/fm-status details shows the technical part.)',
@@ -4859,7 +4878,7 @@ test('v1.21 second pass item 16: a release whose note could not be written into 
 test('v1.21 second pass item 17: a reopened session\'s copy is said as history, not as a check made now', async ($, on) => {
   world(on, { [STATE]: held('ACTIVE'), [COPY_STATUS]: copyOnFile(['toolu_a1']) })
   const said = await status($)
-  expect(said).toMatch(/Archive copy: last checked at 15 Jan, \d\d:\d\d (\(.+ time\)|UTC), in .*; not followed since the session was reopened\./) // fourth pass (item 13): the readable time in the short status
+  expect(said).toMatch(new RegExp(`Archive copy: last checked at ${forRegExp(localWordsForTest('2027-01-15T08:00:00.000Z'))}, in .*; not followed since the session was reopened\\.`)) // fourth pass (item 13): the readable time in the short status
   expect(said).not.toMatch(/saved and checked|bytes in/)
 })
 
@@ -5249,6 +5268,42 @@ plainTest122('v1.22 item 10: on Windows with no Python 3 at all, the plugin says
   await begin($, true, 'C:\\Users\\u\\proj')
   expect(configSets).toEqual([])
   expect(said(logs)).toBe('Five Moves needs Python 3 and found none it can use in the places it looked (the py launcher, python and python3 on the PATH, and the folders python.org installs to), so Claude Code refuses every prompt for now. Install Python 3 from python.org (3.10 or later), then start Claude Code again.')
+})
+// Twelfth pass (A5): a session opened at the top of another drive than the home folder (GitHub's Windows
+// machine: the work on D, the home on C). The top of D holds every path on D, and only those: a Python on
+// C is used; one on D is inside the session's folder and is passed over, never started.
+plainTest122('v1.22 twelfth pass A5: a session opened at D:\\ with the home on C: a Python on C is used', { options: {} }, async ($, on) => {
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { ...WIN_ENV, PATH: 'C:\\Python311' }, dirs: ['D:\\'],
+    pythons: { 'C:\\Python311\\python.exe': { base: 'C:\\Python311\\python.exe' } },
+  })
+  await begin($, true, 'D:\\')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: 'C:\\Python311\\python.exe' }])
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+plainTest122('v1.22 twelfth pass A5: a session opened at D:\\ with the home on C: a Python on D is inside it, passed over and never started', { options: {} }, async ($, on) => {
+  const { configSets, started } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { ...WIN_ENV, PATH: 'D:\\Python313;C:\\Python311' }, dirs: ['D:\\'],
+    pythons: { 'D:\\Python313\\python.exe': { base: 'D:\\Python313\\python.exe', marks: true }, 'C:\\Python311\\python.exe': { base: 'C:\\Python311\\python.exe' } },
+  })
+  await begin($, true, 'D:\\')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: 'C:\\Python311\\python.exe' }])
+  expect(started.filter(x => /^D:/i.test(x.argv[0] ?? ''))).toEqual([])
+})
+// Twelfth pass (A3, what I5 shows on Windows, here in the test world): a Python the person set that is gone,
+// and a real one in C:\\Program Files\\Python313 on the PATH: it is found, checked and accepted, and the
+// one step names it whole (as a setting here; as a command quoted for Windows from the marketplace).
+plainTest122('v1.22 twelfth pass A3: on Windows a set Python that is gone; one in C:\\Program Files is found and named in a quoted command', { options: { python: 'C:\\gone\\python.exe' } }, async ($, on) => {
+  const pf = 'C:\\Program Files\\Python313\\python.exe'
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { ...WIN_ENV, PATH: 'C:\\Windows;C:\\Program Files\\Python313' }, pythons: { [pf]: { base: pf } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([])
+  const text = said(logs)
+  expect(text).toMatch(/^The Python in Five Moves's settings \(C:\\gone\\python\.exe\) is not there/)
+  // Loaded here as a copy (--plugin-dir), the step is the setting; installed from the marketplace it is the
+  // command, quoted the same way for that path (configLine, as the plugin prints it).
+  expect(text).toContain(`setting to ${pf} (for a copy loaded with --plugin-dir`)
+  expect(configLine('five-moves@grantwilliams-ai', pf, true)).toBe(`claude plugin install five-moves@grantwilliams-ai --config "python=${pf}"`)
 })
 const STORE_ALIAS = 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe'
 const STORE_BASE = 'C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_3.12.2032.0_x64__qbz5n2kfra8p0\\python.exe'
@@ -5847,7 +5902,9 @@ test('v1.22 fifth pass B1: no Python passed: a saved and checked copy is "last s
   const shown = String((await $.command.run({ command: 'fm-status', args: '' } as never)).text)
   const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
   const denied = String((await $.tool.call(BASH)).deny)
-  expect(shown).toMatch(/Archive copy: last saved and checked at 15 Jan, 03:00 \(America\/New_York time\), in \/cfg\/five-moves\/archives\/\S+\. It can be checked again once the plugin's Python is put right\./)
+  const when = localWordsForTest('2027-01-15T08:00:00.000Z')
+  expect(when).toMatch(/^1[456] Jan, \d\d:\d\d (\(\S+ time\)|UTC)$/)
+  expect(shown).toMatch(new RegExp(`Archive copy: last saved and checked at ${forRegExp(when)}, in /cfg/five-moves/archives/\\S+\\. It can be checked again once the plugin's Python is put right\\.`))
   expect(shown).not.toMatch(/not known to match|NOT/)
   expect(det).toMatch(/Archive copy: last saved and checked at 2027-01-15T08:00:00\.000Z, 100 bytes in 1 file\(s\)/)
   expect(denied).toMatch(/Its Archive copy was last saved and checked at 2027-01-15T08:00:00\.000Z, in \/cfg\/five-moves\/archives\/\S+\. It can be checked again once the plugin's Python is put right\./)

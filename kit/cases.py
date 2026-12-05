@@ -78,7 +78,7 @@ class Made(dict):
 def kit_error(err):
     import traceback
     where = [f for f in traceback.extract_tb(err.__traceback__) if os.path.basename(f.filename) == "cases.py"]
-    return "%s%s" % (repr(err)[:300], " (kit/cases.py line %d)" % where[-1].lineno if where else "")
+    return "%s%s" % (repr(err)[:4000 if "the stand-in did not start" in str(err) else 300], " (kit/cases.py line %d)" % where[-1].lineno if where else "")
 
 
 @contextlib.contextmanager
@@ -6902,6 +6902,10 @@ def local_repository(c, plugin_dir):
     os.makedirs(work)
     shutil.copytree(os.path.join(KIT, "..", ".claude-plugin"), os.path.join(work, ".claude-plugin"))
     shutil.copytree(plugin_dir, os.path.join(work, "five-moves"), ignore=shutil.ignore_patterns("types", "*.test.ts"))
+    # Twelfth pass (A4): the repository's own .gitattributes too, so that on Windows the install fetches
+    # the plugin's files with the bytes they have here, as from the real repository.
+    if os.path.isfile(os.path.join(KIT, "..", ".gitattributes")):
+        shutil.copy2(os.path.join(KIT, "..", ".gitattributes"), os.path.join(work, ".gitattributes"))
     git("init", "-q", cwd=work)
     git("add", "-A", cwd=work)
     git("commit", "-qm", "release", cwd=work)
@@ -7489,31 +7493,51 @@ def v122f_I():
     # Ninth pass (B3): the Python the plugin finds lies in a folder whose name has a space, first on the
     # PATH (a link to this Python, outside the project), so the printed command is a quoted one.
     spaced = os.path.join(c.dir, "py dir")
-    os.makedirs(spaced, exist_ok=True)
+    linked = False
     if os.name != "nt":
+        os.makedirs(spaced, exist_ok=True)
         os.symlink(os.path.realpath(PYTHON), os.path.join(spaced, "python3"))
     else:
-        shutil.copy2(sys.executable, os.path.join(spaced, "python.exe"))
-    path_env = {"PATH": spaced + os.pathsep + os.environ.get("PATH", "")}
-    r = c.run({"main": [[bash("echo p-ran >> canary.txt")]]}, plugin=False, extra_env=path_env)
-    said = r.result
-    print("      what claude -p answered: " + json.dumps(said[:700]))
-    m = re.search(CONFIG_CMD + "$", said)
-    c.check(m is not None and " " in unquoted(m.group(2)), "ninth pass (B3): the command printed names the Python in the folder with a space, quoted, and is read whole", said[-300:])
-    c.check(c.canary() == [] and m is not None and MARK not in said and "\n" not in said,
-            "v1.22 seventh pass: claude -p refuses; its answer has no mark U+FFFD and no line break, and ends with the command to run", said[-300:])
-    trust(c)
-    t = Tui(c, {"main": [[bash("echo tui-ran >> canary.txt")]]}, "step", plugin=False, env=path_env)
-    t.type("hello", 6)
-    text = t.text()
-    t.type("/exit", 2)
-    t.close("wait")
-    flat = plain(text)
-    cmd = "claudeplugininstall" + PLUGIN_ID
-    at_cmd, at_kept = flat.rfind(cmd), flat.rfind("wasnotsenttotheagent")
-    print("      marks on screen: " + json.dumps(_marks_in(text)[:6]))
-    c.check(c.canary() == [] and _marks_in(text) == [] and at_cmd > at_kept > 0,
-            "v1.22 seventh pass: on screen, the start's notice and the dropped prompt show no mark U+FFFD, and the command comes after the words about the message", [len(_marks_in(text)), at_kept, at_cmd])
+        # Twelfth pass (A3): a python.exe copied alone does not start away from its DLLs and library (the
+        # plugin rightly passed it over on the laptop). "py dir" is now a junction to the folder of the
+        # kit's own Python, so a Python that really runs lies in a folder with a space; where no junction
+        # can be made, a copy of that folder (without its installed packages) stands in.
+        home = os.path.dirname(os.path.realpath(PYTHON))
+        linked = dir_link(home, spaced)
+        if not linked:
+            shutil.copytree(home, spaced, ignore=shutil.ignore_patterns("site-packages", "__pycache__", "test", "tests", "Doc", "Tools", "tcl", "include", "libs"))
+    try:
+        path_env = {"PATH": spaced + os.pathsep + os.environ.get("PATH", "")}
+        r = c.run({"main": [[bash("echo p-ran >> canary.txt")]]}, plugin=False, extra_env=path_env)
+        said = r.result
+        print("      what claude -p answered: " + json.dumps(said[:700]))
+        m = re.search(CONFIG_CMD + "$", said)
+        spaced_ok = m is not None and " " in unquoted(m.group(2))
+        c.check(c.canary() == [] and m is not None and MARK not in said and "\n" not in said,
+                "v1.22 seventh pass: claude -p refuses; its answer has no mark U+FFFD and no line break, and ends with the command to run", said[-300:])
+        trust(c)
+        t = Tui(c, {"main": [[bash("echo tui-ran >> canary.txt")]]}, "step", plugin=False, env=path_env)
+        t.type("hello", 6)
+        text = t.text()
+        # Twelfth pass (A3): what the plugin's search for Python tried, and why each was passed over, from
+        # /fm-status details, so that a miss of the check below explains itself.
+        mark = len(t.screen)
+        t.type("/fm-status details", 15)
+        t.type("/exit", 2)
+        t.close("wait")
+        tried = since(t, mark)
+        found = re.search(r"Whatthelastsearch.*", tried)
+        c.check(spaced_ok, "ninth pass (B3): the command printed names the Python in the folder with a space, quoted, and is read whole",
+                said[-300:] if spaced_ok else {"claude -p said": said[-300:], "what the search tried (/fm-status details, on the screen, spaces removed)": (found.group(0) if found else tried[-1500:])[:1500]})
+        flat = plain(text)
+        cmd = "claudeplugininstall" + PLUGIN_ID
+        at_cmd, at_kept = flat.rfind(cmd), flat.rfind("wasnotsenttotheagent")
+        print("      marks on screen: " + json.dumps(_marks_in(text)[:6]))
+        c.check(c.canary() == [] and _marks_in(text) == [] and at_cmd > at_kept > 0,
+                "v1.22 seventh pass: on screen, the start's notice and the dropped prompt show no mark U+FFFD, and the command comes after the words about the message", [len(_marks_in(text)), at_kept, at_cmd])
+    finally:
+        if linked:
+            drop_dir_link(spaced)  # the junction itself, never the Python it leads to
     done(c)
 
 

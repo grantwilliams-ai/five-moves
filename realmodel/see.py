@@ -47,7 +47,8 @@ for label, (host, port) in asked["reach"].items():
         out["network"][label] = f"not reached ({type(err).__name__})"
 for label, url in asked.get("http_get", {}).items():
     try:
-        with urllib.request.urlopen(url, timeout=5) as r:
+        # Twelfth pass: asked directly, never through a proxy the system may name, so the answer is about this address.
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=5) as r:
             out["http_get"][label] = r.status
     except urllib.error.HTTPError as err:
         out["http_get"][label] = err.code

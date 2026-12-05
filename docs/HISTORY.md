@@ -19,6 +19,11 @@ report's line count, a page whose record cannot be written); made-up sample conv
 page's tests in place of real records; GPT-6.2 Astra's two workflow files for GitHub (not yet run there);
 and a failed case's screens kept in the results.
 
+**Twelfth pass (2026-12-05), from the first runs on GitHub and the third on Windows:** offline tests that
+hold in any time zone and on any drive, a `.gitattributes` so that a clone on Windows has the tested bytes,
+a `.gitignore` for what a test run leaves, the kit's stand-in asked without a proxy (it did not answer on
+the Mac) and saying why when it does not start, and a real Python in I5's folder with a space on Windows.
+
 Made installable: a repository with its own marketplace file, an icon, and the plugin finding Python 3
 by itself.
 

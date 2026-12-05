@@ -55,10 +55,9 @@ its `--results` folder; its working folder (in the system's temporary folder) is
 
 On Windows: `WINDOWS.md`.
 
-## On GitHub (not yet run there)
+## On GitHub
 
-`.github/workflows/` holds two files for GitHub's own test machines. They have **not yet been run
-there**; this says what they are written to do, and changes when a first run has shown it.
+`.github/workflows/` holds two files for GitHub's own test machines.
 
 - On every push and pull request: on Linux, `kit/offline.py` (the offline tests, the reading page's
   tests, and both validations). A newer push to the same branch replaces a check still running.
@@ -72,21 +71,34 @@ there**; this says what they are written to do, and changes when a first run has
   real app keeps that case's screens (`<case>_screens/`, named in its `<case>.json`), so that a run on a
   machine nobody sat at can be read afterwards.
 
+**What the first runs showed (2026-12-05, the build of v1.22's eleventh pass; private repository):**
+
+- Linux full check (Ubuntu 22.04, Python 3.10): 205 cases, 186 passed, 18 known limits, 1 not run (U18,
+  Windows only), 0 failed; 1523 of 1523 checks held. The dry run as on this computer, row for row.
+- Windows full check (Windows Server 2022, Python 3.13): 205 cases, 183 passed, 16 known limits, 5 not
+  run there, 1 failed (I5: the case's own Python in "py dir" was a lone copy; the kit now makes a real one).
+- macOS (15, Apple Silicon, Python 3.13): the offline tests, the reading tests and both validations ran;
+  group R did not, as the kit's own stand-in did not answer there (the kit now asks it without a proxy,
+  waits longer, and says why if it does not start). Not yet run again.
+- Offline: one test held only on a computer set to New York's time (two more leaned on it far from
+  there), and on Windows a Git checkout changed the line ends of the reading tests' sample pages, and one
+  test's made-up computer knew only drive C. All three fixed in the twelfth pass; not yet run there again.
+
 ## Last full run (v1.22)
 
-2026-12-05, 13:45 to 14:41 EST, Linux, Claude Code 2.1.336, after the last change to the plugin
-(v1.22's eleventh pass):
+2026-12-05, 17:18 to 18:16 EST, Linux, Claude Code 2.1.336, after the last change to the plugin's code
+(v1.22's twelfth pass):
 
 - Kit: 205 cases (169 in the real app, 36 of the helper alone). 186 passed, 18 confirmed a known limit
   (all older ones; no v1.22 case is a limit), 0 failed, 1 not run (U18, Windows only). 1523 of 1523 checks held.
-  The first start after an install (T29), 40 times in all on this plugin: every round passed; the
-  following load came first 35 times, the saving load 5 times. (An offline test
-  also runs every order of the two loads' steps.)
-- Offline tests: 572 of 572, and the reading page's own tests 25 of 25. Validation of the plugin and of
-  the marketplace: passed, no warning.
-- On Windows (one laptop, by the project manager, 2026-12-05, 06:05 to 08:10 EST), the whole kit with
-  the eighth pass's build (not yet this one), on Python 3.13 and on 3.10: 196 cases, 176 passed, 16 known limits, 4 not run there,
-  0 failed; 1407 of 1407 checks held; offline tests 529 of 529 (`WINDOWS.md`, "New in v1.22").
+  The first start after an install (T29), 40 times in all on this plugin: every round passed (see
+  `CHANGES_v1.22.md` for the orders seen). (An offline test also runs every order of the two loads' steps.)
+- Offline tests: 575 of 575, and the reading page's own tests 25 of 25. Validation of the plugin and of
+  the marketplace: passed, no warning. The offline tests also pass as on computers set to UTC, UTC−11,
+  UTC+14, UTC+5:45, London and New York.
+- On Windows (one laptop, by the project manager, 2026-12-05, 15:03 to 17:13 EST), the whole kit with
+  the eleventh pass's build (not yet this one), on Python 3.13 and on 3.10: 205 cases, 183 passed, 16
+  known limits, 5 not run there, 1 failed (I5, see `WINDOWS.md`); offline tests 572 of 572.
 - The runner's dry run on the stand-in: 11 rows, 91 of 91 checks held (and 19 of 19 hard-stop checks).
 - Claude Code 2.1.323 (a copy): the main part does not load there; see `LIMITS.md`. Not supported.
 
