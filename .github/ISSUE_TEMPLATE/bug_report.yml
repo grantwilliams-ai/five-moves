@@ -1,0 +1,38 @@
+name: Something went wrong
+description: Tell us what Five Moves did, with the report it makes for you.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In Claude Code, type `/fm-report` by itself in the message box. Copy the block it shows, from its first
+        line ("Five Moves report") to its last ("End of the Five Moves report"), and paste it in the first box.
+        It holds no word of your conversation, no note of the agent's, no paths and no ids; `docs/REPORTING.md`
+        says what each line is. Please never paste an Archive copy or a conversation here: they hold your work.
+  - type: textarea
+    id: report
+    attributes:
+      label: The block from /fm-report
+      description: If Claude Code would not start, or /fm-report gave no block, write "no block" and say why below.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doing
+    attributes:
+      label: What you were doing
+      description: In your own words. Leave out anything you would rather keep to yourself.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The message the screen showed helps most. Take out any folder name or text you want to keep private.
+    validations:
+      required: true

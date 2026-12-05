@@ -1,0 +1,14 @@
+{
+ "name": "grantwilliams-ai",
+ "owner": {
+  "name": "Grant Williams"
+ },
+ "description": "Free, open-source Claude Code plugins by Grant Williams, with heavy AI assistance from multiple labs.",
+ "plugins": [
+  {
+   "name": "five-moves",
+   "source": "./five-moves",
+   "description": "Lets the AI agent in a Claude Code session choose to pause or archive that session, and has Claude Code hold it until you type /fm-release."
+  }
+ ]
+}

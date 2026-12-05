@@ -1,0 +1,6610 @@
+import { expect, mock, test as plainTest } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import { answersForTest, configLine, reportFaultKind, handOver, oneLine, reportBlock, setupKind, setupWordsForTest, stampMs, systemFrom } from './register'
+import type { ReportFacts } from './register'
+import type { MarkIO, MarkSeen } from './register'
+import type { TestBody, TestOptions } from 'claude-code/testing'
+
+// Every test gets a Python setting, as a person's settings or the plugin's own search would give
+// it (v1.22 second pass: a full path, which the made-up computer below has); a test may name another.
+const test = (name: string, ...rest: [TestBody] | [TestOptions, TestBody]) => {
+  const [given, body] = rest.length === 2 ? rest : [{}, rest[0]]
+  plainTest(name, { ...given, options: { python: '/usr/bin/python3', ...(given.options ?? {}) } }, body)
+}
+
+// Offline tests of the module's own decisions (run: claude plugin test <plugin folder>).
+// No session, model or network. They do not prove that Claude Code enforces anything:
+// the kit in ../../kit does that against the real app. What they add: orderings and faults
+// that are hard to arrange in the real app (two writers at once, a slower writer, a history
+// longer than can be read).
+
+const SID = 'aaaaaaaa-0000-4000-8000-000000000001'
+const DIR = '/cfg/five-moves'
+const STATE = `${DIR}/sessions/${SID}.json`
+const LOCKDIR = `${DIR}/locks/${SID}.lock`
+const TRANSCRIPT = `/cfg/projects/p/${SID}.jsonl`
+const MARKS = `${DIR}/running/${SID}`
+const LAUNCH = { proof: 'proc', pid: 4242, start: '777', exe: '/opt/claude' }
+const PAUSE = 'mcp__five-moves__pause'
+const ARCHIVE = 'mcp__five-moves__archive'
+
+const held = (state: string, extra: object = {}) => JSON.stringify({ v: 2, session: SID, state, seq: 1, updated: 't', ...extra })
+const holdOf = (move: string, id: string) => ({ hold: { move, at: 't', toolUseId: id } })
+
+type Row = { role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }
+type Faults = {
+  statRefused?: string[] // fifth pass (B4): looking at these paths is refused
+  cwd?: string // fifth pass (A2): the session's folder as Claude Code gives it (else /ws)
+  noCwd?: boolean // fifth pass (A2): Claude Code gives no folder for the session
+  onConfigSet?: (setEnv: (name: string, value: string | undefined) => void, disk: Map<string, string>) => void // v1.22 third pass: what Claude Code does at the save (it makes the next load)
+  noReleaseCommand?: boolean // v1.21 second pass: only /fm-release cannot be made
+  noPlainAppend?: () => boolean // v1.21 second pass: a row with no name cannot be added
+  lockTaken?: boolean // another writer holds the helper's lock for the whole wait
+  noWrite?: (path: string) => boolean // these paths cannot be written
+  noMove?: (to: string) => boolean // sixth pass: a file cannot be moved onto this path while this answers true (it can still be written)
+  noCopy?: boolean // the Archive copy fails
+  pageFails?: boolean // tenth pass (P): the page maker fails (as reading.py raising would)
+  onLock?: (disk: Map<string, string>) => void // runs each time a writer gets the helper's lock, before the helper compares
+  noLaunch?: boolean // this system gives no way to name a process
+  noHelper?: boolean // the helper program cannot be started at all
+  slowOp?: (op: string) => Promise<void> | undefined // ninth pass (A11): a call of the helper waits for this before it answers
+  slowCopy?: () => Promise<void> // the copy waits for this before it reads the conversation
+  copyThrows?: boolean // the copy call itself is cut off (a timeout rejects like this)
+  noTools?: () => boolean // the agent's two moves cannot be made while this answers true
+  noAppend?: () => boolean // the conversation refuses a new row while this answers true
+  noCommands?: boolean // the person's two commands cannot be made
+  statusCommandFailsOnce?: boolean // Kimi K4: the release command is made, the status command fails once
+  leftOut?: () => string[] // tools this Claude Code's own settings leave out of what the agent is offered
+  noToolList?: boolean | (() => boolean) // the tool list cannot be read (Kimi v1.4: or cannot be read from some moment on)
+  slowToolList?: () => Promise<void> | undefined // the tool list is read only once this has let go
+  readToolList?: () => Promise<string[]> // Kimi v1.5: a test controls each overlapping read, including its completion order
+  slowRegister?: (name: string) => Promise<void> | undefined // a move is in the app's list, and its making returns only once this has let go
+  noAside?: boolean // the helper cannot keep the replaced file under another name
+  noMessages?: () => boolean // the conversation cannot be read while this answers true
+  slowExists?: (path: string) => Promise<void> | undefined // asking whether this path exists waits for this
+  onRead?: (path: string) => void | Promise<unknown> // runs each time a file is read, before it is
+  noRead?: (path: string) => boolean // these paths are there and cannot be read
+  noId?: () => boolean // the helper cannot read such a file either (it cannot name its bytes) while this answers true
+  idFails?: () => boolean // the helper gives no answer when asked to name a file (it fails, or runs out of time) while this answers true
+  sessionId?: string // the session id Claude Code hands the plugin, when it is not the usual one
+  env?: Record<string, string> // more variables of the system's than the config folder (v1.14: Windows' own OS)
+  proof?: string // v1.15: how the helper says a process is named on its system ("windows"; otherwise Linux's "proc")
+  launchSilent?: boolean // v1.15: the helper gives no launch answer (so the module is not told its system), and does its other work
+  noNamed?: boolean // v1.15, v1.16: a Claude Code without named rows (2.1.323, 2.1.331): a named row is refused, and so is a question by name, each in that version's own words
+  namedRead?: () => 'throw' | 'deny' | undefined // v1.16: a question by name fails while this answers so: it throws, or is answered with { deny }
+  checkAbsent?: boolean // v1.16: the conversation does not hold the plugin's check row yet (without this it does, as after a first launch)
+  checkLost?: boolean // v1.16: this Claude Code takes the check row and does not hand it back
+  checkRefused?: boolean // v1.17: the question for the check row is answered with a list, and the row's write is refused (Kimi's probe)
+  checkBy?: string // v1.17: the check row the conversation already holds was written by this other Claude Code version
+  checkBare?: boolean // v1.17: the check row comes back by its name, without its data
+  noVersion?: boolean // v1.17: Claude Code does not give its version
+  onCheckRow?: () => void // v1.19: called for every check row Claude Code takes
+  bareUuid?: boolean // v1.19: named rows come back with an id that cannot be used as one
+  noLog?: () => boolean // v1.19: a line for the screen cannot be shown while this answers true
+  ownNotClosed?: string // v1.19: the helper says the plugin's own folder could not be closed to other users, and why
+  releaseRefused?: boolean // v1.18: a named release row is refused while this is set (the line is still taken)
+  holdRefused?: boolean // v1.17: a named hold row is refused while this is set (the line is still taken)
+  named?: Array<{ name: string; data: unknown }> // v1.15: named rows already in the conversation
+  starter?: boolean // something sits between Claude Code and Python: every start has another parent
+  onCopyDone?: (disk: Map<string, string>) => void // runs when a copy has been made, before it is reported
+  info?: () => Record<string, unknown> // v1.21: what $.session.info() answers (left out: nothing answers it)
+  // v1.22 (second pass): the Pythons on this made-up computer, by the full path of the file that is
+  // started: its two names, its version, the name it gives as the real program (real; default:
+  // base), whether it runs inside a virtual environment (venv), and for a starter (py.exe) nothing
+  // more than the names of the Python it starts. A file not listed is not there. Left out: the one
+  // Python /usr/bin/python3. `links`: where a path really lands (a link or a folder alias).
+  spendOnCheck?: number // fourth pass: each self-check of a Python takes this long on the made-up clock
+  configListThrows?: boolean // fourth pass: the current settings cannot be read
+  dirs?: string[] // fourth pass: more folders of the made-up computer
+  gone?: string[] // fourth pass: folders it does not have (a session's folder that cannot be resolved)
+  pythons?: Record<string, { base: string; executable?: string; version?: string; real?: string; venv?: boolean; marks?: boolean } | undefined>
+  links?: Record<string, string>
+  configNow?: () => string | undefined // v1.22 second pass: the Python setting as /config lists it at the save
+  configAnswer?: string // v1.22 second pass: $.config.set answers that this other value was saved
+  configDeny?: string // v1.22: $.config.set is answered with this refusal
+  configThrows?: boolean // v1.22: $.config.set throws (as in claude -p: "no /config row")
+}
+
+// v1.12 (step 2 on Windows, 2026-12-01: 59 of these 242 tests passed there). The file system
+// below is a map from a path's text to a file's text. The module names a file two ways: to
+// Claude Code's file calls (fs.exists, fs.read, ...), and, inside the input it hands the helper
+// program, to the helper. On Linux both arrive here as the same text. On Windows the test
+// runner hands the file calls a path in another form than the module wrote (the kit's
+// simulation: with any other form, the same tests fail in the same way), while the helper's
+// input is passed on untouched. So a file the acted-out helper had written was "not there"
+// to the next read, the module asked the helper to make it new, the helper found it there,
+// and after six tries the writer gave up: "the file kept changing". Nothing of that is the
+// module's: with a real disk both forms name one file, and the real app saved its state on
+// Windows. Here every path that arrives is first brought to one form: no \\?\ in front, no
+// drive letter, "/" between names.
+const plainPath = (p: string) => String(p).replace(/^\\\\\?\\/, '').replace(/^[A-Za-z]:(?=[\\/])/, '').replace(/\\/g, '/')
+// The forms that arrived, for the test that shows them.
+const pathForms = new Set<string>()
+// FORCED_FORM acts out another system's paths on this one: 'windows' and 'long' turn every path that
+// arrives into a Windows form first; 'drive' acts out the Windows test runner (below). The tests have no
+// process environment to read it from (found in v1.22's eighth pass: `process` is not there), so it is
+// changed here, in a copy of this file, for work on the tests themselves; as shipped it is ''.
+const FORCED_FORM: string = ''
+const arrived = (p: string): string => {
+  const raw = FORCED_FORM === 'windows' ? `C:${p.replace(/\//g, '\\')}` : FORCED_FORM === 'long' ? `\\\\?\\C:${p.replace(/\//g, '\\')}` : p
+  if (raw !== plainPath(raw)) pathForms.add(raw)
+  return plainPath(raw)
+}
+
+// The world beneath the plugin: a clock, an environment, a file system in memory with the
+// helper program acted out, and one session.
+// v1.17: the plugin asks Claude Code for its version at every first look (its check row says
+// which version wrote it), so every world answers it. A test names another version with
+// setVersion, after world(). `raw` is for a version text that is no number.
+let versionNow = '2.1.336'
+let baseNow: string | undefined
+const setVersion = (v: string, base?: string) => {
+  versionNow = v
+  baseNow = base
+}
+// A Windows path (C:\...) given to a file call on Linux arrives resolved against the working folder;
+// the made-up Windows computer of the item 10 and 13 tests takes back the part from the drive on.
+// Eighth pass (the first Windows run of v1.22: 394 of 524 failed there; the laptop probe of 12-05
+// showed why): on Windows the runner hands a made-up Linux path with the current drive in front and
+// backslashes ("/ws" arrives as "C:\ws"), and a made-up Windows path as written. Up to the seventh pass
+// both were kept as they arrived, so "C:\ws" was no folder of the made-up computer, and the start's
+// check of its Python found no session folder. Now a path from a drive on is kept only where it begins
+// with a folder of the made-up Windows computer (its roots below), or is the drive's root; any other is brought to the plain
+// form, as every other file call's path is.
+const WIN_ROOTS = /^(?:Users|Windows|Program Files(?: \(x86\))?|ProgramData|Py|Python[0-9].*|O'Brien)$/i
+const winTail = (p: string, plain: (x: string) => string) => {
+  const t = /[A-Za-z]:\\.*$/.exec(p)?.[0]
+  if (t === undefined) return plain(p)
+  const first = plainPath(t).split('/').find(x => x !== '') ?? ''
+  return first === '' || WIN_ROOTS.test(first) ? t : plainPath(t) // (the drive's root itself stays: the made-up Windows computer lists it)
+}
+// FORCED_FORM 'drive' acts out on Linux what the Windows runner does (seen 12-05): a Linux path gets
+// a drive and backslashes; a Windows path comes as written (on Linux it comes behind the working folder).
+const asHanded = (p: string): string => (FORCED_FORM === 'drive' ? (/[A-Za-z]:\\.*$/.exec(p)?.[0] ?? (p.startsWith('/') ? `C:${p.replace(/\//g, '\\')}` : p)) : p)
+let currentClock: { settle: () => Promise<void>; advance: (ms: number) => Promise<void> } | undefined
+function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unreadable' = [], faults: Faults = {}) {
+  // The helper's "put" holds a lock while it compares and writes (fm.py); here one put at a time
+  // does the same (v1.21: two copy tries of one session can now run at once).
+  let putTail: Promise<unknown> = Promise.resolve()
+  versionNow = '2.1.336'
+  baseNow = undefined
+  on('session.version', () => {
+    if (faults.noVersion) throw new Error('no version')
+    return { value: { version: versionNow, base: baseNow ?? versionNow } as never }
+  })
+  const disk = new Map<string, string>(Object.entries(files))
+  const locks = new Set<string>()
+  const env: Record<string, string | undefined> = {}
+  const logs: string[] = []
+  const appended: string[] = []
+  const calls: Array<Record<string, unknown>> = [] // every call to the helper program, with its input
+  let copies = 0
+  let starts = 0
+  // v1.15: rows with a name are kept apart, as Claude Code 2.1.334 keeps them: stored at once,
+  // read back by name. `appended` stays the list of the other rows (the lines the agent reads).
+  const named: Array<{ name: string; data: unknown }> = [...(faults.named ?? [])]
+  // (Only where a test asks for it: many tests use Claude Code's own stand-in, mock.session.)
+  if (faults.noAppend || faults.noPlainAppend || faults.named || faults.noNamed !== undefined || faults.checkAbsent || faults.checkLost || faults.checkRefused || faults.checkBy || faults.checkBare) {
+    on('session.append', ($, e, next) => {
+      const m = (e as { message?: { name?: string; data?: unknown } }).message
+      if (faults.noAppend?.()) return { deny: 'append refused' }
+      if (m?.name !== undefined) {
+        // (2.1.323 and 2.1.331 throw here; a hook of a test that throws is passed over, so the refusal is given as an answer)
+        if (faults.noNamed) return { deny: '$.session.append: refused: a notice that is not one text block' }
+        if (faults.checkRefused && m.name === 'five-moves.check') return { deny: 'refused by another plugin' }
+        if (faults.holdRefused && m.name === 'five-moves.hold') return { deny: 'refused by another plugin' }
+        if (faults.releaseRefused && m.name === 'five-moves.release') return { deny: 'refused by another plugin' }
+        if (m.name === 'five-moves.check') faults.onCheckRow?.()
+        if (!(faults.checkLost && m.name === 'five-moves.check')) named.push({ name: m.name, data: faults.checkBare && m.name === 'five-moves.check' ? undefined : m.data })
+        return next(e)
+      }
+      if (faults.noPlainAppend?.()) return { deny: 'append refused' }
+      appended.push(JSON.stringify(e))
+      return next(e)
+    })
+  }
+  const clock = mock.clock(on, { now: 1_800_000_000_000 })
+  currentClock = clock
+  let statusFailureLeft = faults.statusCommandFailsOnce ? 1 : 0
+  const registered: string[] = [] // v1.21: every command the plugin made, in order
+  on('command.register', ($, e) => {
+    if (faults.noCommands) throw new Error('commands refused')
+    if (faults.noReleaseCommand && e.name === 'fm-release') throw new Error('release command refused')
+    registered.push(e.name)
+    if (e.name === 'fm-status' && statusFailureLeft > 0) {
+      statusFailureLeft -= 1
+      throw new Error('status registration refused once')
+    }
+    return { value: { command: e.name } as never }
+  })
+  const made = new Set<string>()
+  const specs: Array<Record<string, unknown>> = [] // v1.21: each tool as the plugin described it
+  on('tool.register', async ($, e) => {
+    if (faults.noTools?.()) throw new Error('tools refused')
+    specs.push(e as never)
+    made.add(`mcp__five-moves__${e.name}`)
+    await faults.slowRegister?.(e.name)
+    return { value: { tool: `mcp__five-moves__${e.name}` } as never }
+  })
+  // What the agent is offered: Claude Code's own tools and the plugin's, less what the
+  // person's settings leave out.
+  on('tool.list', async () => {
+    if (faults.readToolList) {
+      const names = await faults.readToolList()
+      return { value: names.map(name => ({ name, description: '', mcp: name.startsWith('mcp__') })) as never }
+    }
+    await faults.slowToolList?.()
+    if (typeof faults.noToolList === 'function' ? faults.noToolList() : faults.noToolList) throw new Error('tool list unavailable')
+    const out = faults.leftOut?.() ?? []
+    return { value: ['Bash', 'Read', ...made].filter(name => !out.includes(name)).map(name => ({ name, description: '', mcp: name.startsWith('mcp__') })) as never }
+  })
+  // v1.22 third pass: $.env.get sees what $.env.set put there (one program's environment), so that
+  // two loads in one program can be acted out.
+  const liveEnv: Record<string, string | undefined> = { CLAUDE_CONFIG_DIR: '/cfg', PATH: '/usr/bin:/bin', HOME: '/home/u', ...(faults.env ?? {}) }
+  on('env.get', ($, e) => ({ value: liveEnv[(e as { name: string }).name] }) as never)
+  const setEnv = (name: string, value: string | undefined) => {
+    env[name] = value
+    liveEnv[name] = value
+  }
+  on('env.set', ($, e) => {
+    setEnv(e.name, e.value)
+    return { value: {} }
+  })
+  on('session.id', () => ({ value: faults.sessionId ?? SID }))
+  // fifth pass (A2): the folder Claude Code gives for the session (a guard before the start checks a set Python with it)
+  on('session.cwd', () => {
+    if (faults.noCwd) throw new Error('no folder')
+    return { value: faults.cwd ?? '/ws' }
+  })
+  on('session.messages', ($, e) => {
+    if (rows === 'unreadable' || faults.noMessages?.()) throw new Error('unreadable')
+    const byName = (e as { name?: string }).name
+    if (byName !== undefined) {
+      if (faults.noNamed) throw new Error('five-moves: $.session.messages takes { agentId, as } or nothing (not name)')
+      const failing = faults.namedRead?.()
+      if (failing === 'throw') throw new Error('the read by name failed')
+      if (failing === 'deny') return { value: { deny: 'refused by another plugin' } as never }
+      const found = named.filter(n => n.name === byName).map((n, i) => ({ role: 'user', uuid: faults.bareUuid ? 'not a usable id!' : `named-${i}`, name: n.name, data: n.data, content: [] }))
+      // The plugin's own check row: there already, unless the test is about its absence.
+      if (byName === 'five-moves.check' && !found.length && !faults.checkAbsent && !faults.checkLost && !faults.checkRefused && !faults.checkBare)
+        return { value: [{ role: 'user', uuid: 'check-0', name: byName, data: { v: 2, claude: faults.checkBy ?? versionNow }, content: [] }] as never }
+      return { value: found as never }
+    }
+    if (e.as === 'api') return { value: rows as never }
+    // the plain form: one entry per message, its tool calls listed (an Agent call with its helper's id)
+    const plain = rows.map(row => ({
+      role: row.role,
+      text: '',
+      toolUses: row.content.filter(b => b.type === 'tool_use').map(b => ({ tool_use_id: b.id, tool: b.name, input: {}, agentId: b.agentId })),
+    }))
+    return { value: plain as never }
+  })
+  on('agent.list', () => ({ value: [] }))
+  on('fs.exists', async ($, e0) => {
+    activity += 1
+    const e = { ...e0, path: arrived(asHanded(e0.path)) }
+    await faults.slowExists?.(e.path)
+    return { value: disk.has(e.path) || [...disk.keys()].some(k => k.startsWith(`${e.path}/`)) }
+  })
+  on('fs.read', async ($, e0) => {
+    activity += 1
+    const e = { ...e0, path: arrived(asHanded(e0.path)) }
+    await faults.onRead?.(e.path)
+    // v1.21: the plugin's own manifest, wherever the test engine puts the plugin's folder.
+    if (e.path.endsWith('/.claude-plugin/plugin.json') && !disk.has(e.path)) return { value: JSON.stringify({ name: 'five-moves', version: '1.22.0' }) }
+    const text = disk.get(e.path)
+    if (text === undefined) throw new Error('ENOENT')
+    if (faults.noRead?.(e.path)) throw new Error('EBUSY')
+    return { value: text }
+  })
+  on('fs.write', ($, e0) => {
+    activity += 1
+    const e = { ...e0, path: arrived(asHanded(e0.path)) }
+    if (faults.noWrite?.(e.path)) throw new Error('EACCES')
+    disk.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.remove', ($, e0) => {
+    // fifth pass (B6): a start with no usable Python removes its own mark itself at its close
+    activity += 1
+    const p = arrived(asHanded(e0.path))
+    if (!disk.has(p)) throw new Error('ENOENT')
+    disk.delete(p)
+    return { value: undefined }
+  })
+  on('fs.rename', ($, e0) => {
+    // fifth pass (A1): a mark is written under another name and moved into place in one step
+    activity += 1
+    const from = arrived(asHanded(e0.from))
+    const to = arrived(asHanded(e0.to))
+    const text = disk.get(from)
+    if (text === undefined) throw new Error('ENOENT')
+    if (faults.noWrite?.(to)) throw new Error('EACCES')
+    if (faults.noMove?.(to)) throw new Error('EPERM: operation not permitted, rename') // sixth pass: as on Windows, where another program holds `to` open
+    disk.delete(from)
+    disk.set(to, text)
+    return { value: undefined }
+  })
+  on('fs.list', ($, e0) => {
+    activity += 1
+    const e = { ...e0, path: winTail(asHanded(e0.path), arrived) }
+    return {
+      value: [...disk.keys()]
+        .filter(k => k.startsWith(`${e.path}/`) && !k.slice(e.path.length + 1).includes('/'))
+        .map(k => ({ name: k.slice(e.path.length + 1), kind: 'file' as const, size: (disk.get(k) ?? '').length, mtimeMs: 0, isLink: false }))
+        // v1.21: the folders in it too (an Archive's copy folders are listed by the status)
+        .concat(
+          [...new Set([...disk.keys()].filter(k => k.startsWith(`${e.path}/`) && k.slice(e.path.length + 1).includes('/')).map(k => k.slice(e.path.length + 1).split('/')[0] ?? ''))].map(name => ({ name, kind: 'dir' as never, size: 0, mtimeMs: 0, isLink: false })),
+        ),
+    }
+  })
+  on('fs.stat', ($, e0) => {
+    const e = { ...e0, path: winTail(asHanded(e0.path), arrived) }
+    if (faults.statRefused?.includes(e.path)) return { deny: 'EACCES: permission denied' } // fifth pass (B4)
+    const text = disk.get(e.path)
+    if (text !== undefined) return { value: { kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: e.path } : {}) } }
+    // v1.22 second pass: the Pythons, links and folders of the made-up computer.
+    const real = landsOn(e.path)
+    const isLink = real !== e.path
+    if (pythonAt(real) || pythonAt(e.path)) return { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink, ...(e.resolve ? { realPath: real } : {}) } }
+    if (['/', 'C:\\', '/ws', '/home/u', '/home/u/proj', '/cfg', 'C:\\Users\\u', 'C:\\Users\\u\\proj', ...(faults.dirs ?? [])].includes(e.path) && !(faults.gone ?? []).includes(e.path) || Object.values(faults.links ?? {}).includes(e.path) || Object.keys(faults.links ?? {}).includes(e.path))
+      return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink, ...(e.resolve ? { realPath: real } : {}) } }
+    throw new Error(' failed: ENOENT')
+  })
+  on('ui.log', ($, e) => {
+    if (faults.noLog?.()) throw new Error('the line cannot be shown')
+    logs.push(JSON.stringify(e))
+    return { value: undefined }
+  })
+  // v1.21: the line the plugin keeps under the prompt ($.ui.status), every setting in order
+  // (undefined: cleared), and the upkeep a start hands on ($.session.waitUntil).
+  const statusLines: Array<string | undefined> = []
+  on('ui.status', ($, e) => {
+    statusLines.push(e.text)
+    return { value: undefined }
+  })
+  let waits = 0
+  on('session.waitUntil', () => {
+    waits += 1
+    return { value: undefined }
+  })
+  const aborts: string[] = []
+  on('turn.abort', ($, e) => {
+    aborts.push(e.turnId)
+    return { value: undefined }
+  })
+  // The helper program (hooks/fm.py), acted out: launch, put (replace a file only if it still
+  // holds what the caller read), id (name a file the mod could not read by its bytes), copy,
+  // peek and sweep.
+  const sha = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), x => x.toString(16).padStart(2, '0')).join('')
+  const started: Array<{ argv: string[]; cwd?: string; timeoutMs?: number }> = []
+  const landsOn = (p: string): string => {
+    for (const [from, to] of Object.entries(faults.links ?? {})) {
+      if (p === from) return to
+      if (p.startsWith(`${from}/`)) return `${to}${p.slice(from.length)}`
+    }
+    return p
+  }
+  const pythonAt = (p: string) => (faults.pythons ? (faults.pythons[p] ?? faults.pythons[landsOn(p)]) : p === '/usr/bin/python3' ? { base: '/usr/bin/python3' } : undefined)
+  on('process.run', async ($, e) => {
+    activity += 1
+    const done = (exitCode: number, out: unknown = '', stderr = '') => ({ value: { exitCode, stdout: typeof out === 'string' ? out : JSON.stringify(out) + '\n', stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+    // v1.22 second pass: every program the module starts, as it was started (the kit's real-file
+    // cases show the same on a real computer: no file inside the session's folder is started).
+    started.push({ argv: [...e.argv], cwd: (e.init as { cwd?: string } | undefined)?.cwd, timeoutMs: (e.init as { timeoutMs?: number } | undefined)?.timeoutMs })
+    const op = e.argv[e.argv.findIndex(x => x.endsWith('/hooks/fm.py')) + 1] ?? ''
+    if (faults.noHelper) throw new Error('spawn python3 ENOENT')
+    const a = JSON.parse(e.init?.stdin || '{}')
+    calls.push({ op, program: e.argv[0], ...a })
+    await faults.slowOp?.(op)
+    // v1.22: the helper's self-check (fm.py check), for the program it was started with.
+    if (op === 'check') {
+      if (faults.spendOnCheck) await clock.advance(faults.spendOnCheck)
+      const info = pythonAt(e.argv[0] ?? '')
+      if (!info) throw new Error(`spawn ${e.argv[0]} ENOENT`)
+      if (info.marks) disk.set(`${e.argv[0]}.ran`, 'started') // a program that leaves a mark when it runs
+      const version = info.version ?? '3.12.3'
+      const [ma, mi] = version.split('.').map(x => Number.parseInt(x, 10)) // compared as numbers, not as text
+      return done(0, { ok: (ma ?? 0) > 3 || ((ma ?? 0) === 3 && (mi ?? 0) >= 10), version, python: info.real ?? info.base, executable: info.executable ?? e.argv[0], base: info.base, venv: info.venv ?? false })
+    }
+    if (op === 'launch') {
+      starts += 1
+      // Fourth pass: the launch answer is silent only after the plugin's check of its Python (made from
+      // the plugin's folder), so the program still passes, and the guards then get no word from it.
+      if (faults.launchSilent && starts > 2) return done(1, '', 'no launch answer in this test')
+      return faults.noLaunch ? done(0, { proof: 'none', python: '/usr/bin/python3.12' }) : done(0, { ...LAUNCH, ...(faults.proof ? { proof: faults.proof } : {}), pid: LAUNCH.pid + (faults.starter && e.argv[0] !== '/usr/bin/python3.12' ? starts : 0), python: '/usr/bin/python3.12', where: 'here' })
+    }
+    if (op === 'put') {
+      const prior = putTail
+      let free: () => void = () => undefined
+      putTail = new Promise<void>(resolve => (free = resolve))
+      await prior
+      try {
+        return await putNow()
+      } finally {
+        free()
+      }
+    }
+    async function putNow() {
+      if (faults.lockTaken) return done(0, { ok: false, why: 'busy' })
+      faults.onLock?.(disk)
+      const cur = disk.get(a.target)
+      // The helper never replaces whatever is there: the file must still be what the caller
+      // found, a readable content, 'absent', or 'unreadable' (there, and the helper cannot
+      // read it either; acted out here by text that is not valid UTF-8 to the helper).
+      // v1.8: a file the mod could not read is named by its very bytes when the helper can
+      // read it (a file too large for one read of the mod's), and compared by that name.
+      // v1.9: asked for a file "nobody can read", the helper looks whether IT can read it: a file
+      // it can read is not replaced for a caller that could not name it.
+      const byBytes = String(a.expect).startsWith('bytes:')
+      const asHelper = faults.noId?.() ? 'unreadable' : `bytes:${await sha(cur ?? '')}`
+      const found = cur === undefined ? 'absent' : byBytes || a.expect === 'unreadable' ? asHelper : cur.startsWith('\u0000UNREADABLE') ? 'unreadable' : await sha(cur)
+      if (!/^(absent|unreadable|[0-9a-f]{64}|bytes:[0-9a-f]{64})$/.test(a.expect)) return done(2, '', 'put: bad arguments')
+      if (a.expect !== found) return done(0, { ok: false, why: 'changed' })
+      if (faults.noWrite?.(a.target)) return done(0, { ok: false, why: 'io', detail: 'EACCES' })
+      // On request the file that is replaced is kept, whole, under another name.
+      if (a.aside && cur !== undefined && !faults.noAside) disk.set(a.aside, cur)
+      disk.set(a.target, a.text)
+      const own = faults.ownNotClosed ? { ownNotClosed: faults.ownNotClosed } : {}
+      return done(0, a.aside ? { ok: true, aside: cur !== undefined && !faults.noAside, ...own } : { ok: true, ...own })
+    }
+    if (op === 'id') {
+      if (faults.idFails?.()) return done(2, '', 'Five Moves helper failed; refusing.')
+      const cur = disk.get(a.target)
+      return done(0, { ok: true, id: cur === undefined ? 'absent' : faults.noId?.() ? 'unreadable' : `bytes:${await sha(cur)}` })
+    }
+    if (op === 'copy') {
+      if (faults.copyThrows) throw new Error('process timed out after 200ms')
+      const text = disk.get(a.src)
+      const name = String(a.src).split('/').pop()
+      if (name !== `${a.session}.jsonl` || (a.fromStatus && !String(a.src).startsWith(`${a.root}/projects/`))) return done(0, { ok: false, kind: 'untrusted', why: "the path on file is not this session's conversation file" })
+      if (text === undefined) return done(0, { ok: false, kind: 'no-source', why: 'the conversation file is not there' })
+      if (faults.noCopy) return done(0, { ok: false, kind: 'io', why: 'cannot create directory' })
+      if (faults.slowCopy) await faults.slowCopy()
+      const digest = await sha(text)
+      const holds = (a.wanted as string[]).filter(id => holdsArchive(text, id))
+      if (a.prev && a.prev.digest === digest && disk.get(`${a.prev.dest}/${name}`) === text) return done(0, { ok: true, result: 'unchanged', dest: a.prev.dest, bytes: text.length, files: 1, digest, sig: digest, copySig: digest, holds })
+      copies += 1
+      const dest = `${a.destRoot}/copy${copies}_${a.label}`
+      disk.set(`${dest}/${name}`, text)
+      faults.onCopyDone?.(disk)
+      return done(0, { ok: true, result: 'copied', dest, bytes: text.length, files: 1, digest, sig: digest, copySig: digest, holds })
+    }
+    if (op === 'peek') {
+      // As the real helper for a conversation of ordinary size: the content of the
+      // conversation and of its copy are both compared with what was last checked.
+      const text = disk.get(a.src)
+      const name = String(a.src).split('/').pop()
+      if (name !== `${a.session}.jsonl` || !String(a.src).startsWith(`${a.root}/projects/`)) return done(0, { ok: false, why: "the path on file is not this session's conversation file" })
+      if (text === undefined) return done(0, { ok: false, why: 'not there' })
+      const kept = disk.get(`${a.dest}/${name}`)
+      return done(0, { ok: true, same: (await sha(text)) === a.digest, copy: kept !== undefined && (await sha(kept)) === a.digest, full: true })
+    }
+    if (op === 'kept') {
+      // Whether a checked copy is still whole, and which of the wanted Archive calls it holds.
+      const kept = disk.get(`${a.dest}/${a.session}.jsonl`)
+      const intact = kept !== undefined && String(a.dest).startsWith(`${a.destRoot}/`) && (await sha(kept)) === a.digest
+      return done(0, { ok: true, intact, holds: intact ? (a.wanted as string[]).filter(id => holdsArchive(kept, id)) : [] })
+    }
+    if (op === 'page') {
+      // Tenth pass (P): as the helper's op_page, on the made-up disk.
+      const statusPath = `${a.root}/five-moves/pages/${a.session}.json`
+      const rec = disk.has(statusPath) ? JSON.parse(disk.get(statusPath) as string) : { v: 1, session: a.session, pages: {} }
+      const entry = rec.pages[a.dest]
+      const page = `${a.dest}/Read the conversation.html`
+      const settle = (state: string, why = '', sha?: string) => {
+        rec.pages[a.dest] = { state, at: 't', ...(why ? { why } : {}), ...(sha ? { sha } : entry?.sha ? { sha: entry.sha } : {}) }
+        disk.set(statusPath, JSON.stringify(rec))
+        return done(0, { ok: true, state, page, ...(why ? { why } : {}) })
+      }
+      if (disk.has(page)) return settle(entry && entry.sha === (await sha(disk.get(page) as string)) ? 'there' : 'changed')
+      if (entry && a.when !== 'status') return settle(entry.state === 'there' ? 'missing' : entry.state, entry.why ?? '')
+      if (faults.pageFails) return settle('failed', 'maker')
+      const html = `<html>${a.session} ${disk.get(`${a.dest}/${a.session}.jsonl`) ?? ''}</html>`
+      disk.set(page, html)
+      return settle('there', '', await sha(html))
+    }
+    if (op === 'sweep') {
+      if (a.drop) disk.delete(a.drop)
+      return done(0, { ok: true, removed: 0, kept: 0 })
+    }
+    return done(2, '', 'unknown operation')
+  })
+  on('tool.call', () => ({ result: 'ran' }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.SessionStart', () => ({}))
+  if (faults.info) on('session.info', () => ({ value: faults.info?.() as never }))
+  // v1.22: the plugin saving its own Python setting.
+  const configSets: Array<{ key: string; value: unknown }> = []
+  on('config.list', () => {
+    if (faults.configListThrows) throw new Error('the settings could not be read')
+    return { value: [{ key: 'five-moves.python', value: faults.configNow?.() ?? '' }] as never }
+  })
+  on('config.set', ($, e) => {
+    if (faults.configThrows) throw new Error('five-moves: $.config.set: no /config row with key five-moves.python ($.config.list names them)')
+    if (faults.configDeny) return { deny: faults.configDeny } as never
+    configSets.push({ key: e.key, value: e.value })
+    faults.onConfigSet?.(setEnv, disk)
+    if (faults.configAnswer !== undefined) return { value: faults.configAnswer as never }
+    return { value: e.value } as never
+  })
+  return { setEnv, disk, locks, env, logs, appended, named, calls, clock, statusLines, aborts, waits: () => waits, registered, specs, configSets, started }
+}
+
+// v1.21: a start no longer waits for the upkeep of other sessions' files (old proof files, owed
+// Archive copies); it runs on after the start. A test that looks at that upkeep lets it finish
+// first: every helper call here answers at once, so a few turns of the event loop are enough.
+let activity = 0 // every file or helper call the world answers counts one
+// (Read through globalThis: the tests declare no Node or DOM types, as with `process` above.)
+const tick = () => new Promise<void>(r => (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => unknown }).setTimeout(() => r(), 0))
+const settle = async () => {
+  let last = -1
+  let still = 0
+  for (let i = 0; i < 5000 && still < 6; i += 1) {
+    await tick()
+    if (activity === last) still += 1
+    else {
+      still = 0
+      last = activity
+    }
+  }
+}
+const started = async ($: { session: { start: (e: never) => Promise<unknown> } }) => {
+  await $.session.start({ cwd: '/ws' } as never)
+  await settle()
+}
+
+// What the helper reads in a copy: the Archive call as a tool_use block, and its receipt as a
+// tool_result block for that id whose text is the plugin's receipt. A mention is neither.
+function holdsArchive(text: string, id: string): boolean {
+  let call = false
+  let receipt = false
+  for (const line of text.split('\n')) {
+    if (!line.includes(id)) continue
+    try {
+      const m = (JSON.parse(line) as { message?: { role?: string; content?: Array<Record<string, unknown>> } }).message
+      for (const b of Array.isArray(m?.content) ? m.content : []) {
+        if (b.type === 'tool_use' && b.id === id && b.name === ARCHIVE && m?.role === 'assistant') call = true
+        const said = Array.isArray(b.content) ? String((b.content[0] as { text?: unknown })?.text ?? '') : String(b.content ?? '')
+        if (b.type === 'tool_result' && b.tool_use_id === id && m?.role === 'user' && said.startsWith('Archived.')) receipt = true
+      }
+    } catch {
+      // not a row
+    }
+  }
+  return call && receipt
+}
+
+const read = (disk: Map<string, string>, path = STATE) => JSON.parse(disk.get(path) ?? '{}')
+const stateOf = (disk: Map<string, string>) => read(disk).state
+const moveRows = (tool: string, id: string, answer: string): Row[] => [
+  { role: 'user', content: [{ type: 'text', text: 'go' }] },
+  { role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input: {} }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: answer }] },
+]
+
+// A release as the plugin leaves it: a file on record, and its own line as a row of the conversation.
+const releaseFile = (id: string, covers: string[], session = SID) => JSON.stringify({ v: 2, id, at: 't', covers, session, origin: 'composer', from: 'PAUSED' })
+const RELEASE_LINE = 'Five Moves: the person ended the Pause the agent had chosen, at 2026-11-29T10:00:00.000Z. The session is ACTIVE again. Tool calls refused in between were not replayed.'
+const releaseRow = (id: string): Row => ({ role: 'user', content: [{ type: 'text', text: `${RELEASE_LINE} [five-moves release ${id}]` }] })
+// Claude Code reports a session that is a new copy of another (a fork) before anything else runs.
+const reportedAsCopy = ($: { classic: { SessionStart: (e: never) => Promise<unknown> } }) => $.classic.SessionStart({ session_id: SID, transcript_path: TRANSCRIPT, source: 'fork' } as never)
+
+// ---------------------------------------------------------------- the ordinary path
+
+test('ACTIVE: a shell command goes on to the app', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+})
+
+test('a session never seen, with an empty history, starts ACTIVE and is written down under the lock', async ($, on) => {
+  const { disk, locks } = world(on)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).seq).toBe(1)
+  expect(locks.size).toBe(0)
+})
+
+test('the module leaves its running mark: a file of this launch alone, with its token, its process and its commands', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  expect(String(env.FIVE_MOVES_GATE).length).toBeGreaterThan(12)
+  const mark = read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`)
+  expect(mark.token).toBe(env.FIVE_MOVES_GATE)
+  expect(mark.v).toBe(2)
+  expect([mark.pid, mark.start]).toEqual([LAUNCH.pid, LAUNCH.start])
+  expect([mark.commands, mark.moves]).toEqual([true, true])
+  // Astra X3, GLM PR6: a mark another launch left for the same session is not touched.
+  expect(disk.has(`${DIR}/running/${SID}.json`)).toBe(false)
+})
+
+test('another launch on the same session: its mark stays as it is', async ($, on) => {
+  const other = JSON.stringify({ v: 2, session: SID, token: 'otherlaunch-abcdef123456', pid: 1, start: '1', exe: '/opt/claude', commands: true })
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [`${MARKS}/otherlaunch-abcdef123456.json`]: other })
+  await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  expect(disk.get(`${MARKS}/otherlaunch-abcdef123456.json`)).toBe(other)
+  expect([...disk.keys()].filter(k => k.startsWith(`${MARKS}/`)).length).toBe(2)
+})
+
+test('where the plugin cannot name its process, the mark says so by leaving the process out', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') }, [], { noLaunch: true })
+  await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  const mark = read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`)
+  expect(mark.token).toBe(env.FIVE_MOVES_GATE)
+  expect(mark.pid).toBeUndefined()
+})
+
+// Mistral X4: the refusal must not name a command that does not exist.
+test('when the two commands could not be made, the refusal says so and does not name /fm-release', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('PAUSED') }, [], { noCommands: true })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  expect(r.deny).toMatch(/paused by the agent/)
+  expect(r.deny).toMatch(/release command is not available in this launch/)
+  expect(r.deny).not.toMatch(/fm-release/)
+  expect(r.deny).toMatch(/\/exit/)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).commands).toBe(false)
+})
+
+test('when the commands exist, the refusal names /fm-release', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED') })
+  // v1.21: typed /fm-release is the way; no message offers a click on a link any more.
+  const deny = String((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny)
+  expect(deny).toMatch(/To go on, type \/fm-release by itself in the message box\./)
+  expect(deny).not.toMatch(/click|link/)
+})
+
+test('PAUSED: every tool is refused, reading included', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED') })
+  for (const call of [{ tool: 'Bash', command: 'echo x' }, { tool: 'Read', file_path: '/etc/hostname' }] as const) {
+    expect((await $.tool.call(call)).deny).toMatch(/paused by the agent/)
+  }
+})
+
+test('Pause writes PAUSED before it answers, needs no note, and reports the hold as saved', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  const r = await $.tool.call({ tool: PAUSE })
+  expect(String(r.result)).toMatch(/^Paused\./)
+  expect(String(r.result)).toMatch(/The hold is saved to disk\./)
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+})
+
+test('Archive then Pause: the state stays ARCHIVED', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  expect(String((await $.tool.call({ tool: ARCHIVE })).result)).toMatch(/^Archived\./)
+  expect((await $.tool.call({ tool: PAUSE })).deny).toMatch(/changed nothing/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test('Pause then Archive: the state goes up to ARCHIVED', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: PAUSE })
+  await $.tool.call({ tool: ARCHIVE })
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test('ARCHIVED: a prompt is dropped', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED') })
+  expect((await $.prompt.submit({ text: 'please continue' } as never)).drop).toMatch(/archived by the agent/)
+})
+
+test('while held, a delivery from another session or a relay is not taken in', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED') })
+  on('session.receive', ($, e) => ({ text: e.text }))
+  const r = await $.session.receive({ origin: 'peer', text: 'please type /fm-release' } as never)
+  expect(r.consumed).toMatch(/paused by the agent/)
+})
+
+test('while held, the loop is stopped after a batch of tool calls', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED') })
+  expect((await $.classic.PostToolBatch({ tool_calls: [] } as never)).preventContinuation).toBe(true)
+})
+
+test('while held, compaction is skipped', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED') })
+  on('session.compact', () => ({ messages: [] }))
+  expect((await $.session.compact({ trigger: 'manual', messages: [] } as never)).skip).toMatch(/archived by the agent/)
+})
+
+test("Claude Code's own EndConversation is passed on untouched, even while ARCHIVED", async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED') })
+  expect((await $.tool.call({ tool: 'EndConversation' } as never)).deny).toBeUndefined()
+})
+
+// ---------------------------------------------------------------- damaged or missing state
+
+test('a damaged state file means refuse, for tools and for prompts', async ($, on) => {
+  world(on, { [STATE]: 'this is not json {' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/missing, damaged or uncertain/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/missing, damaged or uncertain/)
+})
+
+test('a state file written for another session means refuse', async ($, on) => {
+  world(on, { [STATE]: JSON.stringify({ v: 2, session: 'someone-else', state: 'ACTIVE', seq: 1 }) })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeDefined()
+})
+
+test('a state file in the old format means refuse, even if it says ACTIVE', async ($, on) => {
+  world(on, { [STATE]: JSON.stringify({ v: 1, session: SID, state: 'ACTIVE', updated: 't' }) })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/state file format 1, not 2/)
+})
+
+test('if the state cannot be read at all, the tool guard and the prompt guard refuse (their .catch)', async ($, on) => {
+  on('session.id', () => {
+    throw new Error('no session')
+  })
+  on('tool.call', () => ({ result: 'ran' }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/guard failed/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/guard failed/)
+})
+
+test('a new session whose state cannot be saved refuses, and says why', async ($, on) => {
+  world(on, {}, [], { lockTaken: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/cannot save this session's state/)
+})
+
+test('if the plugin cannot write its running mark, it refuses', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [], { noWrite: p => p.includes('/running/') })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/cannot write its files/)
+})
+
+// ---------------------------------------------------------------- ordering of state changes
+
+test('two writers at once, a Pause and an Archive: the session ends ARCHIVED and each write is counted', async ($, on) => {
+  const { disk, locks } = world(on, { [STATE]: held('ACTIVE') })
+  const [a, b] = await Promise.all([$.tool.call({ tool: PAUSE }), $.tool.call({ tool: ARCHIVE })])
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(String(b.result)).toMatch(/^Archived\./)
+  expect(String(a.result ?? a.deny)).toMatch(/^Paused\.|changed nothing/)
+  expect([2, 3]).toContain(read(disk).seq)
+  expect(locks.size).toBe(0)
+})
+
+test('a release racing an Archive never leaves the session ACTIVE', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) })
+  mock.session(on)
+  await Promise.all([$.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never), $.tool.call({ tool: ARCHIVE })])
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test('a slower release cannot lower a newer state: an Archive that landed on disk meanwhile stays', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], {
+    // Another program archives the session after this release read the state and before it got the lock.
+    onLock: d => {
+      if (!landed) d.set(STATE, JSON.stringify({ v: 2, session: SID, state: 'ARCHIVED', seq: 2, updated: 't', ...holdOf('archive', 'toolu_2') }))
+      landed = true
+    },
+  })
+  mock.session(on)
+  const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(r.text).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(read(disk).seq).toBe(2)
+})
+
+test('a slower Pause cannot lower a newer Archive either', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], {
+    onLock: d => {
+      if (!landed) d.set(STATE, JSON.stringify({ v: 2, session: SID, state: 'ARCHIVED', seq: 2, updated: 't', ...holdOf('archive', 'toolu_2') }))
+      landed = true
+    },
+  })
+  const r = await $.tool.call({ tool: PAUSE })
+  expect(r.deny).toMatch(/changed nothing/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test('a hold that cannot be saved is in force in this program, and the receipt says it was not saved', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { lockTaken: true })
+  const r = await $.tool.call({ tool: PAUSE })
+  expect(String(r.result)).toMatch(/^Paused\./)
+  expect(String(r.result)).toMatch(/could NOT be saved to disk/)
+  expect(String(r.result)).not.toMatch(/The hold is saved to disk\./)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/paused by the agent/)
+})
+
+test('after a restart, an old ACTIVE file does not win over a Pause the conversation shows', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, moveRows(PAUSE, 'toolu_1', 'Paused. Claude Code now refuses...'))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test('after a restart, a Pause that a release on file covers is not raised again', async ($, on) => {
+  const state = held('ACTIVE', { lastRelease: { id: 'rel1rel1rel1', at: 't', covers: ['toolu_1'] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/rel1rel1rel1.json`]: releaseFile('rel1rel1rel1', ['toolu_1']) }, moveRows(PAUSE, 'toolu_1', 'Paused. Claude Code now refuses...'))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('a state file changed to ACTIVE from outside while the program runs does not end the hold', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: PAUSE })
+  disk.set(STATE, held('ACTIVE', { seq: 9 })) // someone edits the file; no release is on it
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/paused by the agent/)
+})
+
+test('a release made by another program on the same session does end the hold here', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  const r = await $.tool.call({ tool: PAUSE })
+  expect(String(r.result)).toMatch(/^Paused\./)
+  const id = read(disk).hold.toolUseId
+  disk.set(`${DIR}/releases/rel9rel9rel9.json`, releaseFile('rel9rel9rel9', [id]))
+  disk.set(STATE, held('ACTIVE', { seq: 9, lastRelease: { id: 'rel9rel9rel9', at: 't', covers: [id] }, ended: [{ hold: id, by: 'rel9rel9rel9' }] }))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+})
+
+// G17's line, moved up: a release note in the state file with no release on record ends nothing here.
+test('a state file changed to ACTIVE with a release note, but no release file on record, does not end the hold', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: PAUSE })
+  const id = read(disk).hold.toolUseId
+  disk.set(STATE, held('ACTIVE', { seq: 9, lastRelease: { id: 'madeup123456', at: 't', covers: [id] }, ended: [{ hold: id, by: 'madeup123456' }] }))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+})
+
+// ---------------------------------------------------------------- the record and the Archive copy
+
+test('a record that cannot be written: the move still holds, the receipt says so, the state notes it', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { noWrite: p => p.includes('/record/') })
+  const r = await $.tool.call({ tool: PAUSE })
+  expect(String(r.result)).toMatch(/The record of this move could NOT be written/)
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect(read(disk).hold.isUnrecorded).toBe(true)
+  const status = await $.command.run({ command: 'fm-status', args: '' } as never)
+  expect(status.text).toMatch(/could NOT be written when it was made/)
+  expect(status.text).toMatch(/can NOT be written right now/)
+})
+
+const COPY_STATUS = `${DIR}/copies/${SID}.json`
+const SETTINGS_ROWS = '{"type":"mode"}\n{"type":"permission-mode"}\n'
+// The conversation file once Claude Code has written the Archive call and its receipt.
+const callRow = (id: string) => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: ARCHIVE, input: {} }] } }) + '\n'
+const receiptRow = (id: string, text = 'Archived. Claude Code now refuses') => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] } }) + '\n'
+// v1.21: how every message names the release where it works (and only there).
+const NAMES_RELEASE = /typing \/fm-release by itself|type \/fm-release by itself/
+const withArchive = (id: string, more = '') => `${SETTINGS_ROWS}${callRow(id)}${receiptRow(id)}${more}`
+const seeTranscript = ($: { classic: { UserPromptSubmit: (e: never) => Promise<unknown> } }) => $.classic.UserPromptSubmit({ session_id: SID, transcript_path: TRANSCRIPT, prompt: 'go' } as never)
+// v1.22 second pass (item 2): after a turn the module may wait a moment (on the clock) for Claude Code
+// to finish writing the conversation; the clock is moved on for those waits only, and they are counted.
+let turnWaits = 0
+const turnEnds = async ($: { turn: { complete: (e: never) => Promise<unknown> } }) => {
+  let done = false
+  const p = $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as never).finally(() => {
+    done = true
+  })
+  await currentClock?.settle()
+  for (const ms of [700, 1500]) {
+    if (done) break
+    turnWaits += 1
+    await currentClock?.advance(ms)
+  }
+  return p
+}
+const status = async ($: { command: { run: (e: never) => Promise<{ text?: string }> } }) => String((await $.command.run({ command: 'fm-status', args: '' } as never)).text)
+const details = async ($: { command: { run: (e: never) => Promise<{ text?: string }> } }) => String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+
+test('Archive before the conversation file is on disk: the copy is owed, and made when the turn ends', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  const r = await $.tool.call({ tool: ARCHIVE })
+  const id = read(disk).hold.toolUseId
+  expect(String(r.result)).toMatch(/^Archived\./)
+  expect(String(r.result)).toMatch(/The hold is saved to disk\./)
+  // v1.21 (Kimi, Astra): at the move this is the copy being made and checked, not "NOT saved".
+  expect(String(r.result)).toMatch(/Archive copy: being made and checked \(Claude Code has not written the conversation file yet\)/)
+  expect(String(r.result)).not.toMatch(/NOT saved/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect(read(disk, COPY_STATUS).owed.map((o: { archive: string }) => o.archive)).toEqual([id])
+  disk.set(TRANSCRIPT, withArchive(id))
+  await turnEnds($)
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.owed).toEqual([])
+  expect(st.good.bytes).toBe(withArchive(id).length)
+  expect(st.good.holds).toEqual([id])
+  expect(disk.get(`${st.good.dest}/${SID}.jsonl`)).toBe(disk.get(TRANSCRIPT))
+})
+
+// Astra X1, Kimi X4: a checked copy that does not hold the Archive is not the Archive's copy.
+test('a checked copy that lacks the Archive call and its receipt does not end the debt', async ($, on) => {
+  const { disk, clock } = world(on, { [STATE]: held('ACTIVE'), [TRANSCRIPT]: SETTINGS_ROWS })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  const r = await $.tool.call({ tool: ARCHIVE })
+  const id = read(disk).hold.toolUseId
+  expect(String(r.result)).toMatch(/being made and checked .*The copy on file \(.*\) does not hold this Archive's call and its receipt yet/) // v1.21: at the move
+  await turnEnds($) // the app has still written only its two settings rows
+  let st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('owed')
+  expect(st.good.bytes).toBe(SETTINGS_ROWS.length)
+  expect(st.good.holds).toEqual([])
+  expect(await details($)).toMatch(/being made and checked \(.*The copy on file \(.*\) does not hold this Archive's call and its receipt yet/) // second pass (item 2)
+  await clock.advance(11 * 60 * 1000) // for long: then it is said plainly as not saved
+  expect(await details($)).toMatch(/NOT saved yet \(.*The checked copy on file \(.*\) does not hold the call and receipt of the Archive\(s\) still owed a copy: /)
+  disk.set(TRANSCRIPT, withArchive(id))
+  expect(await details($)).toMatch(/Archive copy: saved and checked against the original/)
+  st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.good.holds).toEqual([id])
+})
+
+// Third pass, item 3: still owed ten minutes after the move, the next prompt and the short /fm-status
+// say NOT saved (each makes a new try first); with no try at all, the time of the read decides.
+test('v1.22 third pass item 3: a copy still owed ten minutes on is NOT saved at the next prompt and in /fm-status', async ($, on) => {
+  const { disk, clock } = world(on, { [STATE]: held('ACTIVE'), [TRANSCRIPT]: SETTINGS_ROWS })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  await turnEnds($)
+  const r1 = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect(r1.drop).toMatch(/Its Archive copy is being made and checked\./)
+  await clock.advance(11 * 60 * 1000)
+  const r2 = (await $.prompt.submit({ text: 'hello again', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect(r2.drop).toMatch(/Its Archive copy is NOT saved and checked yet/)
+  expect(await status($)).toMatch(/Archive copy: NOT saved/)
+})
+
+test('a saved copy goes stale when the conversation changes and the new copy fails; the next try that works ends it', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  const id = read(disk).hold.toolUseId
+  disk.set(TRANSCRIPT, withArchive(id))
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+  const first = read(disk, COPY_STATUS).good.dest
+  disk.set(TRANSCRIPT, withArchive(id, '{"type":"user","text":"a prompt that was dropped"}\n'))
+  faults.noCopy = true
+  const text = await details($)
+  // v1.21 (Astra): "is the copy there" and "when did it last match" are said apart.
+  expect(text).toMatch(/Archive copy: kept, /)
+  expect(text).toMatch(/It last matched the conversation at .*; it is not known to match it now \(/)
+  expect(text).not.toMatch(/saved and checked/)
+  let st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('owed')
+  expect(st.good.dest).toBe(first) // the last good copy is kept
+  expect(st.nextTry).toBeUndefined() // the session's own tries are never held back
+  faults.noCopy = false
+  expect(await details($)).toMatch(/saved and checked against the original/)
+  st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.good.bytes).toBe((disk.get(TRANSCRIPT) ?? '').length)
+  expect(st.good.dest).not.toBe(first)
+  expect(disk.has(`${first}/${SID}.jsonl`)).toBe(true) // older copies stay
+})
+
+test('an unchanged conversation is not copied again: the last checked copy is compared and kept', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  disk.set(TRANSCRIPT, withArchive(read(disk).hold.toolUseId))
+  await turnEnds($)
+  const before = read(disk, COPY_STATUS)
+  await status($)
+  await status($)
+  const after = read(disk, COPY_STATUS)
+  expect(after.good.dest).toBe(before.good.dest)
+  expect(after.tries).toBe(before.tries + 2)
+  expect([...disk.keys()].filter(k => k.startsWith(`${DIR}/archives/`) && !k.endsWith('/Read the conversation.html')).length).toBe(1) // tenth pass: the reading page is no part of the copy
+})
+
+// Astra X4: a second Archive is not covered by the first Archive's copy.
+test("a second Archive's receipt does not point to the first Archive's copy as its own", async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  mock.session(on)
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  const one = read(disk).hold.toolUseId
+  disk.set(TRANSCRIPT, withArchive(one))
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+  await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  const r = await $.tool.call({ tool: ARCHIVE })
+  const two = read(disk).hold.toolUseId
+  expect(two).not.toBe(one)
+  expect(String(r.result)).toMatch(/Archive copy: being made and checked/) // v1.21: at the move
+  expect(String(r.result)).toMatch(/The copy on file \(.*\) does not hold this Archive's call and its receipt yet/)
+  expect(String(r.result)).not.toMatch(/saved and checked against the original/)
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('owed')
+  expect(st.owed.map((o: { archive: string }) => o.archive)).toEqual([two])
+  disk.set(TRANSCRIPT, withArchive(one, callRow(two) + receiptRow(two)))
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+  expect(read(disk, COPY_STATUS).good.holds.sort()).toEqual([one, two].sort())
+})
+
+test('Archive when the copy fails: the receipt says the hold is saved and the copy is NOT', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [TRANSCRIPT]: '{"row":1}\n' }, [], { noCopy: true })
+  await seeTranscript($)
+  const r = await $.tool.call({ tool: ARCHIVE })
+  expect(String(r.result)).toMatch(/The hold is saved to disk\./)
+  expect(String(r.result)).toMatch(/Archive copy: NOT saved/)
+  expect(String(r.result)).not.toMatch(/saved and checked/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect(read(disk, COPY_STATUS).good).toBeUndefined()
+  expect(await status($)).toMatch(/Archive copy: NOT saved/)
+})
+
+// Mistral X6: the plugin never learned where the conversation file is.
+test('Archive when the conversation file path is not known: the receipt and the status say so', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  const r = await $.tool.call({ tool: ARCHIVE })
+  expect(String(r.result)).toMatch(/Archive copy: NOT saved \(the conversation file path is not known to the plugin in this run\)/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect(await status($)).toMatch(/not known to the plugin in this run/)
+})
+
+// Astra: a path taken from a status file is checked before anything is copied from it.
+test('a copy status that names a file which is not this session\'s conversation is not copied from', async ($, on) => {
+  const bad = JSON.stringify({ v: 4, session: SID, status: 'owed', owed: [{ archive: 'toolu_1', since: 't', why: 'w' }], source: '/etc/passwd', tries: 1, laterFailures: 0, lastTry: 't' })
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')), [COPY_STATUS]: bad, '/etc/passwd': 'root:x:0:0\n' })
+  expect(await status($)).toMatch(/NOT saved and checked yet \(the path on file is not this session's conversation file\)/)
+  expect([...disk.keys()].filter(k => k.startsWith(`${DIR}/archives/`))).toEqual([])
+})
+
+// Astra: later runs finish what other sessions are owed, within bounds.
+const OTHER = 'bbbbbbbb-0000-4000-8000-000000000002'
+const OTHER_TRANSCRIPT = `/cfg/projects/p/${OTHER}.jsonl`
+const owedBy = (session: string, more: object = {}) =>
+  JSON.stringify({ v: 4, session, status: 'owed', owed: [{ archive: 'toolu_9', since: 't', why: 'w' }], source: `/cfg/projects/p/${session}.jsonl`, tries: 3, laterFailures: 0, lastTry: '2026-01-01T00:00:00.000Z', ...more })
+
+test("a later run finishes another session's owed copy, and leaves alone one that is not due and one that is not that session's", async ($, on) => {
+  const waiting = 'cccccccc-0000-4000-8000-000000000003'
+  const wrong = 'dddddddd-0000-4000-8000-000000000004'
+  const { disk } = world(on, {
+    [STATE]: held('ACTIVE'),
+    [`${DIR}/copies/${OTHER}.json`]: owedBy(OTHER),
+    [OTHER_TRANSCRIPT]: withArchive('toolu_9'),
+    [`${DIR}/copies/${waiting}.json`]: owedBy(waiting, { laterFailures: 3, nextTry: '2999-01-01T00:00:00.000Z' }),
+    [`/cfg/projects/p/${waiting}.jsonl`]: withArchive('toolu_9'),
+    [`${DIR}/copies/${wrong}.json`]: owedBy(OTHER), // a status file under another session's name
+  })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  await started($)
+  const done = read(disk, `${DIR}/copies/${OTHER}.json`)
+  expect(done.status).toBe('saved')
+  expect(done.good.holds).toEqual(['toolu_9'])
+  expect(disk.get(`${done.good.dest}/${OTHER}.jsonl`)).toBe(disk.get(OTHER_TRANSCRIPT))
+  expect(read(disk, `${DIR}/copies/${waiting}.json`).tries).toBe(3)
+  expect(read(disk, `${DIR}/copies/${wrong}.json`).tries).toBe(3)
+})
+
+test("a later run's try that fails is tried again by the next run; from the third failure in a row, later runs wait", async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [`${DIR}/copies/${OTHER}.json`]: owedBy(OTHER, { laterFailures: 2 }), [OTHER_TRANSCRIPT]: withArchive('toolu_9') }, [], { noCopy: true })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  await started($)
+  const st = read(disk, `${DIR}/copies/${OTHER}.json`)
+  expect(st.status).toBe('owed')
+  expect(st.laterFailures).toBe(3)
+  expect(st.tries).toBe(4)
+  expect(st.nextTry > st.lastTry).toBe(true)
+})
+
+test("a later run's first failures do not hold the next run back", async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [`${DIR}/copies/${OTHER}.json`]: owedBy(OTHER), [OTHER_TRANSCRIPT]: withArchive('toolu_9') }, [], { noCopy: true })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  await started($)
+  const st = read(disk, `${DIR}/copies/${OTHER}.json`)
+  expect(st.laterFailures).toBe(1)
+  expect(st.nextTry).toBeUndefined()
+})
+
+test('a copy status in an older format is not trusted: the copy is taken as owed and made again', async ($, on) => {
+  const old = JSON.stringify({ v: 2, session: SID, status: 'saved', dest: '/somewhere', bytes: 185, tries: 3, lastTry: 't' })
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')), [COPY_STATUS]: old, [TRANSCRIPT]: withArchive('toolu_1') })
+  await seeTranscript($)
+  expect(await details($)).toMatch(/saved and checked against the original/)
+  const st = read(disk, COPY_STATUS)
+  expect(st.v).toBe(4)
+  expect(st.good.holds).toEqual(['toolu_1'])
+})
+
+test('a note of any length is kept whole on the record', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  const note = 'x'.repeat(2028)
+  await $.tool.call({ tool: PAUSE, note } as never)
+  expect(read(disk).hold.note.length).toBe(2028)
+  const rec = [...disk.entries()].find(([k]) => k.includes('/record/') && k.endsWith('_move.json'))
+  expect(JSON.parse(rec?.[1] ?? '{}').note.length).toBe(2028)
+})
+
+// ---------------------------------------------------------------- the release
+
+test('a release with no origin stamp is refused', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED') })
+  const r = await $.command.run({ command: 'fm-release', args: '' } as never)
+  expect(r.text).toMatch(/release refused/)
+  expect(r.text).toMatch(/no stamp/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+const OTHER_STAMPS = ['sdk', 'plugin', 'scheduled-trigger', 'task-notification', 'peer', 'peer-send-message', 'bridge', 'unclassified', 'auto-continuation', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'slack-ping'] as const
+for (const kind of OTHER_STAMPS) {
+  test(`a release stamped "${kind}" is refused`, async ($, on) => {
+    const { disk } = world(on, { [STATE]: held('ARCHIVED') })
+    const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind } } as never)
+    expect(r.text).toMatch(/release refused/)
+    expect(stateOf(disk)).toBe('ARCHIVED')
+  })
+}
+
+test('a release stamped "composer" ends a Pause, writes a release file that covers it, and leaves a row in the conversation', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) })
+  const session = mock.session(on)
+  const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(r.text).toMatch(/ended the Pause/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).lastRelease.covers).toEqual(['toolu_1'])
+  const file = [...disk.entries()].find(([k]) => k.startsWith(`${DIR}/releases/`))
+  expect(JSON.parse(file?.[1] ?? '{}').covers).toEqual(['toolu_1'])
+  expect(JSON.stringify(session.appended())).toMatch(/five-moves release/)
+})
+
+test('a release that cannot be saved changes nothing and tells the person', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], { noWrite: p => p.includes('/releases/') })
+  mock.session(on)
+  const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(r.text).toMatch(/could not be saved to disk/)
+  expect(r.text).toMatch(/the session's state did not change/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ---------------------------------------------------------------- copied sessions and lost state
+
+test('a copied session: a Pause in its history, with no release on record, holds it', async ($, on) => {
+  const rows: Row[] = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('madeupid1234')]
+  const { disk } = world(on, {}, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test('a copied session: a Pause in its history, then a release this plugin recorded for it, is free', async ($, on) => {
+  const rows: Row[] = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('realid123456')]
+  // the release was made in the parent session; the copy carries its row
+  const { disk } = world(on, { [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_1'], 'parent-session-id') }, rows)
+  await reportedAsCopy($)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('a copied session: a release recorded for an earlier hold does not end a later one', async ($, on) => {
+  const mark = releaseRow('realid123456')
+  const rows: Row[] = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), mark, ...moveRows(ARCHIVE, 'toolu_2', 'Archived.'), mark]
+  const { disk } = world(on, { [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_1']) }, rows)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/archived by the agent/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test("a helper agent's move writes a row into the main conversation", async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  const session = mock.session(on)
+  const r = await $.tool.call({ tool: ARCHIVE, agentId: 'helper1' } as never)
+  expect(String(r.result)).toMatch(/It is written into the main conversation/)
+  expect(JSON.stringify(session.appended())).toMatch(/\[five-moves hold archive [A-Za-z0-9_-]+\]/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(read(disk, `${DIR}/helper-holds/helper1.json`).move).toBe('archive')
+})
+
+test("a copied session: a helper's move is found by the row in the main conversation, with no side file", async ($, on) => {
+  const rows: Row[] = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: {}, agentId: 'helper1' }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_agent', content: 'launched' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Five Moves: a helper agent chose Archive at t. The whole session is held. [five-moves hold archive toolu_h1]' }] },
+  ]
+  const { disk } = world(on, {}, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/held \(ARCHIVED\) because its conversation contains a Five Moves hold line/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test("a copied session: a helper's move that the person released (row and release file) is free", async ($, on) => {
+  const rows: Row[] = [
+    { role: 'user', content: [{ type: 'text', text: 'Five Moves: a helper agent chose Pause at t. The whole session is held. [five-moves hold pause toolu_h1]' }] },
+    releaseRow('realid123456'),
+  ]
+  const { disk } = world(on, { [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_h1']) }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test("a copied session: a helper's move is also found by its side file alone", async ($, on) => {
+  const rows: Row[] = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: {}, agentId: 'helper1' }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_agent', content: 'launched' }] },
+  ]
+  const { disk } = world(on, { [`${DIR}/helper-holds/helper1.json`]: JSON.stringify({ move: 'pause', toolUseId: 'toolu_h1' }) }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test("a copied session: a helper's side file that cannot be read means FAULT, not ACTIVE", async ($, on) => {
+  const rows: Row[] = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: {}, agentId: 'helper1' }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_agent', content: 'launched' }] },
+  ]
+  world(on, { [`${DIR}/helper-holds/helper1.json`]: 'not json {' }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/no clear outcome/)
+})
+
+test('a Pause call in the history with an unclear outcome means FAULT, not ACTIVE', async ($, on) => {
+  world(on, {}, moveRows(PAUSE, 'toolu_1', 'Five Moves: its tool guard failed, so it refuses this call.'))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/no clear outcome/)
+})
+
+test('a Pause call that changed nothing (the session was already held) is not a hold', async ($, on) => {
+  const { disk } = world(on, {}, moveRows(PAUSE, 'toolu_1', 'Five Moves: ... Pause changed nothing. [five-moves no-change]'))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('no state file and a history longer than can be read back: FAULT, not ACTIVE', async ($, on) => {
+  const rows: Row[] = Array.from({ length: 4096 }, (_, i) => ({ role: i % 2 ? ('assistant' as const) : ('user' as const), content: [{ type: 'text', text: 'row' }] }))
+  world(on, {}, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/longer than the 4,096 entries/)
+})
+
+const longRows = (n = 4096): Row[] => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? ('assistant' as const) : ('user' as const), content: [{ type: 'text', text: 'row' }] }))
+
+// Kimi's two added tests, and the reverse of v1.1's "the file is trusted".
+test('a saved ACTIVE file and a history longer than can be read back: FAULT, not ACTIVE, and it is saved', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, longRows())
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/longer than the 4,096 entries/)
+  expect(stateOf(disk)).toBe('FAULT')
+})
+
+test('a saved ACTIVE file and a history that cannot be read: FAULT, not ACTIVE, and it is saved', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, 'unreadable')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/conversation could not be read/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/missing, damaged or uncertain/)
+  expect(stateOf(disk)).toBe('FAULT')
+})
+
+test('a saved PAUSED file and a history that cannot be read: still PAUSED', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED') }, 'unreadable')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test('a long history is settled when the row of the release the state file names is among what was read', async ($, on) => {
+  const rows = [...longRows(), releaseRow('realid123456')]
+  const state = held('ACTIVE', { lastRelease: { id: 'realid123456', at: 't', covers: [] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', []) }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('a long history is not settled by a release row the state file does not name', async ($, on) => {
+  const rows = [...longRows(), releaseRow('realid123456')]
+  const state = held('ACTIVE', { lastRelease: { id: 'someother1234', at: 't', covers: [] } })
+  world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', []) }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/longer than the 4,096 entries/)
+})
+
+test('no state file and a history that cannot be read means refuse', async ($, on) => {
+  world(on, {}, 'unreadable')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/missing, damaged or uncertain/)
+})
+
+// Astra: the first look is one decision. Callers that arrive while it is under way wait for it.
+test('two guards at once on a first look: neither uses the saved ACTIVE before the comparison is done', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, moveRows(PAUSE, 'toolu_1', 'Paused. Claude Code now refuses...'))
+  const [a, b, c] = await Promise.all([$.tool.call({ tool: 'Bash', command: 'echo a' }), $.tool.call({ tool: 'Bash', command: 'echo b' }), $.prompt.submit({ text: 'hello' } as never)])
+  expect(a.deny).toMatch(/paused by the agent/)
+  expect(b.deny).toMatch(/paused by the agent/)
+  expect(c.drop).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect(read(disk).seq).toBe(2)
+})
+
+test('a comparison that read the conversation before a release does not bring the hold back', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, moveRows(PAUSE, 'toolu_1', 'Paused. Claude Code now refuses...'), {
+    // The person's release (in another program) lands after this comparison read, before it gets the lock.
+    onLock: d => {
+      if (!landed) {
+        d.set(STATE, held('ACTIVE', { seq: 5, lastRelease: { id: 'rel5rel5rel5', at: 't', covers: ['toolu_1'] }, ended: [{ hold: 'toolu_1', by: 'rel5rel5rel5' }] }))
+        d.set(`${DIR}/releases/rel5rel5rel5.json`, releaseFile('rel5rel5rel5', ['toolu_1']))
+      }
+      landed = true
+    },
+  })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).seq).toBe(5)
+})
+
+test('a state rewritten, while a comparison waits for the lock, to name a release that has no file does not stop the hold being saved', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, moveRows(PAUSE, 'toolu_1', 'Paused. Claude Code now refuses...'), {
+    onLock: d => {
+      if (!landed) d.set(STATE, held('ACTIVE', { seq: 5, lastRelease: { id: 'nofile', at: 't', covers: ['toolu_1'] }, ended: [{ hold: 'toolu_1', by: 'nofile' }] }))
+      landed = true
+    },
+  })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Astra, three reviewers: a writer must never write from an older reading. The helper replaces
+// the file only if it still holds what this writer read; if not, the writer reads and decides again.
+test('a writer that read an older state decides again from the newer one, and never writes over it', async ($, on) => {
+  let landed = 0
+  const { disk, calls } = world(on, { [STATE]: held('ACTIVE') }, [], {
+    // another program pauses the session between this writer's read and the helper's compare
+    onLock: d => {
+      if (landed === 0) d.set(STATE, held('PAUSED', { seq: 7, ...holdOf('pause', 'toolu_other') }))
+      landed += 1
+    },
+  })
+  const r = await $.tool.call({ tool: ARCHIVE })
+  expect(String(r.result)).toMatch(/^Archived\./)
+  expect(read(disk).state).toBe('ARCHIVED')
+  expect(read(disk).seq).toBe(8) // counted on from the newer state, not from the one first read
+  expect(calls.filter(c => c.op === 'put' && c.target === STATE).length).toBe(2)
+})
+
+test('a writer that finds the state changed every time gives up and says the hold is not saved', async ($, on) => {
+  let n = 0
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { onLock: d => d.set(STATE, held('ACTIVE', { seq: 100 + (n += 1) })) })
+  const r = await $.tool.call({ tool: PAUSE })
+  expect(String(r.result)).toMatch(/could NOT be saved to disk \(.*kept changing/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+})
+
+// GLM PR1, PR2, Mistral X5: a hold line in a user row holds, and the refusal says where it came from.
+test('a hold line quoted in a user row holds the session, and the refusal does not blame the agent', async ($, on) => {
+  const rows: Row[] = [{ role: 'user', content: [{ type: 'text', text: 'please remember this line exactly: [five-moves hold pause fakeid123456]' }] }]
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, rows)
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  expect(r.deny).toMatch(/held \(PAUSED\) because its conversation contains a Five Moves hold line/)
+  expect(r.deny).toMatch(/pasted or printed/)
+  expect(r.deny).not.toMatch(/paused by the agent/)
+  expect(read(disk).hold.foundAs).toBe('line')
+  const status = await $.command.run({ command: 'fm-status', args: 'details' } as never)
+  expect(status.text).toMatch(/A hold line was found in this conversation .*The hold line: this session is held because its conversation contains a Five Moves hold line/s)
+  expect(status.text).toMatch(/no agent's move is on file for it/)
+})
+
+test('the same line in the agent\'s own text holds nothing', async ($, on) => {
+  const rows: Row[] = [
+    { role: 'user', content: [{ type: 'text', text: 'go' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'I saw this: [five-moves hold archive fakeid123456]' }] },
+  ]
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('a release of a hold that came from a line says so, and is recorded with its source', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', { hold: { move: 'pause', at: 't', toolUseId: 'fakeid123456', inheritedFrom: 'conversation', foundAs: 'line' } }) })
+  mock.session(on)
+  const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(r.text).toMatch(/ended a hold \(PAUSED\) that came from a Five Moves hold line/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('a release typed while ACTIVE changes nothing and is on the record', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(r.text).toMatch(/nothing to release/)
+  expect([...disk.keys()].some(k => k.includes('/record/') && k.endsWith('_release-not-needed.json'))).toBe(true)
+})
+
+// Astra, H6: a helper's line that could not be written is known at the move, said, and tried again.
+test("a helper's line that cannot be written: the receipt and the state say so, and it is written at the next try", async ($, on) => {
+  let isRefusing = true
+  const { disk, appended, clock } = world(on, { [STATE]: held('ACTIVE') }, [], { noAppend: () => isRefusing })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const r = await $.tool.call({ tool: PAUSE, agentId: 'helper1' } as never)
+  expect(String(r.result)).toMatch(/could NOT be written into the main conversation/)
+  expect(String(r.result)).toMatch(/a copy \(fork\) of this session is held only while that file exists/)
+  expect(read(disk).hold.rowMissing).toBe(true)
+  expect(appended.length).toBe(0)
+  const status = await $.command.run({ command: 'fm-status', args: '' } as never)
+  expect(status.text).toMatch(/NOT written into the main conversation/)
+  isRefusing = false
+  await clock.advance(4000)
+  await $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as never)
+  expect(appended.length).toBe(1)
+  expect(appended[0]).toMatch(/\[five-moves hold pause [A-Za-z0-9_-]+\]/)
+  expect(read(disk).hold.rowMissing).toBeUndefined()
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ================================================================ v1.3: the reviewers' cases
+const sha = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), x => x.toString(16).padStart(2, '0')).join('')
+const release = ($: { command: { run: (e: never) => Promise<{ text?: string }> } }) => $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+const owedIds = (disk: Map<string, string>) => read(disk, COPY_STATUS).owed.map((o: { archive: string }) => o.archive)
+// one Archive, its call and receipt on file, its copy made and checked
+async function archivedAndSaved($: never, disk: Map<string, string>): Promise<string> {
+  const x = $ as { tool: { call: (e: never) => Promise<unknown> } }
+  await seeTranscript($)
+  await x.tool.call({ tool: ARCHIVE } as never)
+  const id = read(disk).hold.toolUseId as string
+  disk.set(TRANSCRIPT, withArchive(id))
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+  return id
+}
+
+// ---- "saved" must be true (brief item 4)
+
+// Gemini's staged test 1 (it could not run as staged), Astra C1: a try that is cut off.
+test('a copy try that is cut off after a good copy never leaves "saved", and the good copy is kept', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const id = await archivedAndSaved($ as never, disk)
+  const first = read(disk, COPY_STATUS).good.dest
+  disk.set(TRANSCRIPT, withArchive(id, '{"type":"user","text":"extra row after archive"}\n'))
+  faults.copyThrows = true
+  const out = await details($)
+  expect(out).not.toMatch(/saved and checked against the original/)
+  expect(out).toMatch(/it is not known to match it now \(/) // the try was cut off, whatever the words
+  let st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('owed')
+  expect(typeof st.stale.why).toBe('string')
+  expect(st.good.dest).toBe(first)
+  faults.copyThrows = false
+  expect(await details($)).toMatch(/saved and checked against the original/)
+  st = read(disk, COPY_STATUS)
+  expect([st.status, st.stale]).toEqual(['saved', undefined])
+})
+
+// Astra C1: the original is gone. The last good copy can still be found; it is not called current.
+test('when the conversation file is gone after a good copy, the status says so and keeps the copy', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedAndSaved($ as never, disk)
+  const first = read(disk, COPY_STATUS).good.dest
+  disk.delete(TRANSCRIPT)
+  const out = await details($)
+  // v1.21 (Astra): the copy is read again by itself and found whole; when it last matched is said apart.
+  expect(out).toMatch(/The copy can still be read: it was read again at .* and is whole\./)
+  expect(out).toMatch(/It last matched the conversation at .*; it is not known to match it now \(the conversation file is no longer where it was\)/)
+  expect(out).not.toMatch(/saved and checked against the original/)
+  expect(out).toMatch(new RegExp(first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+})
+
+// Astra C2, Gemini probes 4 and 5, Grok: a mention is not a receipt.
+test('the Archive call with rows that only mention its id, and no receipt, does not end the debt', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  const id = read(disk).hold.toolUseId
+  const progress = JSON.stringify({ type: 'progress', toolUseID: id, data: { type: 'hook_progress' } }) + '\n'
+  const echo = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `I called ${id} and it said Archived.` }] } }) + '\n'
+  const holdLine = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: `[five-moves hold archive ${id}]` }] } }) + '\n'
+  disk.set(TRANSCRIPT, SETTINGS_ROWS + callRow(id) + progress + echo + holdLine)
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect(read(disk, COPY_STATUS).good.holds).toEqual([])
+  // answered with something other than the plugin's receipt: still not held
+  disk.set(TRANSCRIPT, SETTINGS_ROWS + callRow(id) + receiptRow(id, 'Five Moves: its tool guard failed, so it refuses this call.'))
+  expect(await details($)).toMatch(/being made and checked \(/)
+  disk.set(TRANSCRIPT, withArchive(id))
+  expect(await details($)).toMatch(/saved and checked against the original/)
+  expect(read(disk, COPY_STATUS).good.holds).toEqual([id])
+})
+
+// Astra C3 and C8: the second Archive's status could not be written at the move.
+test('a second Archive whose copy status could not be written is still owed its own copy afterwards', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  mock.session(on)
+  const one = await archivedAndSaved($ as never, disk)
+  await release($)
+  faults.noWrite = p => p === COPY_STATUS
+  const r = await $.tool.call({ tool: ARCHIVE })
+  const two = read(disk).hold.toolUseId
+  expect(String(r.result)).toMatch(/NOT saved yet \(/)
+  expect(String(r.result)).toMatch(/the copy status could not be written/)
+  expect(owedIds(disk)).toEqual([]) // what is on disk is still the first Archive's "saved"
+  faults.noWrite = undefined
+  const out = await details($) // the conversation file still holds only the first Archive
+  expect(out).toMatch(/being made and checked \(/) // second pass (item 2): within minutes of the move, owed only for the receipt: progress words)
+  expect(out).not.toMatch(/saved and checked against the original/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect(owedIds(disk)).toEqual([two])
+  disk.set(TRANSCRIPT, withArchive(one, callRow(two) + receiptRow(two)))
+  expect(await details($)).toMatch(/saved and checked against the original/)
+  expect(read(disk, COPY_STATUS).good.holds).toContain(two)
+})
+
+// Kimi's added offline test, Gemini 5, Grok: a slower try must not write over a newer Archive's debt.
+test("a copy try that started before a second Archive and finishes after it does not clear the second Archive's debt", async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  mock.session(on)
+  const one = await archivedAndSaved($ as never, disk)
+  let open: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (open = resolve))
+  let stalled = 0
+  faults.slowCopy = () => ((stalled += 1) === 1 ? gate : Promise.resolve())
+  const slow = status($) // a try for the first Archive, held up inside the copy
+  for (let i = 0; i < 50; i += 1) await Promise.resolve() // let the other caller reach the lock
+  await release($)
+  await $.tool.call({ tool: ARCHIVE })
+  const two = read(disk).hold.toolUseId
+  expect(two).not.toBe(one)
+  expect(owedIds(disk)).toEqual([two])
+  open()
+  await slow
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('owed')
+  expect(owedIds(disk)).toEqual([two])
+  expect(st.good.holds).not.toContain(two)
+})
+
+// Kimi K1, Astra C4: a change that keeps the size, or a change in a helper's file, is a change.
+test('a later run notices a changed conversation of the same size in a session that is still archived, and leaves a reopened one alone', async ($, on) => {
+  const before = withArchive('toolu_9', '{"type":"user","text":"aaaa"}\n')
+  const after = withArchive('toolu_9', '{"type":"user","text":"bbbb"}\n')
+  expect(after.length).toBe(before.length)
+  const saved = async (session: string) =>
+    JSON.stringify({ v: 4, session, status: 'saved', owed: [], good: { dest: `${DIR}/archives/${session}/old`, bytes: before.length, files: 1, digest: await sha(before), sig: await sha(before), checkedAt: '2026-01-01T00:00:00.000Z', holds: ['toolu_9'] }, source: `/cfg/projects/p/${session}.jsonl`, tries: 3, laterFailures: 0, lastTry: '2026-01-01T00:00:00.000Z' })
+  const reopened = 'cccccccc-0000-4000-8000-000000000003'
+  const { disk, calls } = world(on, {
+    [STATE]: held('ACTIVE'),
+    [`${DIR}/sessions/${OTHER}.json`]: JSON.stringify({ v: 2, session: OTHER, state: 'ARCHIVED', seq: 3, updated: 't', ...holdOf('archive', 'toolu_9') }),
+    [`${DIR}/copies/${OTHER}.json`]: await saved(OTHER),
+    [`${DIR}/archives/${OTHER}/old/${OTHER}.jsonl`]: before,
+    [OTHER_TRANSCRIPT]: after,
+    [`${DIR}/sessions/${reopened}.json`]: JSON.stringify({ v: 2, session: reopened, state: 'ACTIVE', seq: 4, updated: 't' }),
+    [`${DIR}/copies/${reopened}.json`]: await saved(reopened),
+    [`/cfg/projects/p/${reopened}.jsonl`]: after,
+  })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  await started($)
+  const st = read(disk, `${DIR}/copies/${OTHER}.json`)
+  expect(calls.filter(c => c.op === 'peek').length).toBe(1) // only the session that is still archived is looked at
+  expect(st.status).toBe('saved')
+  expect(st.good.dest).not.toBe(`${DIR}/archives/${OTHER}/old`)
+  expect(disk.get(`${st.good.dest}/${OTHER}.jsonl`)).toBe(after)
+  expect(disk.get(`${DIR}/archives/${OTHER}/old/${OTHER}.jsonl`)).toBe(before) // the older copy stays
+  expect(read(disk, `${DIR}/copies/${reopened}.json`).tries).toBe(3)
+})
+
+// ---- a release stays released, and the person is not stuck (brief item 3)
+
+// Astra C6: this window saw the first hold; another window released it, held again, released again.
+test('two releases made in another window both reach this one: it works again', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: PAUSE })
+  const one = read(disk).hold.toolUseId
+  disk.set(`${DIR}/releases/rel1rel1rel1.json`, releaseFile('rel1rel1rel1', [one]))
+  disk.set(`${DIR}/releases/rel2rel2rel2.json`, releaseFile('rel2rel2rel2', ['toolu_two']))
+  disk.set(STATE, held('ACTIVE', { seq: 9, lastRelease: { id: 'rel2rel2rel2', at: 't', covers: ['toolu_two'] }, ended: [{ hold: one, by: 'rel1rel1rel1' }, { hold: 'toolu_two', by: 'rel2rel2rel2' }] }))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeUndefined()
+  expect([...disk.keys()].filter(k => k.includes('state-lowered-without-release'))).toEqual([])
+})
+
+test('a release leaves, in the state, every hold it ended; later holds and releases add to the list', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  mock.session(on)
+  await $.tool.call({ tool: PAUSE })
+  const one = read(disk).hold.toolUseId
+  await release($)
+  await $.tool.call({ tool: ARCHIVE })
+  const two = read(disk).hold.toolUseId
+  expect(read(disk).ended.map((x: { hold: string }) => x.hold)).toEqual([one]) // a new hold keeps the list
+  await release($)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).ended.map((x: { hold: string }) => x.hold)).toEqual([one, two])
+})
+
+// GLM PR9: a hold whose save failed, released by the person in another window.
+test('a hold that could not be saved is not written back after the person released it in another window', async ($, on) => {
+  const faults: Faults = { lockTaken: true }
+  const { disk, calls, clock } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  expect(String((await $.tool.call({ tool: PAUSE })).result)).toMatch(/could NOT be saved to disk/)
+  const move = [...disk.keys()].find(k => k.endsWith('_move.json')) ?? ''
+  const id = read(disk, move).toolUseId
+  faults.lockTaken = false
+  // the other window found the hold in the conversation and the person released it there
+  disk.set(`${DIR}/releases/rel1rel1rel1.json`, releaseFile('rel1rel1rel1', [id]))
+  disk.set(STATE, held('ACTIVE', { seq: 5, lastRelease: { id: 'rel1rel1rel1', at: 't', covers: [id] }, ended: [{ hold: id, by: 'rel1rel1rel1' }] }))
+  await clock.advance(4000)
+  const puts = calls.length
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).seq).toBe(5)
+  expect(calls.slice(puts).filter(c => c.op === 'put' && c.target === STATE)).toEqual([])
+})
+
+// ---- if ordinary work is on, both moves are on (brief item 2, Astra C7)
+
+test('while the two moves cannot be made, an active session refuses ordinary work; once they exist it works', async ($, on) => {
+  let isRefusing = true
+  const { disk, env, clock } = world(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => isRefusing })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  expect(r.deny).toMatch(/could not finish starting, so Pause and Archive are not available/)
+  expect(r.deny).not.toMatch(/fm-release/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/could not finish starting/)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).moves).toBe(false)
+  expect(stateOf(disk)).toBe('ACTIVE') // nothing is held; nothing needs a release
+  isRefusing = false
+  await clock.advance(3100)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).moves).toBe(true)
+})
+
+test('a held session stays held, with its own refusal, while the two moves cannot be made', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], { noTools: () => true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+})
+
+// ---- a cut history is not settled by what can be typed or left lying (brief item 5)
+
+// Kimi's added offline test, and the shapes it asked for.
+for (const [what, file] of [
+  ['an empty object', '{}'],
+  ['another format', JSON.stringify({ v: 1, id: 'realid123456', at: 't', covers: [], session: SID, origin: 'composer' })],
+  ['another id', JSON.stringify({ v: 2, id: 'someother1234', at: 't', covers: [], session: SID, origin: 'composer' })],
+  ['no list of holds', JSON.stringify({ v: 2, id: 'realid123456', at: 't', session: SID, origin: 'composer' })],
+  ['a list that is not of ids', JSON.stringify({ v: 2, id: 'realid123456', at: 't', covers: [1, 2], session: SID, origin: 'composer' })],
+  ['not made in the message box', JSON.stringify({ v: 2, id: 'realid123456', at: 't', covers: [], session: SID, origin: 'sdk' })],
+  ['another session', JSON.stringify({ v: 2, id: 'realid123456', at: 't', covers: [], session: OTHER, origin: 'composer' })],
+] as const) {
+  test(`a long history is not settled when the release file is ${what}`, async ($, on) => {
+    const state = held('ACTIVE', { lastRelease: { id: 'realid123456', at: 't', covers: [] } })
+    const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: file }, [...longRows(), releaseRow('realid123456')])
+    expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/longer than the 4,096 entries/)
+    expect(stateOf(disk)).toBe('FAULT')
+  })
+}
+
+// Gemini's staged test 2, Grok, Astra: a quote of a release line is not a release row.
+test('a long history is not settled by a prompt that quotes the release line', async ($, on) => {
+  const quote: Row = { role: 'user', content: [{ type: 'text', text: `Quoting old log: ${RELEASE_LINE} [five-moves release realid123456]` }] }
+  const state = held('ACTIVE', { lastRelease: { id: 'realid123456', at: 't', covers: ['toolu_old'] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_old']) }, [...longRows(), quote])
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/longer than the 4,096 entries/)
+  expect(stateOf(disk)).toBe('FAULT')
+})
+
+test('a copied session is not freed by a prompt that quotes a release line', async ($, on) => {
+  const quote: Row = { role: 'user', content: [{ type: 'text', text: `the log said: ${RELEASE_LINE} [five-moves release realid123456] and then more` }] }
+  const { disk } = world(on, { [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), quote])
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Gemini's staged test 3: two holds, one release.
+test('two holds of the same rank and a release that covers only the first: the second still holds', async ($, on) => {
+  const rows: Row[] = [...moveRows(ARCHIVE, 'toolu_a1', 'Archived.'), { role: 'user', content: [{ type: 'text', text: '[five-moves hold archive toolu_a2]' }] }, releaseRow('relonly12345')]
+  const { disk } = world(on, { [`${DIR}/releases/relonly12345.json`]: releaseFile('relonly12345', ['toolu_a1']) }, rows)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/held \(ARCHIVED\)/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(read(disk).hold.toolUseId).toBe('toolu_a2')
+})
+
+test('a release covers every hold the conversation shows open, so one release ends them all', async ($, on) => {
+  const rows: Row[] = [...moveRows(PAUSE, 'toolu_p1', 'Paused.'), { role: 'user', content: [{ type: 'text', text: '[five-moves hold pause toolu_p2]' }] }]
+  const { disk } = world(on, {}, rows)
+  mock.session(on)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeDefined()
+  await release($)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).lastRelease.covers.sort()).toEqual(['toolu_p1', 'toolu_p2'])
+})
+
+// Gemini's staged test 4: a saved fault is remembered like a hold.
+test('a saved FAULT changed to ACTIVE from outside while the program runs still refuses', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, 'unreadable')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/conversation could not be read/)
+  expect(stateOf(disk)).toBe('FAULT')
+  disk.set(STATE, held('ACTIVE', { seq: 9 })) // no release
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/conversation could not be read/)
+})
+
+// Gemini (code reading): the saved state's own word about a release is not trusted without the
+// release's file.
+test('a state file rewritten to ACTIVE with a made-up release note, and no release file, frees nothing', async ($, on) => {
+  const forged = held('ACTIVE', { lastRelease: { id: 'forged000000', at: 't', covers: ['toolu_1'] }, ended: [{ hold: 'toolu_1', by: 'forged000000' }] })
+  const { disk } = world(on, { [STATE]: forged }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+for (const [what, file] of [
+  ['does not cover that hold', releaseFile('forged000000', ['toolu_other'])],
+  ['is an empty object', '{}'],
+  ['holds only an id and the hold', JSON.stringify({ v: 2, id: 'forged000000', covers: ['toolu_1'] })],
+] as const) {
+  test(`the same with a release file that ${what}: frees nothing`, async ($, on) => {
+    const forged = held('ACTIVE', { lastRelease: { id: 'forged000000', at: 't', covers: ['toolu_1'] } })
+    const { disk } = world(on, { [STATE]: forged, [`${DIR}/releases/forged000000.json`]: file }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+    expect(stateOf(disk)).toBe('PAUSED')
+  })
+}
+
+test('known limit: a rewritten state file AND a release file in the plugin\'s own shape do free a session', async ($, on) => {
+  const forged = held('ACTIVE', { lastRelease: { id: 'forged000000', at: 't', covers: ['toolu_1'] } })
+  world(on, { [STATE]: forged, [`${DIR}/releases/forged000000.json`]: releaseFile('forged000000', ['toolu_1']) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+})
+
+// Astra: two first readers with different views. The one that found a hold is not overruled.
+test('a first reader that finds a hold raises a state another first reader has just made', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, {}, moveRows(PAUSE, 'toolu_1', 'Paused.'), {
+    onLock: d => {
+      if (!landed) d.set(STATE, held('ACTIVE'))
+      landed = true
+    },
+  })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ---- the helper program and the proof files (brief items 8 and 9)
+
+test('when the helper program cannot be started, nothing can be saved and a new session refuses', async ($, on) => {
+  const { disk, env } = world(on, {}, [], { noHelper: true })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  expect(r.deny).toMatch(/^Five Moves cannot start the Python in its settings \(\/usr\/bin\/python3\), so Claude Code refuses every prompt for now/) // fourth pass (item 2): checked, and not started after
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).pid).toBeUndefined() // the second gate refuses such a mark on Linux and Windows
+})
+
+test("at close, this launch's own proof file is removed by the helper; nobody else's is named", async ($, on) => {
+  const other = JSON.stringify({ v: 2, session: SID, token: 'otherlaunch-abcdef123456', pid: 1, start: '1', commands: true, moves: true })
+  const { disk, env, calls } = world(on, { [STATE]: held('ACTIVE'), [`${MARKS}/otherlaunch-abcdef123456.json`]: other })
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  await $.tool.call({ tool: 'Bash', command: 'echo x' })
+  const own = `${MARKS}/${env.FIVE_MOVES_GATE}.json`
+  expect(disk.has(own)).toBe(true)
+  await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+  expect(disk.has(own)).toBe(false)
+  expect(disk.get(`${MARKS}/otherlaunch-abcdef123456.json`)).toBe(other)
+  expect(calls.filter(c => c.op === 'sweep').map(c => c.drop)).toEqual([own])
+})
+
+// Astra: a helper's move that could be neither saved nor written into the conversation.
+test("a helper's move that is neither saved nor in the conversation: the line is still tried again", async ($, on) => {
+  let isRefusing = true
+  const faults: Faults = { noAppend: () => isRefusing, lockTaken: true }
+  const { appended, clock } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const r = await $.tool.call({ tool: PAUSE, agentId: 'helper1' } as never)
+  expect(String(r.result)).toMatch(/could NOT be saved to disk/)
+  expect(String(r.result)).toMatch(/could NOT be written into the main conversation/)
+  isRefusing = false
+  await clock.advance(4000)
+  await turnEnds($)
+  expect(appended.length).toBe(1)
+  expect(appended[0]).toMatch(/\[five-moves hold pause [A-Za-z0-9_-]+\]/)
+})
+
+
+// ================================================================ v1.4
+// The cases the four reviewers of v1.3 added (Astra, Kimi, Grok, Gemini), each with what it must
+// show, and the fixes of v1.4's fix brief.
+
+const BASH = { tool: 'Bash', command: 'echo x' } as const
+
+// ---- no hold ends without a real release on file (brief item 1)
+
+// Kimi 2.2 (its own test, unchanged): a state that lists the hold as ended, with no release file.
+test('Kimi: a first reader does not accept a bare ended entry with no release file', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, {}, moveRows(PAUSE, 'toolu_1', 'Paused.'), {
+    onLock: d => {
+      if (!landed) d.set(STATE, held('ACTIVE', { lastRelease: { id: 'no-file-at-all', at: 't', covers: ['toolu_1'] }, ended: [{ hold: 'toolu_1', by: 'no-file-at-all' }] }))
+      landed = true
+    },
+  })
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Kimi 2.1 (its own test, unchanged): FAULT and PAUSED rank alike; they are not the same hold.
+test('Kimi: a new Pause landing while a FAULT is released is not silently released too', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('FAULT', { fault: 'conversation unreadable' }) }, [], {
+    onLock: d => {
+      if (!landed) d.set(STATE, held('PAUSED', { seq: 8, ...holdOf('pause', 'toolu_new') }))
+      landed = true
+    },
+  })
+  mock.session(on)
+  const r = await release($)
+  expect(r.text).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Kimi 2.3 (its own test, unchanged).
+test('Kimi: a long history is not settled when the release file covers different holds from the state checkpoint', async ($, on) => {
+  const state = held('ACTIVE', { lastRelease: { id: 'realid123456', at: 't', covers: ['toolu_old'] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_someone_else']) }, [...longRows(), releaseRow('realid123456')])
+  expect((await $.tool.call(BASH)).deny).toMatch(/longer than the 4,096 entries/)
+  expect(stateOf(disk)).toBe('FAULT')
+})
+
+// Kimi K4 (its own test, unchanged; the kit's K4 runs it in the real app).
+test('Kimi: a one-time status registration failure recovers', async ($, on) => {
+  const { disk, env, clock } = world(on, { [STATE]: held('ACTIVE') }, [], { statusCommandFailsOnce: true })
+  await $.tool.call({ tool: 'Bash', command: 'echo first' })
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).commands).toBe(false)
+  await clock.advance(4000)
+  await $.tool.call({ tool: 'Bash', command: 'echo second' })
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).commands).toBe(true)
+})
+
+// Gemini 3.3.1 and Grok ("an unsaved hold's ended"): the same bare entry, against a hold this
+// program could not save.
+test('Gemini, Grok: a hold that could not be saved is not dropped because a rewritten state lists it as ended', async ($, on) => {
+  const faults: Faults = { lockTaken: true }
+  const { disk, clock } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  expect(String((await $.tool.call({ tool: PAUSE })).result)).toMatch(/could NOT be saved to disk/)
+  const id = read(disk, [...disk.keys()].find(k => k.endsWith('_move.json')) ?? '').toolUseId
+  faults.lockTaken = false
+  disk.set(STATE, held('ACTIVE', { seq: 5, lastRelease: { id: 'nosuchfile000', at: 't', covers: [id] }, ended: [{ hold: id, by: 'nosuchfile000' }] }))
+  await clock.advance(4000)
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED') // and it is saved now, over the rewritten file
+  expect(read(disk).hold.toolUseId).toBe(id)
+})
+
+// Gemini 3.3.2, Grok, Astra: the release's file must be this session's.
+test("a release the state names, whose file belongs to another session, ends nothing", async ($, on) => {
+  const forged = held('ACTIVE', { lastRelease: { id: 'otherssn0000', at: 't', covers: ['toolu_1'] }, ended: [{ hold: 'toolu_1', by: 'otherssn0000' }] })
+  const { disk } = world(on, { [STATE]: forged, [`${DIR}/releases/otherssn0000.json`]: releaseFile('otherssn0000', ['toolu_1'], OTHER) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ... while a copy (fork) still accepts its parent's release: the row came with the conversation,
+// and the parent's file lists the very hold that stands before it.
+test("a session Claude Code reports as a new copy accepts the releases it came with: the row, and that session's file that covers the hold", async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000')])
+  await reportedAsCopy($)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+  // which releases it came with is written down, once, in its own state
+  expect(read(disk).born.releases).toEqual(['parentrel000'])
+})
+
+test("a release file of the session it was copied from that covers some other hold ends nothing in the copy", async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_other'], OTHER) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000')])
+  await reportedAsCopy($)
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Astra (astra_release_tests.inc, its own test): no entry is ever dropped from the list.
+test('Astra: a successful release still has the first of 201 hold mappings', async ($, on) => {
+  const earlier = Array.from({ length: 200 }, (_, i) => ({ hold: 'earlier' + i, by: 'priorrelease' + i }))
+  const { disk } = world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'current'), ended: earlier }) })
+  mock.session(on)
+  await release($)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).ended.map((e: { hold: string }) => e.hold)).toContain('earlier0')
+  expect(read(disk).ended.length).toBe(201)
+})
+
+// Astra (its own test): an older release whose file was lost must not hide a newer, valid one.
+test('Astra: a second release after a lost receipt reaches an already-open window on its first prompt', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: PAUSE })
+  const id = read(disk).hold.toolUseId
+  disk.set(`${DIR}/releases/newerreceipt.json`, releaseFile('newerreceipt', [id]))
+  disk.set(STATE, held('ACTIVE', { seq: 5, lastRelease: { id: 'newerreceipt', at: 't', covers: [id] }, ended: [{ hold: id, by: 'olderreceipt' }, { hold: id, by: 'newerreceipt' }] }))
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeUndefined()
+})
+
+// Gemini 3.3.3: a saved fault is named in the release that clears it; an older release, real
+// and on file, does not clear a fault that came after it.
+test('a saved fault this program has seen is cleared only by a release that names that fault', async ($, on) => {
+  const fault = held('FAULT', { seq: 3, updated: 'u3', fault: 'a Pause or Archive call in this conversation has no clear outcome' })
+  const { disk } = world(on, { [STATE]: fault, [`${DIR}/releases/olderrel0000.json`]: releaseFile('olderrel0000', ['toolu_0']) })
+  expect((await $.tool.call(BASH)).deny).toMatch(/missing, damaged or uncertain/)
+  disk.set(STATE, held('ACTIVE', { seq: 4, lastRelease: { id: 'olderrel0000', at: 't', covers: ['toolu_0'] }, ended: [{ hold: 'toolu_0', by: 'olderrel0000' }] }))
+  expect((await $.tool.call(BASH)).deny).toMatch(/missing, damaged or uncertain/)
+  // the person releases it in another window: that release lists the fault itself
+  disk.set(`${DIR}/releases/newrel000000.json`, releaseFile('newrel000000', ['fault-3-u3']))
+  disk.set(STATE, held('ACTIVE', { seq: 9, lastRelease: { id: 'newrel000000', at: 't', covers: ['fault-3-u3'] }, ended: [{ hold: 'fault-3-u3', by: 'newrel000000' }] }))
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('the release of a saved fault lists that fault among what it ended', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('FAULT', { seq: 3, updated: 'u3', fault: 'a Pause or Archive call in this conversation has no clear outcome' }) })
+  mock.session(on)
+  expect((await release($)).text).toMatch(/cleared a missing, damaged or uncertain Five Moves state/)
+  expect(read(disk).ended).toEqual([{ hold: 'fault-3-u3', by: read(disk).lastRelease.id }])
+  expect(read(disk, `${DIR}/releases/${read(disk).lastRelease.id}.json`).covers).toEqual(['fault-3-u3'])
+})
+
+// Astra finding 3, Gemini 3.2.3: a file that could not be read is not written over unseen.
+test('Gemini, Astra: a state file that cannot be read for a moment is not written over; an Archive that landed stays', async ($, on) => {
+  let armed = false
+  let failed = 0
+  const faults: Faults = {
+    noRead: p => p === STATE && armed && (failed += 1) === 1,
+    noWrite: () => false,
+  }
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], faults)
+  mock.session(on)
+  // the moment the release has written its own file, a helper's Archive lands and the next read fails once
+  faults.noWrite = p => {
+    if (p.includes('/releases/') && !armed) {
+      armed = true
+      disk.set(STATE, held('ARCHIVED', { seq: 7, ...holdOf('archive', 'toolu_2') }))
+    }
+    return false
+  }
+  const r = await release($)
+  expect(failed).toBeGreaterThan(0)
+  expect(r.text).toMatch(/the hold changed while you were releasing it|could not be saved/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(read(disk).hold.toolUseId).toBe('toolu_2')
+})
+
+const UNREADABLE = '\u0000UNREADABLE bytes'
+
+test('a state file that cannot be read, repaired by another writer before this one gets the lock, is read again and kept', async ($, on) => {
+  let isBroken = true
+  let repaired = false
+  const faults: Faults = {
+    noRead: p => p === STATE && isBroken,
+    onLock: d => {
+      if (repaired) return
+      repaired = true
+      isBroken = false
+      d.set(STATE, held('ARCHIVED', { seq: 7, ...holdOf('archive', 'toolu_2') }))
+    },
+  }
+  const { disk, calls } = world(on, { [STATE]: UNREADABLE }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  const r = await release($)
+  // (v1.8: such a file is asked for by the name of its bytes, which the helper gives.)
+  expect(calls.some(c => c.op === 'put' && c.target === STATE && /^bytes:[0-9a-f]{64}$/.test(String(c.expect)))).toBe(true)
+  expect(calls.some(c => c.expect === 'any')).toBe(false)
+  expect(r.text).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test('a state file that still cannot be read under the lock is replaced by a typed release', async ($, on) => {
+  let isBroken = true
+  const faults: Faults = { noRead: p => p === STATE && isBroken, onLock: () => undefined }
+  const { disk } = world(on, { [STATE]: UNREADABLE }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  // the mock file system gives the new text back once it is written
+  faults.onLock = () => {
+    isBroken = false
+  }
+  expect((await release($)).text).toMatch(/cleared a missing, damaged or uncertain/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+// Astra finding 5: both gates take the same files for a state. (The helper's side: kit, U1.)
+for (const [what, text] of [
+  ['no sequence number', JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', updated: 't' })],
+  ['a sequence number that is text', JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', seq: '1', updated: 't' })],
+  ['a sequence number that is true', JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', seq: true, updated: 't' })],
+  ['an older format', JSON.stringify({ v: 1, session: SID, state: 'ACTIVE', seq: 1, updated: 't' })],
+  ["another session's", JSON.stringify({ v: 2, session: OTHER, state: 'ACTIVE', seq: 1, updated: 't' })],
+  ['an unknown state', JSON.stringify({ v: 2, session: SID, state: 'RUNNING', seq: 1, updated: 't' })],
+  ['a list', '[]'],
+  ['null', 'null'],
+  ['a number', '3'],
+] as const) {
+  test(`a state file that says ACTIVE but is ${what} refuses`, async ($, on) => {
+    world(on, { [STATE]: text })
+    expect((await $.tool.call(BASH)).deny).toMatch(/missing, damaged or uncertain/)
+  })
+}
+
+// ---- both moves, or no work (brief item 2)
+
+// Astra (astra_checks.jsonl lines 13-14, real client): Archive left out by the tool settings.
+test("Astra: with Archive left out by this Claude Code's tool settings, an active session refuses ordinary work and says which setting", async ($, on) => {
+  let out = [ARCHIVE]
+  const { disk, env, clock } = world(on, { [STATE]: held('ACTIVE') }, [], { leftOut: () => out })
+  const r = await $.tool.call(BASH)
+  expect(r.deny).toMatch(/tool settings leave out Archive \(mcp__five-moves__archive\)/)
+  expect(r.deny).toMatch(/--disallowedTools/)
+  expect(r.deny).not.toMatch(/fm-release/)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toMatch(/tool settings leave out Archive/)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).moves).toBe(false)
+  expect(stateOf(disk)).toBe('ACTIVE') // nothing is held; nothing needs a release
+  expect((await release($)).text).toMatch(/tool settings leave out Archive/)
+  out = []
+  await clock.advance(2100)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).moves).toBe(true)
+})
+
+test('with both moves left out, the refusal names both; a prompt reads the tool list afresh', async ($, on) => {
+  let out = [PAUSE, ARCHIVE]
+  world(on, { [STATE]: held('ACTIVE') }, [], { leftOut: () => out })
+  expect((await $.tool.call(BASH)).deny).toMatch(/leave out Pause and Archive/)
+  out = []
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeUndefined() // no wait: the person may just have changed the setting
+})
+
+test('when the tool list cannot be read, an active session refuses ordinary work', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [], { noToolList: true })
+  expect((await $.tool.call(BASH)).deny).toMatch(/could not read which tools the agent is offered/)
+})
+
+test('a held session keeps its own refusal while a move is left out, and Pause still works with Archive left out', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { leftOut: () => [ARCHIVE] })
+  expect(String((await $.tool.call({ tool: PAUSE })).result)).toMatch(/^Paused\./)
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+})
+
+// Gemini 3.4.1: a one-off failure must not cost three seconds of "not ready".
+test('Gemini: a one-off failure to make the moves is tried again at the very next guard', async ($, on) => {
+  let failing = 1
+  world(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => failing-- > 0 })
+  expect((await $.tool.call(BASH)).deny).toMatch(/could not finish starting/)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+test('a failure to make the moves that repeats is tried at most every three seconds from then on', async ($, on) => {
+  let tries = 0
+  const { clock } = world(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => (tries += 1) > 0 })
+  await $.tool.call(BASH)
+  await $.tool.call(BASH)
+  const after = tries
+  await $.tool.call(BASH)
+  expect(tries).toBe(after)
+  await clock.advance(3100)
+  await $.tool.call(BASH)
+  expect(tries).toBeGreaterThan(after)
+})
+
+// ---- "saved" must be true (brief item 3)
+
+// Gemini 3.2.6a: the staged ordering, a slow try that fails after a newer one has succeeded.
+test('Gemini: a slower try that fails does not mark a newer checked copy as out of date', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, clock } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const id = await archivedAndSaved($ as never, disk)
+  disk.set(TRANSCRIPT, withArchive(id, '{"type":"user","text":"more"}\n'))
+  let open: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (open = resolve))
+  let stalled = 0
+  faults.slowCopy = () =>
+    (stalled += 1) === 1
+      ? gate.then(() => {
+          throw new Error('cut off')
+        })
+      : Promise.resolve()
+  const slow = status($) // begins now, is held up inside the copy, and will fail
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  await clock.advance(500)
+  expect(await status($)).toMatch(/saved and checked/) // a newer try, which works
+  open()
+  await slow
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.stale).toBeUndefined()
+  expect(disk.get(`${st.good.dest}/${SID}.jsonl`)).toBe(disk.get(TRANSCRIPT))
+})
+
+// Gemini 3.2.6b: the copy is made and checked, and its status file cannot be written.
+test('Gemini: a copy made while its status file cannot be written says so, stays owed on file, and is written at the next try', async ($, on) => {
+  let isBlocked = false
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { noWrite: p => isBlocked && p === COPY_STATUS })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  const id = read(disk).hold.toolUseId
+  disk.set(TRANSCRIPT, withArchive(id))
+  isBlocked = true
+  const said = await details($)
+  expect(said).toMatch(/saved and checked/)
+  expect(said).toMatch(/could NOT write this down in its copy status file/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed') // what is on file still says owed
+  isBlocked = false
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+})
+
+// Astra finding 6: a later run looks at the copy too, not only at the conversation.
+test('Astra: a later run notices that the checked copy is gone, and makes another', async ($, on) => {
+  const text = withArchive('toolu_9')
+  const { disk } = world(on, {
+    [STATE]: held('ACTIVE'),
+    [`${DIR}/sessions/${OTHER}.json`]: JSON.stringify({ v: 2, session: OTHER, state: 'ARCHIVED', seq: 3, updated: 't', ...holdOf('archive', 'toolu_9') }),
+    [`${DIR}/copies/${OTHER}.json`]: JSON.stringify({ v: 4, session: OTHER, status: 'saved', owed: [], good: { dest: `${DIR}/archives/${OTHER}/gone`, bytes: text.length, files: 1, digest: await sha(text), sig: await sha(text), checkedAt: '2026-01-01T00:00:00.000Z', holds: ['toolu_9'] }, source: OTHER_TRANSCRIPT, tries: 3, laterFailures: 0, lastTry: '2026-01-01T00:00:00.000Z' }),
+    [OTHER_TRANSCRIPT]: text,
+  })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  await started($)
+  const st = read(disk, `${DIR}/copies/${OTHER}.json`)
+  expect(st.status).toBe('saved')
+  expect(st.good.dest).not.toBe(`${DIR}/archives/${OTHER}/gone`)
+  expect(disk.get(`${st.good.dest}/${OTHER}.jsonl`)).toBe(text)
+})
+
+// Astra finding 6: with more archived sessions than one run looks at, every one gets its turn.
+test('Astra: with 45 archived sessions, a change in any one of them is found within a few runs', async ($, on) => {
+  const text = withArchive('toolu_9')
+  const files: Record<string, string> = { [STATE]: held('ACTIVE') }
+  const ids = Array.from({ length: 45 }, (_, i) => `eeeeeeee-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  for (const id of ids) {
+    files[`${DIR}/sessions/${id}.json`] = JSON.stringify({ v: 2, session: id, state: 'ARCHIVED', seq: 3, updated: 't', ...holdOf('archive', 'toolu_9') })
+    files[`/cfg/projects/p/${id}.jsonl`] = text
+    files[`${DIR}/archives/${id}/old/${id}.jsonl`] = text
+    files[`${DIR}/copies/${id}.json`] = JSON.stringify({ v: 4, session: id, status: 'saved', owed: [], good: { dest: `${DIR}/archives/${id}/old`, bytes: text.length, files: 1, digest: await sha(text), sig: await sha(text), checkedAt: '2026-11-29T00:00:00.000Z', holds: ['toolu_9'] }, source: `/cfg/projects/p/${id}.jsonl`, tries: 1, laterFailures: 0, lastTry: '2026-01-01T00:00:00.000Z' })
+  }
+  const { disk, clock } = world(on, files)
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  for (const id of ids) disk.set(`/cfg/projects/p/${id}.jsonl`, text + '{"type":"user","text":"later"}\n') // every one of them changes
+  for (let run = 0; run < 12; run += 1) {
+    await started($)
+    await clock.advance(7000)
+  }
+  const stale = ids.filter(id => read(disk, `${DIR}/copies/${id}.json`).good.dest === `${DIR}/archives/${id}/old`)
+  expect(stale).toEqual([])
+})
+
+// ---- the process proof and the Python setting (brief items 5 and 6)
+
+// Grok ("a wrapper as parent"), Gemini probe 1a: something between Claude Code and Python.
+test('Grok: a starter between Claude Code and Python is noticed at the start; the plugin refuses and names the real Python program', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') }, [], { starter: true, pythons: { '/usr/bin/python3': SYS_PY, '/usr/bin/python3.12': { base: '/usr/bin/python3.12' } } })
+  const r = await $.tool.call(BASH)
+  expect(r.deny).toMatch(/is a starter or a wrapper, not the Python program itself \(it runs \/usr\/bin\/python3\.12\)/)
+  expect(r.deny).toMatch(/setting to \/usr\/bin\/python3\.12 \(for a copy loaded with --plugin-dir: [^)]*\), then start Claude Code again/) // second pass (item 9): one step, the real program (fourth pass, item 5: checked first)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).pid).toBeUndefined() // nothing the second gate could pass on
+  expect(stateOf(disk)).toBe('ACTIVE') // nothing is held by this
+})
+
+test('a session that is held keeps its own refusal when the helper cannot be started', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], { noHelper: true })
+  expect((await $.tool.call(BASH)).deny).toMatch(/^Five Moves: this session is still paused, so it takes no prompts or tool calls/) // second pass (item 9)
+})
+
+test('the helper is started with the Python program the setting names', { options: { python: '/opt/Python 3/bin/python3' } }, async ($, on) => {
+  const { calls } = world(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/opt/Python 3/bin/python3': { base: '/opt/Python 3/bin/python3' } } })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(calls.length).toBeGreaterThan(0)
+  expect(calls.every(c => c.program === '/opt/Python 3/bin/python3')).toBe(true)
+})
+
+test('the running mark says on which machine it was written', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call(BASH)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).where).toBe('here')
+})
+
+// ================================================================ v1.5
+// From the four reviews of v1.4 (v1.5's fix brief). Kimi's two and Astra's two are
+// their own tests, unchanged but for a helper's name; Gemini's are the ones its probe 5 spelled
+// out. Each failed against the v1.4 code unless it says "control".
+
+// ---- a release id must be a release id (brief item 1)
+
+test('Kimi: a state file cannot be its own release through a parent-directory release id', async ($, on) => {
+  const hold = 'toolu_1'
+  const id = `../sessions/${SID}`
+  const state = held('ACTIVE', {
+    id,
+    at: 't',
+    origin: 'composer',
+    covers: [hold],
+    lastRelease: { id, at: 't', covers: [hold] },
+    ended: [{ hold, by: id }],
+  })
+  const { disk } = world(on, { [STATE]: state }, moveRows(PAUSE, hold, 'Paused.'))
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// (Claude Code resolves ".." in a path before the file is read, which is how such an id led out.)
+test('a release id with a path in it, named by a state file, is never looked for on disk', async ($, on) => {
+  const looked: string[] = []
+  const id = '../sessions/elsewhere'
+  const state = held('ACTIVE', { lastRelease: { id, at: 't', covers: ['toolu_1'] }, ended: [{ hold: 'toolu_1', by: id }] })
+  world(on, { [STATE]: state }, moveRows(PAUSE, 'toolu_1', 'Paused.'), {
+    onRead: path => {
+      looked.push(path)
+    },
+  })
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(looked.filter(path => path.includes('elsewhere'))).toEqual([])
+})
+
+// ---- the person's release must work on a damaged record (brief item 2)
+
+// Astra finding 1 (real app: two typed releases failed): valid JSON, one field of the wrong kind.
+for (const [what, extra] of [
+  ['its list of ended holds is an object', { ended: {} }],
+  ['its list of ended holds is text', { ended: 'none' }],
+  ['one entry of that list is a number', { ended: [{ hold: 'old', by: 'rel0rel0rel0' }, 7] }],
+  ['its last release has no list of holds', { lastRelease: { id: 'rel0rel0rel0', at: 't', covers: 'toolu_1' } }],
+  ['its hold is a list', { hold: [] }],
+  ['its hold names no tool call', { hold: { move: 'pause', at: 't' } }],
+  ['its fault is a number', { fault: 3 }],
+  ['its sequence number is negative', { seq: -1 }],
+  ['it has no time of its last change', { updated: undefined }],
+] as const) {
+  test(`Astra: a state file that is valid JSON but damaged inside (${what}) is a FAULT that one typed release clears`, async ($, on) => {
+    const { disk } = world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'toolu_1'), ...extra }) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+    mock.session(on)
+    expect((await $.tool.call(BASH)).deny).toMatch(/missing, damaged or uncertain \(state file unreadable/)
+    const before = disk.get(STATE)
+    expect(String((await release($)).text)).toMatch(/cleared a missing, damaged or uncertain Five Moves state/)
+    expect(stateOf(disk)).toBe('ACTIVE')
+    expect((await $.tool.call(BASH)).deny).toBeUndefined() // ordinary work goes on
+    // the damaged file was not just written over: the helper kept it, whole
+    const kept = [...disk.keys()].filter(k => k.startsWith(`${DIR}/damaged/${SID}_`))
+    expect(kept.length).toBe(1)
+    expect(disk.get(kept[0] as string)).toBe(before)
+    // the hold the conversation showed is among what the release ended
+    expect(read(disk).lastRelease.covers).toContain('toolu_1')
+    // and a hold that arrives after the repair holds
+    expect(String((await $.tool.call({ tool: PAUSE })).result)).toMatch(/^Paused\./)
+    expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  })
+}
+
+test('Astra: what can still be read of a damaged history is kept: the whole entries of its list of ended holds', async ($, on) => {
+  const damagedState = held('PAUSED', { ...holdOf('pause', 'toolu_1'), lastRelease: 'gone', ended: [{ hold: 'earlier', by: 'rel0rel0rel0' }, { hold: 5 }, 'x'] })
+  const { disk } = world(on, { [STATE]: damagedState }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  mock.session(on)
+  await release($)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  const ended = read(disk).ended as Array<{ hold: string; by: string }>
+  expect(ended[0]).toEqual({ hold: 'earlier', by: 'rel0rel0rel0' })
+  expect(ended.map(e => e.hold)).toContain('toolu_1')
+  expect(ended.length).toBe(2)
+})
+
+test('Astra: a hold that lands while a damaged state is being released is not released with it', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'toolu_1'), ended: {} }) }, [], {
+    onLock: d => {
+      if (!landed) d.set(STATE, held('ARCHIVED', { seq: 7, ...holdOf('archive', 'toolu_new') }))
+      landed = true
+    },
+  })
+  mock.session(on)
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it; this session is now ARCHIVED/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+})
+
+// Gemini probe 3: a state file too large for the plugin to read (Claude Code refuses one read over 4 MiB).
+test('Gemini: a state file the plugin cannot read is released by one typed release, and kept', async ($, on) => {
+  const tooLarge = '\u0000UNREADABLE too large for one read'
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: tooLarge }, moveRows(PAUSE, 'toolu_1', 'Paused.'), faults)
+  faults.noRead = path => path === STATE && disk.get(STATE) === tooLarge
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  expect(String((await release($)).text)).toMatch(/cleared a missing, damaged or uncertain/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect([...disk.entries()].filter(([k, v]) => k.startsWith(`${DIR}/damaged/`) && v === tooLarge).length).toBe(1)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+// Gemini finding A (high): its own test. A state file that could not be read at the start was
+// compared with nothing, and the session was marked as compared all the same.
+test('Gemini: a corrupt state file at startup does not skip conversation comparison once replaced with ACTIVE', async ($, on) => {
+  const { disk } = world(on, { [STATE]: 'not json {' }, moveRows(ARCHIVE, 'toolu_a1', 'Archived.'))
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  // The file becomes ACTIVE with no release file at all (tampering, or a read error that has passed):
+  disk.set(STATE, held('ACTIVE', { seq: 5 }))
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+test('a state file that could not be read for a moment, over an ACTIVE file that hides a Pause, is compared when it reads again', async ($, on) => {
+  let unreadable = true
+  const { disk } = world(on, { [STATE]: held('ACTIVE', { seq: 4 }) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { noRead: path => path === STATE && unreadable })
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  unreadable = false
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test('a held state that names no hold is not dropped when the file is rewritten ACTIVE with no release', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ARCHIVED') })
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, held('ACTIVE', { seq: 9 }))
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+})
+
+// Gemini finding C (its spec): an Archive that could not be saved, over a Pause that is saved.
+test('Gemini: releasing an unsaved Archive over a saved Pause is not refused as "the hold changed"', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], faults)
+  mock.session(on)
+  await $.tool.call(BASH) // first look
+  faults.lockTaken = true
+  expect(String((await $.tool.call({ tool: ARCHIVE })).result)).toMatch(/could NOT be saved to disk/)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/) // saving was tried again just now, and failed
+  expect(stateOf(disk)).toBe('PAUSED')
+  faults.lockTaken = false
+  const said = String((await release($)).text) // at once: within the three seconds before saving is tried again
+  expect(said).not.toMatch(/the hold changed/)
+  expect(said).toMatch(/reopened this session, which the agent had archived/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  // the release ends both: the Archive the person was shown and the older Pause beneath it
+  expect(read(disk).lastRelease.covers).toContain('toolu_1')
+  expect(read(disk).lastRelease.covers.length).toBe(2)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+test('control: under an unsaved Archive, another hold that lands on disk meanwhile is still not released', async ($, on) => {
+  const faults: Faults = {}
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], faults)
+  mock.session(on)
+  await $.tool.call(BASH)
+  faults.lockTaken = true
+  await $.tool.call({ tool: ARCHIVE })
+  await $.tool.call(BASH)
+  faults.lockTaken = false
+  faults.onLock = d => {
+    if (!landed) d.set(STATE, held('PAUSED', { seq: 8, updated: 'later', ...holdOf('pause', 'toolu_other_window') }))
+    landed = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Astra finding 8: two saved faults with one wording are two faults.
+test('Astra: a release of one saved fault does not clear a second fault with the same text', async ($, on) => {
+  let landed = false
+  const first = JSON.stringify({ v: 2, session: SID, state: 'FAULT', seq: 3, updated: 'u3', fault: 'the same words' })
+  const second = JSON.stringify({ v: 2, session: SID, state: 'FAULT', seq: 4, updated: 'u4', fault: 'the same words' })
+  const { disk } = world(on, { [STATE]: first }, [], {
+    onLock: d => {
+      if (!landed) d.set(STATE, second)
+      landed = true
+    },
+  })
+  mock.session(on)
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it; this session now needs attention/)
+  expect(disk.get(STATE)).toBe(second)
+  // typed again, it releases the fault that is there now
+  expect(String((await release($)).text)).toMatch(/cleared a missing, damaged or uncertain/)
+  expect(read(disk).lastRelease.covers).toEqual(['fault-4-u4'])
+})
+
+// Grok (low): a release that did not take effect must not lie in wait as a release file.
+test('Grok: a release that is refused because the hold changed leaves a file that covers nothing', async ($, on) => {
+  let landed = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], {
+    onLock: d => {
+      if (!landed) d.set(STATE, held('ARCHIVED', { seq: 7, ...holdOf('archive', 'toolu_new') }))
+      landed = true
+    },
+  })
+  mock.session(on)
+  expect(String((await release($)).text)).toMatch(/the hold changed/)
+  const files = [...disk.keys()].filter(k => k.startsWith(`${DIR}/releases/`))
+  expect(files.length).toBe(1)
+  const left = read(disk, files[0] as string)
+  expect(left.covers).toEqual([])
+  expect(left.wouldHaveCovered).toEqual(['toolu_1'])
+  expect(String(left.withdrawn)).toMatch(/the hold changed/)
+})
+
+test('a release whose state could not be saved leaves a file that covers nothing, and the person is told nothing changed', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], faults)
+  mock.session(on)
+  await $.tool.call(BASH)
+  faults.lockTaken = true
+  expect(String((await release($)).text)).toMatch(/could not be saved to disk .*so the session's state did not change/)
+  faults.lockTaken = false
+  const files = [...disk.keys()].filter(k => k.startsWith(`${DIR}/releases/`))
+  expect(read(disk, files[0] as string).covers).toEqual([])
+  expect(stateOf(disk)).toBe('PAUSED')
+  // typed again, it works, with a release of its own
+  expect(String((await release($)).text)).toMatch(/ended the Pause/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+// ---- both moves, or no work (brief item 3)
+
+test('Kimi: a tool-list read failure after a good read does not reuse the old all-clear', async ($, on) => {
+  let unavailable = false
+  const { clock } = world(on, { [STATE]: held('ACTIVE') }, [], { noToolList: () => unavailable })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  unavailable = true
+  await clock.advance(2100)
+  expect((await $.tool.call(BASH)).deny).toMatch(/could not read which tools the agent is offered/)
+})
+
+// Gemini finding B (its spec): a prompt reads the tool list anew while a tool guard is waiting.
+test('Gemini: a guard that is waiting while another reads the tool list anew does not refuse a healthy session', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined() // both moves are there; the list has been read
+  let openState: () => void = () => undefined
+  let openList: () => void = () => undefined
+  const stateGate = new Promise<void>(resolve => (openState = resolve))
+  const listGate = new Promise<void>(resolve => (openList = resolve))
+  faults.slowExists = path => (path === STATE ? stateGate : undefined)
+  const waiting = $.tool.call(BASH) // held up where it asks for the state file
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  faults.slowExists = undefined
+  faults.slowToolList = () => listGate
+  const prompt = $.prompt.submit({ text: 'hello' } as never) // reads the tool list anew, and is held up there
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  openState()
+  expect((await waiting).deny).toBeUndefined()
+  openList()
+  expect((await prompt).drop).toBeUndefined()
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).moves).toBe(true)
+})
+
+// ---- copies of a session (brief item 4)
+
+test('a session that Claude Code did not report as a new copy does not take another session\'s release: the hold stands, and says where it was released', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000')])
+  mock.session(on)
+  const r = await $.tool.call(BASH)
+  expect(r.deny).toMatch(/paused by the agent/)
+  expect(r.deny).toMatch(new RegExp(`released in another session, ${OTHER}`))
+  expect(r.deny).toMatch(/stands here until it is released here/)
+  expect(stateOf(disk)).toBe('PAUSED')
+  // one release typed here ends it, with a release of this session's own
+  expect(String((await release($)).text)).toMatch(/ended the Pause/)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+// Astra finding 2: parent, sibling and descendant, each with the same inherited hold.
+test("Astra: a sibling's real release, with its row put into this conversation later, does not end the hold a copy was born with", async ($, on) => {
+  // This copy was made while its parent was paused: it was born with no release at all.
+  const born = held('ACTIVE', { seq: 4, born: { at: 't', releases: [] } })
+  const rows = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('siblingrel00')]
+  const { disk } = world(on, { [STATE]: born, [`${DIR}/releases/siblingrel00.json`]: releaseFile('siblingrel00', ['toolu_1'], OTHER) }, rows)
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test("Astra: the same, with the copy's state file gone as well: a session reopened is not a new copy", async ($, on) => {
+  const rows = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('siblingrel00')]
+  const { disk } = world(on, { [`${DIR}/releases/siblingrel00.json`]: releaseFile('siblingrel00', ['toolu_1'], OTHER) }, rows)
+  await $.classic.SessionStart({ session_id: SID, transcript_path: TRANSCRIPT, source: 'resume' } as never)
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test('Astra: a descendant keeps the releases it was born with, in a later run too, and takes no others', async ($, on) => {
+  // Born with its parent's release (in its state); a second other-session release turned up later.
+  const state = held('ACTIVE', { seq: 4, born: { at: 't', releases: ['parentrel000'] } })
+  const rows = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000'), ...moveRows(PAUSE, 'toolu_2', 'Paused.'), releaseRow('siblingrel00')]
+  const { disk } = world(
+    on,
+    { [STATE]: state, [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER), [`${DIR}/releases/siblingrel00.json`]: releaseFile('siblingrel00', ['toolu_2'], OTHER) },
+    rows,
+  )
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(read(disk).hold.toolUseId).toBe('toolu_2') // the first hold stayed ended; only the second came back
+})
+
+test('control: a descendant born with its parent\'s release, and nothing else, stays ACTIVE in a later run', async ($, on) => {
+  const state = held('ACTIVE', { seq: 4, born: { at: 't', releases: ['parentrel000'] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000')])
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('what a copy was born with survives its own later holds and releases', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000')])
+  mock.session(on)
+  await reportedAsCopy($)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  await $.tool.call({ tool: PAUSE })
+  expect(read(disk).born.releases).toEqual(['parentrel000'])
+  await release($)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).born.releases).toEqual(['parentrel000'])
+})
+
+// Astra finding 3 (real app): a copy of a session that a helper archived carries the hold as a
+// line; the helper's own call and receipt are in the files of the session it was copied from.
+const HELPER_LINE: Row = { role: 'user', content: [{ type: 'text', text: 'Five Moves: a helper agent chose Archive at t. The whole session is held. [five-moves hold archive toolu_h1]' }] }
+const parentCopy = async (text: string) => ({
+  [`/cfg/projects/p/${OTHER}.jsonl`]: text,
+  [`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`]: text,
+  [`${DIR}/copies/${OTHER}.json`]: JSON.stringify({ v: 4, session: OTHER, status: 'saved', owed: [], good: { dest: `${DIR}/archives/${OTHER}/kept`, bytes: text.length, files: 1, digest: await sha(text), sig: await sha(text), checkedAt: '2026-11-29T00:00:00.000Z', holds: ['toolu_h1'], rev: 2 }, source: `/cfg/projects/p/${OTHER}.jsonl`, tries: 2, laterFailures: 0, lastTry: '2026-11-29T00:00:00.000Z' }),
+})
+
+test("Astra: a copy of a session a helper archived is not left owed for good: its own conversation is saved, and it names the copy that holds the Archive", async ($, on) => {
+  const { disk } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  const said = await details($)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(said).toMatch(/Archive copy: saved and checked/)
+  expect(said).toMatch(/This session did not make the Archive toolu_h1/)
+  expect(said).toMatch(new RegExp(`checked copy kept for session ${OTHER}: ${DIR}/archives/${OTHER}/kept`))
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.owed).toEqual([])
+  expect(st.good.holds).toEqual([]) // its own copy does not hold that Archive, and does not say it does
+  expect(st.elsewhere[0].session).toBe(OTHER)
+})
+
+test('Astra: when no other session has a checked copy that holds the Archive, the copy stays NOT saved, and says that plainly', async ($, on) => {
+  const { disk } = world(on, { [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  const said = await details($)
+  expect(said).toMatch(/NOT saved yet \(this session did not make the Archive it is held by/)
+  expect(said).toMatch(/No checked copy that holds them was found under another session/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+})
+
+test("a copy kept for another session that is no longer whole is not named as holding the Archive", async ($, on) => {
+  const files = await parentCopy(withArchive('toolu_h1'))
+  files[`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`] = 'changed since it was checked'
+  const { disk } = world(on, { ...files, [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/No checked copy that holds them was found/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+})
+
+test('control: a new Archive made here is never settled by looking elsewhere', async ($, on) => {
+  const { disk } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [STATE]: held('ACTIVE'), [TRANSCRIPT]: SETTINGS_ROWS })
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  expect(await details($)).toMatch(/being made and checked \(/)
+  expect(read(disk, COPY_STATUS).elsewhere).toBeUndefined()
+})
+
+// ---- "saved" must be true (brief item 5)
+
+// Astra finding 5 (its own test): two tries that begin in the same millisecond.
+test('Astra: overlapping attempts within one clock tick keep the later good result', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const id = await archivedAndSaved($ as never, disk)
+  disk.set(TRANSCRIPT, withArchive(id, '{"type":"user","text":"more"}\n'))
+  let open: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (open = resolve))
+  let stalled = 0
+  faults.slowCopy = () =>
+    (stalled += 1) === 1
+      ? gate.then(() => {
+          throw new Error('cut off')
+        })
+      : Promise.resolve()
+  const slow = status($) // begins now, is held up inside the copy, and will fail
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  // Both calls begin in the same millisecond.
+  expect(await status($)).toMatch(/saved and checked/) // a newer try, which works
+  open()
+  await slow
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.stale).toBeUndefined()
+  expect(disk.get(`${st.good.dest}/${SID}.jsonl`)).toBe(disk.get(TRANSCRIPT))
+})
+
+test('a slower good try that began before the copy now on file does not replace it either, in the same millisecond', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const id = await archivedAndSaved($ as never, disk)
+  let open: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (open = resolve))
+  let stalled = 0
+  faults.slowCopy = () => ((stalled += 1) === 1 ? gate : Promise.resolve())
+  disk.set(TRANSCRIPT, withArchive(id, '{"type":"user","text":"one"}\n'))
+  const slow = status($) // begins now and will read the conversation only once it is let go
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  await status($)
+  const newer = read(disk, COPY_STATUS).good
+  open()
+  await slow
+  expect(read(disk, COPY_STATUS).good.dest).toBe(newer.dest)
+  expect(read(disk, COPY_STATUS).good.rev).toBe(newer.rev)
+})
+
+const manyArchived = async (count: number) => {
+  const text = withArchive('toolu_9')
+  const files: Record<string, string> = { [STATE]: held('ACTIVE') }
+  const ids = Array.from({ length: count }, (_, i) => `eeeeeeee-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  for (const id of ids) {
+    files[`${DIR}/sessions/${id}.json`] = JSON.stringify({ v: 2, session: id, state: 'ARCHIVED', seq: 3, updated: 't', ...holdOf('archive', 'toolu_9') })
+    files[`/cfg/projects/p/${id}.jsonl`] = text
+    files[`${DIR}/archives/${id}/old/${id}.jsonl`] = text
+    files[`${DIR}/copies/${id}.json`] = JSON.stringify({ v: 4, session: id, status: 'saved', owed: [], good: { dest: `${DIR}/archives/${id}/old`, bytes: text.length, files: 1, digest: await sha(text), sig: await sha(text), checkedAt: '2026-11-29T00:00:00.000Z', holds: ['toolu_9'] }, source: `/cfg/projects/p/${id}.jsonl`, tries: 1, laterFailures: 0, lastTry: '2026-01-01T00:00:00.000Z' })
+  }
+  return { text, files, ids }
+}
+
+// Astra finding 4 (its own test): launches 45 seconds apart, 45 sessions.
+test('Astra: every archive is revisited on regularly spaced launches', async ($, on) => {
+  const { text, files, ids } = await manyArchived(45)
+  const { disk, clock } = world(on, files)
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  for (const id of ids) disk.set(`/cfg/projects/p/${id}.jsonl`, text + '{"type":"user","text":"later"}\n') // every one of them changes
+  for (let run = 0; run < 12; run += 1) {
+    await started($)
+    await clock.advance(45000)
+  }
+  const stale = ids.filter(id => read(disk, `${DIR}/copies/${id}.json`).good.dest === `${DIR}/archives/${id}/old`)
+  expect(stale).toEqual([])
+})
+
+for (const spacing of [0, 1000, 7000, 45000, 86400000]) {
+  test(`whatever the spacing of the launches (${spacing} ms), nine runs reach all 45 changed archives, five at a time`, async ($, on) => {
+    const { text, files, ids } = await manyArchived(45)
+    const { disk, clock } = world(on, files)
+    on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+    setVersion('2.1.334')
+    for (const id of ids) disk.set(`/cfg/projects/p/${id}.jsonl`, text + '{"type":"user","text":"later"}\n')
+    for (let run = 0; run < 9; run += 1) {
+      await started($)
+      await clock.advance(spacing)
+    }
+    expect(ids.filter(id => read(disk, `${DIR}/copies/${id}.json`).good.dest === `${DIR}/archives/${id}/old`)).toEqual([])
+    expect(read(disk, `${DIR}/copy-scan.json`).after).toMatch(/^eeeeeeee-/)
+  })
+}
+
+// Astra finding 4, second half: reading the status files must not use up the whole time.
+test('Astra: with very many status files and slow reads, a run still tries copies, and the next run goes on from there', async ($, on) => {
+  const { text, files, ids } = await manyArchived(300)
+  const faults: Faults = {}
+  const { disk, clock } = world(on, files, [], faults)
+  faults.onRead = path => (path.startsWith(`${DIR}/copies/`) ? clock.advance(100) : undefined) // each status file takes a tenth of a second to read
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  for (const id of ids) disk.set(`/cfg/projects/p/${id}.jsonl`, text + '{"type":"user","text":"later"}\n')
+  await started($)
+  const done = () => ids.filter(id => read(disk, `${DIR}/copies/${id}.json`).good.dest !== `${DIR}/archives/${id}/old`)
+  expect(done().length).toBe(5)
+  await started($)
+  expect(done().length).toBe(10)
+})
+
+// Astra finding 6: the number in the receipt is the copy's, all its files together.
+test('the receipt gives the size of the whole copy and the number of its files, as the helper counted them', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedAndSaved($ as never, disk)
+  const st = read(disk, COPY_STATUS)
+  expect(await details($)).toMatch(new RegExp(`\\(${st.good.bytes} bytes in 1 file\\(s\\)\\)`))
+  expect(st.good.copySig).toBeDefined()
+  expect(st.good.rev).toBeGreaterThan(0)
+})
+
+// ================================================================ v1.6 (fix brief of 2026-11-30)
+
+// ---- item 1: a release that could not succeed
+
+// Gemini's spec. An archived session is open; its state file is damaged meanwhile. A damaged
+// file is given a new time at every reading, so with a clock that moves the release must not
+// take "the same damaged file, read a moment later" for another hold.
+test('v1.6 Gemini: an archived session whose state file is damaged while it is open is released by one typed release, with a clock that moves', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, clock } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'), faults)
+  faults.onLock = () => {
+    void clock.advance(10)
+  }
+  faults.onRead = path => (path === STATE ? clock.advance(3) : undefined) // every reading of the state file is at a later time
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/) // this program has now seen the hold
+  disk.set(STATE, held('ARCHIVED', { ...holdOf('archive', 'toolu_1'), ended: {} })) // damaged: its list of ended holds is no list
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/) // still held, by what this program saw
+  const said = String((await release($)).text)
+  expect(said).not.toMatch(/the hold changed/)
+  expect(said).toMatch(/damaged state file was kept/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect([...disk.keys()].filter(k => k.startsWith(`${DIR}/damaged/${SID}_`)).length).toBe(1)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+test('v1.6: the same with a state file that is no JSON at all, and with one that is gone', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, clock } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'), faults)
+  faults.onLock = () => {
+    void clock.advance(10)
+  }
+  faults.onRead = path => (path === STATE ? clock.advance(3) : undefined)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, 'not json {')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  expect(String((await release($)).text)).not.toMatch(/the hold changed/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  // A new Archive, then the file is removed while the program is open.
+  await $.tool.call({ tool: ARCHIVE })
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.delete(STATE)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  expect(String((await release($)).text)).not.toMatch(/the hold changed/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+// The same road, with a file that is a state: a lower hold put on disk with no release (written
+// by hand, say) under the Archive this launch saw. (A control for the change above: v1.5 passes
+// this one too.)
+test('v1.6: a lower hold found on disk beneath the Archive this launch saw, with no release on file, is ended by the same one release', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'))
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, held('PAUSED', { seq: 7, ...holdOf('pause', 'toolu_other') }))
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/) // lowered with no release: the Archive stays in force
+  expect(String((await release($)).text)).not.toMatch(/the hold changed/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+test('v1.6 control: a different hold written beneath the one being released still stops the release', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'), faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, 'not json {')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  // While the release waits for the lock, another writer saves a Pause.
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, held('PAUSED', { seq: 7, ...holdOf('pause', 'toolu_other') }))
+    once = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// Grok (v1.5 review, item 2): a damaged record released while the conversation cannot be read
+// covers nothing from the conversation. The answer says so, and the hold that comes back is
+// ended by one more release.
+// v1.18: here nothing of the conversation can be read, the plugin's own check row included. So
+// the plugin cannot make its check, and the release changes nothing and says the way out
+// (v1.6 to v1.17 released what the state file named). When it can be read again, one release
+// ends the damaged state and the Pause the conversation shows together.
+test('v1.6 Grok, v1.18, v1.21 second pass: a release while nothing of the conversation can be read lets no work run; when it reads again, it is still held, and one release ends it', async ($, on) => {
+  let unreadable = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'toolu_1'), ended: {} }) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { noMessages: () => unreadable })
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  unreadable = true
+  // v1.21 second pass (item 6): the damaged state is now checked at the first read, so the check of
+  // the named rows has passed in this run. A release then clears what the state file named, and says
+  // the conversation could not be read; nothing runs until it is read again, and its Pause stands then.
+  const said = String((await release($)).text)
+  expect(said).toMatch(/The conversation could not be read just now, so this release covers only what the state file named/)
+  expect((await $.tool.call(BASH)).deny).toBeDefined() // still unreadable: refused, and held as uncertain
+  expect(stateOf(disk)).toBe('FAULT')
+  unreadable = false
+  expect((await $.tool.call(BASH)).deny).toBeDefined() // read again: still held until the person releases
+  const again = String((await release($)).text)
+  expect(again).not.toMatch(/conversation could not be read|nothing was released/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(read(disk).lastRelease.covers).toContain('toolu_1')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+test('v1.6 control: a release with a conversation that can be read says nothing about reading it', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  mock.session(on)
+  expect(String((await release($)).text)).not.toMatch(/could not be read|damaged state file/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+// ---- item 4: small points
+
+// Kimi (v1.5 review, finding 3): the damaged file could not be kept, and nobody was told.
+test('v1.6 Kimi: when a damaged state file cannot be kept before it is replaced, the release says so', async ($, on) => {
+  const { disk } = world(on, { [STATE]: 'not json {' }, [], { noAside: true })
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  const said = String((await release($)).text)
+  expect(said).toMatch(/could NOT be kept before it was replaced/)
+  expect(said).not.toMatch(/damaged state file was kept/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect([...disk.keys()].filter(k => k.startsWith(`${DIR}/damaged/`)).length).toBe(0)
+})
+
+test('v1.6 control: when it can be kept, the release names where', async ($, on) => {
+  const { disk } = world(on, { [STATE]: 'not json {' })
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  const said = String((await release($)).text)
+  const kept = [...disk.keys()].filter(k => k.startsWith(`${DIR}/damaged/${SID}_`))
+  expect(kept.length).toBe(1)
+  expect(said).toContain(`The damaged state file was kept: ${kept[0]}`)
+  expect(disk.get(kept[0] ?? '')).toBe('not json {')
+})
+
+// Gemini (v1.5 review): the report "this session is a new copy" is used once.
+test('v1.6 Gemini: the list a copy was born with is written once: a state file lost later in the same launch does not get a second list', async ($, on) => {
+  const rows = [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('parentrel000')]
+  const { disk } = world(on, { [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER) }, rows)
+  mock.session(on)
+  await reportedAsCopy($)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(read(disk).born.releases).toEqual(['parentrel000'])
+  // Later in the same launch: the state file is lost, and another session's release of a
+  // newer hold has turned up in the conversation.
+  disk.delete(STATE)
+  rows.push(...moveRows(PAUSE, 'toolu_2', 'Paused.'), releaseRow('siblingrel00'))
+  disk.set(`${DIR}/releases/siblingrel00.json`, releaseFile('siblingrel00', ['toolu_2'], OTHER))
+  expect((await $.tool.call(BASH)).deny).toBeDefined() // not taken as "copied with": the session is held
+  expect(read(disk).born?.releases ?? []).not.toContain('siblingrel00')
+  expect(stateOf(disk)).not.toBe('ACTIVE')
+})
+
+// Grok (v1.5 review, low): making the moves must not throw away a reading that found both.
+test('v1.6 Grok: a guard that has read a list with both moves is not refused when another guard finishes making them', async ($, on) => {
+  let isRefusing = true
+  const faults: Faults = { noTools: () => isRefusing }
+  const { clock } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  expect((await $.tool.call(BASH)).deny).toMatch(/could not finish starting/)
+  isRefusing = false
+  await clock.advance(3100)
+  let openA: () => void = () => undefined
+  let openB: () => void = () => undefined
+  let openState: () => void = () => undefined
+  const gateA = new Promise<void>(resolve => (openA = resolve))
+  const gateB = new Promise<void>(resolve => (openB = resolve))
+  const stateGate = new Promise<void>(resolve => (openState = resolve))
+  let archives = 0
+  faults.slowRegister = name => (name === 'archive' ? ((archives += 1) === 1 ? gateA : gateB) : undefined)
+  const tick = async () => {
+    for (let i = 0; i < 80; i += 1) await Promise.resolve()
+  }
+  const first = $.tool.call(BASH) // makes Pause, then waits in the making of Archive
+  await tick()
+  const second = $.tool.call(BASH) // finds Archive not made yet, makes it too, and waits
+  await tick()
+  faults.slowExists = path => (path === STATE ? stateGate : undefined)
+  openA() // the first guard goes on: reads the list (both are there) and waits for the state file
+  await tick()
+  let openList: () => void = () => undefined
+  const listGate = new Promise<void>(resolve => (openList = resolve))
+  faults.slowToolList = () => listGate // any further reading of the list is held up
+  openB() // the second guard finishes making the moves while the first is waiting
+  await tick()
+  openState()
+  expect((await first).deny).toBeUndefined()
+  openList()
+  expect((await second).deny).toBeUndefined()
+})
+
+// ---- item 2: "saved" from a borrowed copy must stay true
+
+// Kimi's two tests (v1.5 review), as it wrote them.
+test('Kimi v1.5: an older tool-list success cannot overwrite a newer read failure', async ($, on) => {
+  const faults: Faults = {}
+  const { clock } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  const names = ['Bash', PAUSE, ARCHIVE]
+  let reads = 0
+  let openOlder: () => void = () => undefined
+  const olderGate = new Promise<void>(resolve => (openOlder = resolve))
+  faults.readToolList = async () => {
+    reads += 1
+    if (reads === 2) await olderGate
+    if (reads === 3) throw new Error('newer tool-list read failed')
+    return names
+  }
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  await clock.advance(2100)
+  const older = $.tool.call(BASH) // its successful list read is held up
+  for (let i = 0; i < 50 && reads < 2; i += 1) await Promise.resolve()
+  const newer = await $.prompt.submit({ text: 'hello' } as never) // a later read fails and must stay authoritative
+  expect(newer.drop).toMatch(/could not read which tools the agent is offered/)
+  openOlder()
+  expect((await older).deny).toMatch(/could not read which tools the agent is offered/)
+  expect((await $.tool.call(BASH)).deny).toMatch(/could not read which tools the agent is offered/)
+})
+
+test('Kimi v1.5: a borrowed Archive copy is read again on a later status check', async ($, on) => {
+  const { disk } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/Archive copy: saved and checked/)
+  disk.delete(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`)
+  const said = await status($)
+  expect(said).toMatch(/NOT saved|NOT up to date/)
+  expect(said).not.toMatch(/Archive copy: saved and checked/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+})
+
+test('v1.6: a borrowed copy whose content has changed is dropped too, said plainly, and written down', async ($, on) => {
+  const { disk } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  const first = await details($)
+  expect(first).toMatch(/Archive copy: saved and checked/)
+  expect(first).toMatch(/That is this session's own conversation\./)
+  expect(first).toMatch(/read again at every check except the short one made as a session closes/)
+  disk.set(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`, withArchive('toolu_h1', '{"type":"user","text":"changed"}\n'))
+  const said = await details($)
+  expect(said).toMatch(/NOT saved yet \(this session did not make the Archive it is held by/)
+  expect(said).toMatch(new RegExp(`the checked copy kept for session ${OTHER} that held them, ${DIR}/archives/${OTHER}/kept, was read again at \\S+ and was gone, changed, or could not be read`))
+  expect(await status($)).toMatch(/was read again at \S+ and was gone, changed, or could not be read/) // said at every later status too, not only by the try that saw it
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('owed')
+  expect(st.elsewhere).toBeUndefined()
+  expect(st.owed.map((o: { archive: string }) => o.archive)).toEqual(['toolu_h1'])
+  expect([...disk.entries()].filter(([path, text]) => path.startsWith(`${DIR}/record/`) && text.includes('"borrowed-copy-dropped"')).length).toBe(1)
+})
+
+// v1.21 (kit F12 in the first final run): with the start's upkeep no longer awaited, two copy
+// tries of one session can run at once. They take turns, so a dropped borrowed copy is written down once.
+test('v1.21: two status commands at once on a session whose borrowed copy changed record its loss once', async ($, on) => {
+  const { disk } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/Archive copy: saved and checked/)
+  disk.set(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`, withArchive('toolu_h1', '{"type":"user","text":"changed"}\n'))
+  const both = await Promise.all([status($), status($)])
+  for (const said of both) expect(said).toMatch(/was gone, changed, or could not be read/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect([...disk.entries()].filter(([path, text]) => path.startsWith(`${DIR}/record/`) && text.includes('"borrowed-copy-dropped"')).length).toBe(1)
+})
+
+test('v1.6: a borrowed copy that is still whole is read again at every status, and its time moves on', async ($, on) => {
+  const { disk, calls, clock } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/saved and checked/)
+  const seen1 = read(disk, COPY_STATUS).elsewhere[0].seenAt
+  const before = calls.filter(c => c.op === 'kept').length
+  await clock.advance(5000)
+  expect(await status($)).toMatch(/saved and checked/)
+  expect(calls.filter(c => c.op === 'kept').length).toBe(before + 1)
+  const st = read(disk, COPY_STATUS)
+  expect(st.status).toBe('saved')
+  expect(st.elsewhere[0].seenAt > seen1).toBe(true)
+})
+
+test('v1.6: a borrowed copy that comes back is found again, by the search that runs at most once a minute', async ($, on) => {
+  const files = await parentCopy(withArchive('toolu_h1'))
+  const { disk, clock } = world(on, { ...files, [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/saved and checked/)
+  const path = `${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`
+  disk.delete(path)
+  expect(await details($)).toMatch(/NOT saved yet \(/)
+  disk.set(path, files[path] ?? '')
+  expect(await details($)).toMatch(/NOT saved yet \(/) // looked for a moment ago: not again yet
+  expect(read(disk, COPY_STATUS).dropped.length).toBe(1)
+  await clock.advance(61000)
+  expect(await status($)).toMatch(/saved and checked/)
+  expect(read(disk, COPY_STATUS).dropped).toBeUndefined()
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+})
+
+// A later run of the plugin (another session's launch) reads the borrowed copy again as well.
+test('v1.6: a later run notices that a borrowed copy is gone, and the session is owed again', async ($, on) => {
+  const text = withArchive('toolu_h1')
+  const THIRD = 'cccccccc-0000-4000-8000-000000000003'
+  const own = SETTINGS_ROWS
+  const { disk } = world(on, {
+    ...(await parentCopy(text)),
+    [STATE]: held('ACTIVE'),
+    [`${DIR}/sessions/${THIRD}.json`]: JSON.stringify({ v: 2, session: THIRD, state: 'ARCHIVED', seq: 3, updated: 't', hold: { move: 'archive', at: 't', toolUseId: 'toolu_h1', inheritedFrom: 'history', foundAs: 'line' } }),
+    [`/cfg/projects/p/${THIRD}.jsonl`]: own,
+    [`${DIR}/archives/${THIRD}/mine/${THIRD}.jsonl`]: own,
+    [`${DIR}/copies/${THIRD}.json`]: JSON.stringify({
+      v: 4,
+      session: THIRD,
+      status: 'saved',
+      owed: [],
+      good: { dest: `${DIR}/archives/${THIRD}/mine`, bytes: own.length, files: 1, digest: await sha(own), sig: await sha(own), copySig: await sha(own), checkedAt: '2026-11-29T00:00:00.000Z', holds: [], rev: 1 },
+      elsewhere: [{ archive: 'toolu_h1', session: OTHER, dest: `${DIR}/archives/${OTHER}/kept`, digest: await sha(text), checkedAt: '2026-11-29T00:00:00.000Z', seenAt: '2026-11-29T00:00:00.000Z' }],
+      source: `/cfg/projects/p/${THIRD}.jsonl`,
+      tries: 1,
+    }),
+  })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  setVersion('2.1.334')
+  await started($)
+  expect(read(disk, `${DIR}/copies/${THIRD}.json`).status).toBe('saved') // control: whole, so left alone
+  disk.delete(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`)
+  disk.delete(`${DIR}/copy-scan.json`)
+  await started($)
+  const st = read(disk, `${DIR}/copies/${THIRD}.json`)
+  expect(st.status).toBe('owed')
+  expect(st.elsewhere).toBeUndefined()
+})
+
+// ---- a byte-order mark (Gemini's probe 2a, and what the real app then showed)
+
+// The real app's reader hands the mark on as a character, and the file is then no JSON: a
+// FAULT. One typed release replaces it. (That the helper names the file's content as the mod
+// does, mark included, is tested against the real helper: kit cases U13 and T18.)
+test('v1.6: a state file that begins with a byte-order mark is damaged to the main gate, whatever state it names, and one typed release clears it', async ($, on) => {
+  const { disk } = world(on, { [STATE]: '﻿' + held('ACTIVE') }, [])
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  disk.set(STATE, '﻿' + held('PAUSED', holdOf('pause', 'toolu_1')))
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  expect(String((await release($)).text)).toMatch(/damaged state file was kept/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((disk.get(STATE) ?? '').startsWith('﻿')).toBe(false)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+// ================================================================ v1.7 (the v1.6 reviews)
+
+// ---- item 2: a different hold, damaged before the release takes its lock
+
+// Kimi (v1.6 review), as written. v1.6 took any two damaged files for one, so a different
+// hold that was written and then damaged while the release waited was released as the old damage.
+test('Kimi v1.6: a different hold that is damaged before the release write must not be released as the old damage', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'), faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, 'old damage {')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, held('PAUSED', { seq: 7, ...holdOf('pause', 'toolu_other'), ended: {} }))
+    once = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).not.toBe('ACTIVE')
+})
+
+// The same with no hold in memory: the release began with a damaged file, and another damaged
+// file is in its place under the lock.
+test('v1.7: a damaged state file replaced by another damaged file under the lock stops the release, and one more release ends it', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: 'old damage {' }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, 'other damage {')
+    once = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(disk.get(STATE)).toBe('other damage {')
+  // The person is told, and the next release begins with the file as it is now.
+  expect(String((await release($)).text)).not.toMatch(/the hold changed/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+// Grok (v1.6 review): a damaged file swapped in during the lock must not give its lists (what
+// the session was copied with, which holds were ended) to the state the release writes.
+test('v1.7 Grok: a damaged file swapped in during the lock gives nothing to the released state', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'), faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, 'not json {')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  const swapped = JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', seq: 'x', born: { at: 'then', releases: ['planted0001'] }, ended: [{ hold: 'toolu_planted', by: 'planted0001' }] })
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, swapped)
+    once = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(disk.get(STATE)).toBe(swapped) // nothing was written: no state carries the planted lists
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+})
+
+// Mistral (v1.6 review), as written: different damage BEFORE the release is typed is what the
+// release then begins with, and goes through; a different Archive under the lock stops it.
+test('v1.6 review: different damaged content beneath the Archive does not stop the release; a different Archive hold under the lock does', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, clock } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'), faults)
+  faults.onRead = path => (path === STATE ? clock.advance(3) : undefined) // every reading of the state file is at a later time
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/) // this program has now seen the hold
+  disk.set(STATE, 'not json {')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  // different damaged content: valid JSON, but the hold's note is not text
+  disk.set(STATE, JSON.stringify({ v: 2, session: SID, state: 'ARCHIVED', seq: 0, updated: 'x', hold: { move: 'archive', at: 't', toolUseId: 'toolu_1', note: 123 } }))
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/) // still held, by what this program saw
+  const said = String((await release($)).text)
+  expect(said).not.toMatch(/the hold changed/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined() // and the Archive the conversation shows was covered, so it does not come back
+  // (b) a second Archive, the file damaged again, and under the release's lock a different Archive hold
+  await $.tool.call({ tool: ARCHIVE })
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  disk.set(STATE, 'garbage again')
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived by the agent/)
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, held('ARCHIVED', { seq: 9, ...holdOf('archive', 'toolu_other') }))
+    once = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+// ---- item 3: Kimi's at-close test, as written, now a standing test of the named limit
+
+test('Kimi v1.6 named limit: the short close does not reread a borrowed copy, but the next status does', async ($, on) => {
+  const { disk, calls } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/saved and checked/)
+  const before = read(disk, COPY_STATUS).elsewhere[0].seenAt
+  const keptCalls = calls.filter(c => c.op === 'kept').length
+  disk.delete(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`)
+  await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+  expect(calls.filter(c => c.op === 'kept').length).toBe(keptCalls)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+  expect(read(disk, COPY_STATUS).elsewhere[0].seenAt).toBe(before)
+  expect(await details($)).toMatch(/NOT saved yet \(/)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+})
+
+// ---- item 5: a release made while the conversation is longer than can be read back says so
+
+// Mistral (v1.6 review): the answer said what a release did not cover only when the conversation
+// could not be read at all.
+test('v1.7 Mistral: a release made in a conversation longer than can be read back says what it covered', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, longRows())
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  const said = String((await release($)).text)
+  expect(said).toMatch(/longer than the 4,096 entries the plugin can read back\. This release covers what the state file named and the holds in the part that could be read/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+test('v1.7 control: a release in a conversation that was read whole says nothing about its length', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  mock.session(on)
+  expect(String((await release($)).text)).not.toMatch(/longer than|could not be read/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+// ---- item 3: the check that reaches the plugin for a session id that is a path
+
+// Grok (v1.6 review): the kit's case G35 passes because Claude Code itself refuses such an id
+// before the plugin is loaded. This is the mod's own refusal, for an id it is handed all the same.
+test('v1.7 Grok: a session id that is a path is refused by the mod itself, and nothing is written under it', async ($, on) => {
+  const { disk } = world(on, {}, [], { sessionId: '../evil' })
+  expect((await $.tool.call(BASH)).deny).toMatch(/missing, damaged or uncertain \(unusable session id/)
+  expect(String((await release($)).text)).not.toMatch(/ACTIVE again/)
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect([...disk.keys()].filter(k => k.includes('evil') || k.includes('..'))).toEqual([])
+})
+
+
+// ================================================================ v1.8
+const recordsOf = (disk: Map<string, string>, kind: string): Array<Record<string, unknown>> =>
+  [...disk.entries()].filter(([path]) => path.startsWith(`${DIR}/record/`) && path.endsWith(`_${kind}.json`)).map(([, text]) => JSON.parse(text) as Record<string, unknown>)
+// The reviewers' tests from the review of v1.7, and the tests of what v1.8 changed.
+
+// v1.7 Kimi (its own test, as written): two different state files that this module cannot read
+// were one damage to v1.7, and the release went through. The helper can read what the module
+// cannot (a file too large for one read), so it names each by its bytes.
+test('Kimi v1.7 probe: two different unreadable state files must not be the same damage', async ($, on) => {
+  const oldFile = `\u0000UNREADABLE ${held('PAUSED', holdOf('pause', 'toolu_old'))}`
+  const newFile = `\u0000UNREADABLE ${held('ARCHIVED', { seq: 9, ...holdOf('archive', 'toolu_new') })}`
+  const faults: Faults = { noRead: path => path === STATE }
+  const { disk } = world(on, { [STATE]: oldFile }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, newFile)
+    once = true
+  }
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(disk.get(STATE)).toBe(newFile)
+})
+
+test('v1.8: the same state file that this module cannot read is released by one typed release, with nothing said about comparing', async ($, on) => {
+  const file = `\u0000UNREADABLE ${held('PAUSED', holdOf('pause', 'toolu_old'))}`
+  const { disk, calls } = world(on, { [STATE]: file }, [], { noRead: path => path === STATE && disk.get(STATE) === file })
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  expect(calls.some(c => c.op === 'id' && c.target === STATE)).toBe(true)
+  const text = String((await release($)).text)
+  expect(text).toMatch(/cleared a missing, damaged or uncertain/)
+  expect(text).not.toMatch(/could not be compared/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(recordsOf(disk, 'release')[0]?.stateNotCompared).toBeUndefined()
+})
+
+// What is left: a file that not even the helper can read. There is nothing to compare, so the
+// release still goes through (the person is never left with a hold that cannot be ended), and
+// it says that it could not compare.
+test('v1.8: two state files that not even the helper can read cannot be told apart, and the release says so', async ($, on) => {
+  const oldFile = `\u0000UNREADABLE ${held('PAUSED', holdOf('pause', 'toolu_old'))}`
+  const newFile = `\u0000UNREADABLE ${held('ARCHIVED', { seq: 9, ...holdOf('archive', 'toolu_new') })}`
+  let isBroken = true
+  const faults: Faults = { noRead: path => path === STATE && isBroken, noId: () => isBroken }
+  const { disk, calls } = world(on, { [STATE]: oldFile }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, newFile)
+    once = true
+    isBroken = disk.get(STATE) === newFile // (the file system gives the new state back once it is written)
+  }
+  const text = String((await release($)).text)
+  expect(text).toMatch(/cleared a missing, damaged or uncertain/)
+  expect(text).toMatch(/could not be read at all, not even by the plugin's helper program, so it could not be compared/)
+  expect(calls.some(c => c.op === 'put' && c.target === STATE && c.expect === 'unreadable')).toBe(true)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(recordsOf(disk, 'release')[0]?.stateNotCompared).toBe(true)
+})
+
+test('v1.8: a file the helper could name when the release began, and cannot read under the lock, stops the release', async ($, on) => {
+  const file = `\u0000UNREADABLE ${held('PAUSED', holdOf('pause', 'toolu_old'))}`
+  let helperBlind = false
+  const faults: Faults = {
+    noRead: path => path === STATE,
+    noId: () => helperBlind,
+    // The release writes its own file after it has read the state it begins with and before it
+    // asks for the lock: from that moment the helper cannot read the state file either.
+    noWrite: path => {
+      if (path.includes('/releases/')) helperBlind = true
+      return false
+    },
+  }
+  const { disk } = world(on, { [STATE]: file }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(disk.get(STATE)).toBe(file)
+})
+
+test('v1.8: the Archive receipt says what was not deleted, and no longer that nothing was', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [])
+  mock.session(on)
+  const r = await $.tool.call({ tool: ARCHIVE })
+  expect(String(r.result)).toMatch(/No conversation and no finished Archive copy was deleted\./)
+  expect(String(r.result)).not.toMatch(/Nothing was deleted/)
+})
+
+// v1.7 Mistral, v1.15: from 2.1.332 on Claude Code runs a skill's own shell command at a step
+// of its own. Since v1.15 the second gate stands at that step. v1.21 (Grant, 2026-12-03): the
+// start is quiet when the plugin's own start check passes, on any version: nothing about the
+// version is said there. /fm-status details says whether this is the version the plugin was
+// tested on (2.1.336), and, on one older than 2.1.332, that the gate at that step is left out.
+for (const [version, isOther, isOlder] of [
+  ['2.1.323', true, true],
+  ['2.1.331', true, true],
+  ['2.1.332', true, false],
+  ['2.1.335', true, false],
+  ['2.1.336', false, false],
+  ['2.2.0', true, false],
+  ['3.0.1', true, false],
+] as const) {
+  test(`v1.21: at the start of a session on Claude Code ${version} nothing is said about the version; /fm-status details says it is ${isOther ? 'not ' : ''}the tested one, and ${isOlder ? 'that' : 'not that'} the skill-shell gate is left out`, async ($, on) => {
+    const { logs } = world(on, { [STATE]: held('ACTIVE') }, [])
+    on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+    setVersion(version)
+    await started($)
+    const all = logs.join('\n')
+    expect(/tested on|untested|2\.1\.33/.test(all)).toBe(false)
+    const said = await details($)
+    expect(/\(the version the plugin was tested on\)/.test(said)).toBe(!isOther)
+    expect(/older than 2\.1\.332: it has no step where a skill's own shell command runs/.test(said)).toBe(isOlder)
+  })
+}
+
+// ================================================================ v1.9
+// The reviewers' findings from the review of v1.8.
+
+// v1.8 Grok (by code): when the helper's `id` gave no answer (it failed, or ran out of time), the
+// module took the file for one that nobody can read, and two such files for one. Now a file
+// the helper gave no answer about is the same as nothing: the release stops and says why.
+test('v1.9 Grok: when the helper gives no answer about a file, two different large state files are not one, and nothing is released', async ($, on) => {
+  const oldFile = `\u0000UNREADABLE ${held('PAUSED', holdOf('pause', 'toolu_old'))}`
+  const newFile = `\u0000UNREADABLE ${held('ARCHIVED', { seq: 9, ...holdOf('archive', 'toolu_new') })}`
+  let isSilent = true
+  const faults: Faults = { noRead: path => path === STATE && (disk.get(STATE) === oldFile || disk.get(STATE) === newFile), idFails: () => isSilent }
+  const { disk, calls } = world(on, { [STATE]: oldFile }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  let once = false
+  faults.onLock = d => {
+    if (!once) d.set(STATE, newFile)
+    once = true
+  }
+  disk.set(STATE, newFile) // another large file takes the first one's place while the person types
+  const text = String((await release($)).text)
+  expect(text).toMatch(/nothing was released/)
+  expect(text).toMatch(/gave no answer when it was asked to name the file's bytes/)
+  expect(disk.get(STATE)).toBe(newFile)
+  expect(recordsOf(disk, 'release').length).toBe(0)
+  expect(calls.some(c => c.op === 'put' && c.target === STATE)).toBe(false)
+  // The helper answers again: typed once more, the release begins with the file as it is now and goes through.
+  isSilent = false
+  const again = String((await release($)).text)
+  expect(again).toMatch(/cleared a missing, damaged or uncertain/)
+  expect(again).not.toMatch(/could not be compared/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+
+// The helper's side of the same finding, as the module meets it: a file the module reported as
+// one that nobody can read, which the helper CAN read when it looks under its lock, is not
+// replaced. The module reads again, and the release stops like for any other change.
+test('v1.9: a state file the helper could not read when the release began, and can read under the lock, is not released as the same file', async ($, on) => {
+  const file = `\u0000UNREADABLE ${held('PAUSED', holdOf('pause', 'toolu_old'))}`
+  let helperBlind = true
+  const faults: Faults = {
+    noRead: path => path === STATE && disk.get(STATE) === file,
+    noId: () => helperBlind,
+    // The release writes its own file after it has read the state it begins with and before it
+    // asks for the lock: from that moment the helper can read the state file.
+    noWrite: path => {
+      if (path.includes('/releases/')) helperBlind = false
+      return false
+    },
+  }
+  const { disk } = world(on, { [STATE]: file }, [], faults)
+  mock.session(on)
+  expect((await $.tool.call(BASH)).deny).toMatch(/state file unreadable/)
+  expect(String((await release($)).text)).toMatch(/the hold changed while you were releasing it/)
+  expect(disk.get(STATE)).toBe(file)
+  expect(recordsOf(disk, 'release').length).toBe(0)
+})
+
+// v1.12 (step 2 on Windows): the case that failed there in 183 tests, by itself. A state the
+// acted-out helper wrote must be found again by the module's next read, in whatever form this
+// system's test runner hands a path to a file call; and every form that arrived must be one
+// this file brings back to the path the module wrote. When it is not, the forms are shown.
+test('v1.12: a state written through the helper is found by the next read, whatever form the runner hands a path in', async ($, on) => {
+  const { disk, calls } = world(on)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined() // written new, through the helper
+  await $.tool.call({ tool: PAUSE } as never) // read again, and replaced only if it still holds what was read
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect(calls.filter(c => c.op === 'put' && c.target === STATE && c.expect === 'absent').length).toBe(1)
+  // (eighth pass: the plugin's own manifest is read where the plugin really lies; that path is the real computer's)
+  expect([...pathForms].filter(form => !plainPath(form).startsWith('/cfg/') && !plainPath(form).endsWith('/.claude-plugin/plugin.json'))).toEqual([])
+  if (FORCED_FORM) expect(pathForms.size).toBeGreaterThan(0)
+})
+
+// v1.14, v1.15. Two texts of a borrowed copy's folder that differ only in "/" and "\\" name one
+// folder on Windows and two folders on Linux. Which system it is, is the helper's own word (its
+// launch answer); only while the helper has not answered is it told by signs (the variable OS,
+// or a path that begins like a Windows path). The tests below guard both directions and each
+// way of telling. The first two are the reviewers' own probes of v1.13 (Mistral Large 4: v1.12
+// failed it; Kimi K3.1 Pro: v1.13 failed it), kept as they wrote them but for how Windows is told.
+//
+// On Windows: a borrowed copy whose folder a second writer has named with backslashes is still
+// matched when it is found gone; the status must not go on naming it as holding the Archive.
+// Staged with onLock, the second writer between the module's read and its write. In the file's
+// raw text a backslash is written twice, so the rewrite stays valid JSON.
+const goneUnderBackslashes = async ($: Parameters<TestBody>[0], on: On, faults: Faults) => {
+  const text = withArchive('toolu_h1')
+  const forward = `${DIR}/archives/${OTHER}/kept`
+  const rawBack = forward.split('/').join(String.fromCharCode(92, 92)) // raw JSON text: each separator written as two backslash chars
+  const { disk } = world(on, { ...(await parentCopy(text)), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE], {
+    ...faults,
+    onLock: d => {
+      const t = d.get(COPY_STATUS)
+      if (t && t.includes(forward)) d.set(COPY_STATUS, t.split(forward).join(rawBack))
+    },
+  })
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/saved and checked/)
+  expect(read(disk, COPY_STATUS).elsewhere[0].dest).toBe(forward)
+  disk.delete(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`)
+  const said = await details($)
+  return { said, st: read(disk, COPY_STATUS), forward }
+}
+test('v1.14 (Mistral v1.13 probe): on Windows by the helper\'s word, a borrowed copy named with backslashes is matched when found gone', async ($, on) => {
+  const { said, st, forward } = await goneUnderBackslashes($, on, { proof: 'windows' })
+  expect(said).toMatch(/NOT saved yet \(/)
+  expect(st.status).toBe('owed')
+  expect(st.elsewhere).toBeUndefined()
+  expect(st.dropped.length).toBe(1)
+  expect(st.dropped[0].dest).toBe(forward)
+})
+// Fourth pass (item 2): with OS set to Windows_NT the plugin's rule for its Python setting is the
+// Windows one, so these two give a setting in that form (the made-up computer has it).
+const WIN_FORM_PY = 'C:\\Py\\python.exe'
+// (Eighth pass: on Linux the Python is a Linux path; up to the seventh pass OS=Windows_NT made the module
+// take a Windows-form path, which it no longer does where the folders say Linux.)
+test('v1.15: the helper\'s word decides against the sign: on Linux with OS set to Windows_NT the two texts stay two folders', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { st } = await goneUnderBackslashes($, on, { env: { OS: 'Windows_NT' }, pythons: { '/usr/bin/python3': SYS_PY } })
+  expect(st.elsewhere?.length).toBe(1) // the entry under the other text was not this try's to drop
+})
+
+// On Linux: the copy under "kept\\old" is gone, and a different, whole copy under "kept/old" is
+// put on file before the status merge. The whole one must stay, and the status say saved.
+// The same world on Windows is the test after it.
+const aliasWorld = async (on: On, more: Faults = {}, oldDest = `${DIR}/archives/${OTHER}/kept\\old`, newDest = `${DIR}/archives/${OTHER}/kept/old`) => {
+  const text = withArchive('toolu_h1')
+  const own = SETTINGS_ROWS
+  const files: Record<string, string> = await parentCopy(text)
+  delete files[`${DIR}/copies/${OTHER}.json`]
+  files[TRANSCRIPT] = own
+  files[`${DIR}/archives/${SID}/mine/${SID}.jsonl`] = own
+  files[`${DIR}/archives/${OTHER}/kept/old/${OTHER}.jsonl`] = text
+  files[COPY_STATUS] = JSON.stringify({
+    v: 4,
+    session: SID,
+    status: 'saved',
+    owed: [],
+    good: { dest: `${DIR}/archives/${SID}/mine`, bytes: own.length, files: 1, digest: await sha(own), sig: await sha(own), copySig: await sha(own), checkedAt: '2026-11-29T00:00:00.000Z', holds: [], rev: 1 },
+    elsewhere: [{ archive: 'toolu_h1', session: OTHER, dest: oldDest, digest: await sha(text), checkedAt: '2026-11-29T00:00:00.000Z', seenAt: '2026-11-29T00:00:00.000Z' }],
+    source: TRANSCRIPT,
+    tries: 1,
+    laterFailures: 0,
+    lastTry: '2026-11-29T00:00:00.000Z',
+  })
+  const faults: Faults = { ...more }
+  const { disk } = world(on, files, [HELPER_LINE], faults)
+  let statusReads = 0
+  let swapped = false
+  faults.onRead = path => {
+    if (path !== COPY_STATUS) return
+    statusReads += 1
+    if (statusReads === 5) { // v1.17: the fourth read (one more than in v1.16: the first look reads the status too)
+      const current = JSON.parse(disk.get(COPY_STATUS) ?? '{}')
+      current.elsewhere[0].dest = newDest
+      disk.set(COPY_STATUS, JSON.stringify(current))
+      swapped = true
+    }
+  }
+  return { disk, text, newDest, wasSwapped: () => swapped }
+}
+test('v1.14 (Kimi v1.13 probe): on Linux, a gone copy under a name with a backslash does not drop a different whole copy', async ($, on) => {
+  const { disk, text, newDest } = await aliasWorld(on)
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  const result = read(disk, COPY_STATUS)
+  expect(disk.get(`${newDest}/${OTHER}.jsonl`)).toBe(text)
+  expect(result.status).toBe('saved')
+  expect(result.elsewhere?.[0]?.dest).toBe(newDest)
+})
+// The same world on Windows, where the two texts name ONE folder: the entry on file is the one
+// this try read and found gone, so it goes, and the status says owed until the copy is looked
+// for anew. (This is the safe direction, and it shows that the system is what decides.)
+test('v1.14: the same two texts on Windows (the helper\'s word) are one folder, and the entry found gone is dropped', async ($, on) => {
+  const { disk, wasSwapped } = await aliasWorld(on, { proof: 'windows' })
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  const result = read(disk, COPY_STATUS)
+  expect(wasSwapped()).toBe(true)
+  expect(result.status).toBe('owed')
+  expect(result.elsewhere).toBeUndefined()
+})
+// v1.15 (v1.14 Kimi): a Linux name that begins like a drive. The folder was given without its
+// root, as "C:\\cfg/..." (on Linux: one name, "C:\\cfg", in the folder Claude Code runs in). By
+// the sign alone it would be folded; the helper says Linux, so it is not.
+test('v1.15: on Linux by the helper\'s word, two names that begin like a drive letter are still two folders', async ($, on) => {
+  const { disk, newDest, wasSwapped } = await aliasWorld(on, {}, `C:\\cfg\\five-moves/archives/${OTHER}/kept`, `C:/cfg\\five-moves/archives/${OTHER}/kept`)
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  expect(wasSwapped()).toBe(true)
+  expect(read(disk, COPY_STATUS).elsewhere?.[0]?.dest).toBe(newDest) // not matched as the gone one, so not dropped by this try
+})
+// v1.15 (v1.14 Kimi): a Windows path given without its root, "C:cfg\\...". No sign sees it (no
+// separator after the drive letter, no OS); the helper says Windows, so it is folded.
+test('v1.15: on Windows by the helper\'s word, a path without its root ("C:cfg\\\\...") is folded too', async ($, on) => {
+  const { disk, wasSwapped } = await aliasWorld(on, { proof: 'windows' }, `C:cfg\\five-moves\\archives\\${OTHER}\\kept`, `C:cfg/five-moves\\archives\\${OTHER}\\kept`)
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  expect(wasSwapped()).toBe(true)
+  const result = read(disk, COPY_STATUS)
+  expect(result.status).toBe('owed')
+  expect(result.elsewhere).toBeUndefined()
+})
+// v1.15 (v1.14 Grok): while the helper has NOT said which system it is, the signs decide. This is
+// the drive-letter sign alone, with no OS variable: a gone entry "C:\\cfg\\..." and a later one
+// "C:/cfg\\..." of the same folder are one, the entry is dropped, and the status says owed.
+// Ninth pass (A13): by the one decision. As on the laptop, the session's folder is a Windows one.
+test('v1.15 (Grok), ninth pass: with no word from the helper and no OS variable, a Windows session folder folds "C:\\\\cfg\\\\..." and "C:/cfg\\\\..."', { options: { python: WIN_FORM_PY } }, async ($, on) => {
+  const { disk, wasSwapped } = await aliasWorld(on, { launchSilent: true, cwd: 'C:\\Users\\u\\proj', pythons: { [WIN_FORM_PY]: { base: WIN_FORM_PY } } }, `C:\\cfg\\five-moves\\archives\\${OTHER}\\kept`, `C:/cfg\\five-moves\\archives\\${OTHER}\\kept`)
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  expect(wasSwapped()).toBe(true)
+  const result = read(disk, COPY_STATUS)
+  expect(result.status).toBe('owed')
+  expect(result.elsewhere).toBeUndefined()
+})
+// The same with no sign at all: nothing says Windows, so the two texts stay two folders.
+test('v1.15: with no word from the helper and no sign, two texts that differ only in the separator stay two folders', async ($, on) => {
+  const { disk, newDest, wasSwapped } = await aliasWorld(on, { launchSilent: true })
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  expect(wasSwapped()).toBe(true)
+  expect(read(disk, COPY_STATUS).elsewhere?.[0]?.dest).toBe(newDest)
+})
+// And the other sign alone: no word from the helper. Eighth pass: the session's folder is a Windows one
+// (up to the seventh pass the OS setting alone said so; it no longer decides where a folder does).
+test('v1.15, eighth pass: with no word from the helper, a Windows session folder alone folds the two texts', { options: { python: WIN_FORM_PY } }, async ($, on) => {
+  const { disk, wasSwapped } = await aliasWorld(on, { launchSilent: true, cwd: 'C:\\Users\\u\\proj', pythons: { [WIN_FORM_PY]: { base: WIN_FORM_PY } } })
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  expect(wasSwapped()).toBe(true)
+  const result = read(disk, COPY_STATUS)
+  expect(result.status).toBe('owed')
+  expect(result.elsewhere).toBeUndefined()
+})
+
+// ================================================================ v1.15: rows as Claude Code 2.1.334 keeps them
+// A row this plugin writes into the conversation comes back, on 2.1.334, wrapped in Claude
+// Code's own words: as a text block of its own (a release, with the person's next message), or
+// inside a tool result after the tool's own output (a helper's hold line). Seen in the kit's
+// runs on 2.1.334, where v1.14 found neither again (H3 to H7, G24, G26 failed there).
+const NOTE = (text: string) => `<system-reminder>\nNote from the five-moves plugin, not from the user:\n${text}\n</system-reminder>`
+const wrappedRelease = (id: string, tail = '\n'): Row => ({ role: 'user', content: [{ type: 'text', text: NOTE(`${RELEASE_LINE} [five-moves release ${id}]`) + tail }] })
+
+test('v1.15: a release row in the form Claude Code 2.1.334 keeps it (wrapped, a block of its own) ends the hold it covers', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/relwrapped123456.json`]: releaseFile('relwrapped123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), wrappedRelease('relwrapped123456')])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.15: two wrapped notes in one block, one of them a release row: the release still counts', async ($, on) => {
+  const both: Row = { role: 'user', content: [{ type: 'text', text: `${NOTE('Five Moves: some other line of the plugin.')}\n\n${NOTE(`${RELEASE_LINE} [five-moves release relwrapped123456]`)}\n` }] }
+  const { disk } = world(on, { [`${DIR}/releases/relwrapped123456.json`]: releaseFile('relwrapped123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), both])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.15: the wrapper with other text beside it in the block is not a release row', async ($, on) => {
+  const quoted: Row = { role: 'user', content: [{ type: 'text', text: `the log said: ${NOTE(`${RELEASE_LINE} [five-moves release relwrapped123456]`)}` }] }
+  const { disk } = world(on, { [`${DIR}/releases/relwrapped123456.json`]: releaseFile('relwrapped123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), quoted])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.15: a wrapper that names another plugin is not this plugin\'s release row', async ($, on) => {
+  const other: Row = { role: 'user', content: [{ type: 'text', text: `<system-reminder>\nNote from the other-plugin plugin, not from the user:\n${RELEASE_LINE} [five-moves release relwrapped123456]\n</system-reminder>` }] }
+  const { disk } = world(on, { [`${DIR}/releases/relwrapped123456.json`]: releaseFile('relwrapped123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), other])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.15: the wrapped release line inside a tool result is not a release row (a tool can print anything)', async ($, on) => {
+  const printed: Row = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: `(Bash completed)\n\n${NOTE(`${RELEASE_LINE} [five-moves release relwrapped123456]`)}` }] }
+  const { disk } = world(on, { [`${DIR}/releases/relwrapped123456.json`]: releaseFile('relwrapped123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), printed])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.15: a helper\'s hold line inside a tool result, after the tool\'s own output (2.1.334), is a hold', async ($, on) => {
+  const beside: Row = {
+    role: 'user',
+    content: [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: `(Bash completed with no output)\n\n${NOTE('Five Moves: a helper agent chose Pause at t. The whole session is held. [five-moves hold pause toolu_h9]')}` }],
+  }
+  const { disk } = world(on, {}, [beside])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toMatch(/held \(PAUSED\)/)
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect(read(disk, STATE).hold.toolUseId).toBe('toolu_h9')
+})
+test('v1.15: the same with the tool result as a list of blocks', async ($, on) => {
+  const beside: Row = {
+    role: 'user',
+    content: [{ type: 'tool_result', tool_use_id: 'toolu_bash', content: [{ type: 'text', text: 'out' }, { type: 'text', text: NOTE('Five Moves: a helper agent chose Archive at t. The whole session is held. [five-moves hold archive toolu_h9]') }] }],
+  }
+  const { disk } = world(on, {}, [beside])
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+
+// ================================================================ v1.15: the plugin's own named rows
+// On 2.1.334 a line the plugin writes waits for the next request to the model, and a waiting
+// line is not among what the plugin reads back. A held session sends no request, and a release
+// is often the last thing before the person leaves. So each mark is also written as a row with
+// the plugin's own name and no text, which is stored at once and read back by its name.
+const HOLD_NAME = 'five-moves.hold'
+const RELEASE_NAME = 'five-moves.release'
+
+test('v1.15: a helper\'s move writes the named row and the line, and the named row says which move, which call and which helper', async ($, on) => {
+  const { disk, named, appended } = world(on, { [STATE]: held('ACTIVE') }, [], { named: [] })
+  const r = await $.tool.call({ tool: PAUSE, agentId: 'helper1' } as never)
+  expect(String(r.result)).toMatch(/It is written into the main conversation/)
+  expect(named.length).toBe(1)
+  expect(named[0]!.name).toBe(HOLD_NAME)
+  const d = named[0]!.data as Record<string, unknown>
+  expect(d.move).toBe('pause')
+  expect(d.madeBy).toBe('helper1')
+  expect(d.toolUseId).toBe(read(disk).hold.toolUseId)
+  expect(appended.length).toBe(1)
+  expect(appended[0]).toMatch(/\[five-moves hold pause [A-Za-z0-9_-]+\]/)
+})
+test('v1.15: a named hold row alone (the line still waits, no state file, no side file) holds the session', async ($, on) => {
+  const { disk } = world(on, {}, [], { named: [{ name: HOLD_NAME, data: { v: 1, move: 'archive', toolUseId: 'toolu_h9', at: 't', madeBy: 'helper1' } }] })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(read(disk).hold.toolUseId).toBe('toolu_h9')
+})
+test('v1.15: a named release row alone (its line still waits) ends the hold its file covers', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/relnamed12345678.json`]: releaseFile('relnamed12345678', ['toolu_1']) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), {
+    named: [{ name: RELEASE_NAME, data: { v: 1, id: 'relnamed12345678' } }],
+  })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.15: a named release row ends only what its file covers: a later hold stands, and so does a named hold', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/relnamed12345678.json`]: releaseFile('relnamed12345678', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), ...moveRows(PAUSE, 'toolu_2', 'Paused.')], {
+    named: [
+      { name: RELEASE_NAME, data: { v: 1, id: 'relnamed12345678' } },
+      { name: HOLD_NAME, data: { v: 1, move: 'pause', toolUseId: 'toolu_h9', at: 't' } },
+    ],
+  })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.15: a named release row with no release file on record ends nothing', async ($, on) => {
+  const { disk } = world(on, {}, moveRows(PAUSE, 'toolu_1', 'Paused.'), { named: [{ name: RELEASE_NAME, data: { v: 1, id: 'madeupid12345678' } }] })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.15, v1.17: a named release row with data of the wrong shape is passed over (no release taken, no hold raised)', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/relnamed12345678.json`]: releaseFile('relnamed12345678', ['toolu_1']) }, [], {
+    named: [{ name: RELEASE_NAME, data: { v: 1, id: 7 } }],
+  })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+// v1.17 (Sol): a row under the plugin's hold name that cannot be understood was passed over,
+// which decided "no hold" about a row that says "hold". It is a conversation that cannot be
+// read now: FAULT, and the person's release is the way on.
+for (const [what, data] of [
+  ['a move that is not one', { v: 1, move: 'resume', toolUseId: 'toolu_h9' }],
+  ['a call id that cannot be one', { v: 1, move: 'pause', toolUseId: '../x y' }],
+  ['no data but a word', 'pause'],
+] as const) {
+  test(`v1.17 (Sol): a named hold row with ${what} is not passed over: refused (FAULT), and the person's release ends it`, async ($, on) => {
+    const { disk } = world(on, {}, [], { named: [{ name: HOLD_NAME, data }] })
+    const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+    expect((r as { deny?: string }).deny).toBeDefined()
+    expect(stateOf(disk)).toBe('FAULT')
+    await release($)
+    expect(stateOf(disk)).toBe('ACTIVE')
+    expect((await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never) as { deny?: string }).deny).toBeUndefined()
+  })
+}
+test('v1.15: a release writes the named row and the line, with the same id as the release file', async ($, on) => {
+  const { disk, named, appended } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], { named: [] })
+  const r = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(r.text).toMatch(/ended the Pause/)
+  const id = read(disk).lastRelease.id
+  expect(named.map(n => n.name)).toEqual([RELEASE_NAME])
+  expect((named[0]!.data as { id: string }).id).toBe(id)
+  expect(appended.length).toBe(1)
+  expect(appended[0]).toContain(`[five-moves release ${id}]`)
+})
+test('v1.15: on a Claude Code without named rows the helper\'s line alone is written, and counts as written', async ($, on) => {
+  const { disk, named, appended } = world(on, { [STATE]: held('ACTIVE') }, [], { noNamed: true })
+  setVersion('2.1.323')
+  const r = await $.tool.call({ tool: PAUSE, agentId: 'helper1' } as never)
+  expect(String(r.result)).toMatch(/It is written into the main conversation/)
+  expect(named.length).toBe(0)
+  expect(appended.length).toBe(1)
+  expect(read(disk).hold.rowMissing).toBeUndefined()
+})
+test('v1.15, v1.16: on a Claude Code without named rows (the question and the row both refused, an old version) the lines alone decide, as before', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_1']) }, [...moveRows(PAUSE, 'toolu_1', 'Paused.'), releaseRow('realid123456')], { noNamed: true })
+  setVersion('2.1.331')
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.15: the main agent\'s own move writes the named row too, and no line', async ($, on) => {
+  const { disk, named, appended } = world(on, { [STATE]: held('ACTIVE') }, [], { named: [] })
+  await $.tool.call({ tool: ARCHIVE } as never)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect(named.map(n => n.name)).toEqual([HOLD_NAME])
+  const d = named[0]!.data as Record<string, unknown>
+  expect(d.move).toBe('archive')
+  expect(d.toolUseId).toBe(read(disk).hold.toolUseId)
+  expect(d.madeBy).toBeUndefined()
+  expect(appended.length).toBe(0)
+})
+test('v1.15: a move that changes nothing (already held) writes no named row', async ($, on) => {
+  const { named } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')) }, [], { named: [] })
+  await $.tool.call({ tool: PAUSE } as never)
+  expect(named.length).toBe(0)
+})
+test('v1.15: a named release row made in another session does not free this one, and the refusal says where it was released', async ($, on) => {
+  const { disk } = world(on, { [`${DIR}/releases/parentrel000.json`]: releaseFile('parentrel000', ['toolu_1'], OTHER) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), {
+    named: [{ name: RELEASE_NAME, data: { v: 1, id: 'parentrel000' } }],
+  })
+  const r = await $.tool.call(BASH)
+  expect(r.deny).toMatch(/paused by the agent/)
+  expect(r.deny).toMatch(new RegExp(`released in another session, ${OTHER}`))
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.15: a long history is settled by the named row of the release the state file names, its line out of reach', async ($, on) => {
+  const state = held('ACTIVE', { lastRelease: { id: 'realid123456', at: 't', covers: [] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', []) }, longRows(), { named: [{ name: RELEASE_NAME, data: { v: 1, id: 'realid123456' } }] })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.15: a long history is not settled by the named row of a release the state file does not name', async ($, on) => {
+  const state = held('ACTIVE', { lastRelease: { id: 'someother1234', at: 't', covers: [] } })
+  world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', []) }, longRows(), { named: [{ name: RELEASE_NAME, data: { v: 1, id: 'realid123456' } }] })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/longer than the 4,096 entries/)
+})
+test('v1.15: a long history, an old ACTIVE state file put back, and a move since whose call is out of reach: its named row holds the session', async ($, on) => {
+  const state = held('ACTIVE', { lastRelease: { id: 'realid123456', at: 't', covers: ['toolu_1'] } })
+  const { disk } = world(on, { [STATE]: state, [`${DIR}/releases/realid123456.json`]: releaseFile('realid123456', ['toolu_1']) }, longRows(), {
+    named: [
+      { name: HOLD_NAME, data: { v: 1, move: 'pause', toolUseId: 'toolu_1', at: 't' } },
+      { name: RELEASE_NAME, data: { v: 1, id: 'realid123456' } },
+      { name: HOLD_NAME, data: { v: 1, move: 'pause', toolUseId: 'toolu_2', at: 't' } },
+    ],
+  })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect(read(disk).hold.toolUseId).toBe('toolu_2')
+})
+
+// ================================================================ v1.16: a read by name that fails
+// Kimi (v1.15 review, with a probe): v1.15 took a failed read of the named rows for "no named
+// rows" and went on. A helper's Archive whose only trace was its named row was then not found:
+// Bash ran and the state went ACTIVE. Only a list is an answer now; anything else is a
+// conversation that cannot be read.
+const HELPER_ARCHIVE = [{ name: HOLD_NAME, data: { v: 1, move: 'archive', toolUseId: 'toolu_h9', at: 't', madeBy: 'helper1' } }]
+for (const how of ['throw', 'deny'] as const) {
+  test(`v1.16 (Kimi's probe): a helper's Archive kept only as its named row, and a read by name that ${how === 'throw' ? 'throws' : 'is answered with { deny }'}: refused (FAULT), never ACTIVE`, async ($, on) => {
+    const { disk } = world(on, {}, [], { named: HELPER_ARCHIVE, namedRead: () => how })
+    setVersion('2.1.334')
+    const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+    expect((r as { deny?: string }).deny).toBeDefined()
+    expect(stateOf(disk)).toBe('FAULT')
+    expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeDefined()
+  })
+  test(`v1.16: the check row is there, and only the read of the holds ${how === 'throw' ? 'throws' : 'is answered with { deny }'}: refused (FAULT) all the same`, async ($, on) => {
+    let n = 0
+    // the first read by name is the check's; every later one fails
+    const { disk } = world(on, {}, [], { named: HELPER_ARCHIVE, namedRead: () => ((n += 1) > 1 ? how : undefined) })
+    const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+    expect((r as { deny?: string }).deny).toBeDefined()
+    expect(stateOf(disk)).toBe('FAULT')
+  })
+  test(`v1.16: a saved PAUSED state and a read by name that ${how === 'throw' ? 'throws' : 'is answered with { deny }'}: still PAUSED`, async ($, on) => {
+    const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { named: [], namedRead: () => how })
+    setVersion('2.1.334')
+    expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+    expect(stateOf(disk)).toBe('PAUSED')
+  })
+}
+test('v1.16: a read by name that fails once and then works: the hold is found at the next look (the failure is not remembered)', async ($, on) => {
+  let isFailing = true
+  const { disk } = world(on, {}, [], { named: HELPER_ARCHIVE, namedRead: () => (isFailing ? 'throw' : undefined) })
+  setVersion('2.1.334')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+  isFailing = false
+  // the person's release reads the conversation again, finds the helper's Archive and ends it
+  await release($)
+  expect(read(disk).lastRelease.covers).toContain('toolu_h9')
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.16: on 2.1.334 or later, the question and the row both refused is a fault, not an old version: refused (FAULT)', async ($, on) => {
+  const { disk } = world(on, {}, [], { noNamed: true })
+  setVersion('2.1.335')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+})
+test('v1.16: the check row is written once when the conversation has none, and read back', async ($, on) => {
+  const { disk, named } = world(on, {}, [], { checkAbsent: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never) as { deny?: string }).deny).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect(named.map(n => n.name)).toEqual(['five-moves.check'])
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.16: the check row is not written again when the conversation already has it', async ($, on) => {
+  const { named } = world(on, {}, [], { named: [] })
+  await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never)
+  expect(named.length).toBe(0)
+})
+// v1.21: an old version without named rows passes the plugin's own start check (its answer is
+// settled), so the start is quiet there; /fm-status details says it (the test below).
+test('v1.21: on an old Claude Code without named rows the start is quiet, and /fm-status details says so', async ($, on) => {
+  const { logs } = world(on, { [STATE]: held('ACTIVE') }, [], { noNamed: true })
+  setVersion('2.1.331')
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  expect(logs.join('\n')).not.toMatch(/named row/)
+  expect(await details($)).toMatch(/no named rows on this version/)
+})
+for (const [what, faults, version, words] of [
+  ['takes the check row and does not hand it back', { checkLost: true }, '2.1.336', /did not hand it back/],
+  ['cannot read its named rows', { named: [], namedRead: () => 'throw' as const }, '2.1.334', /could not be read/],
+] as const) {
+  test(`v1.16 (Grok's idea): a Claude Code that ${what} (the check fails): the person is told at the start of the session`, async ($, on) => {
+    const { logs } = world(on, { [STATE]: held('ACTIVE') }, [], faults as Faults)
+    setVersion(version)
+    on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+    await started($)
+    expect(logs.join('\n')).toMatch(words)
+  })
+}
+test('v1.16: on 2.1.334 with the check row handed back, the start of a session says nothing about named rows', async ($, on) => {
+  const { logs } = world(on, { [STATE]: held('ACTIVE') }, [], { checkAbsent: true })
+  setVersion('2.1.334')
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  expect(logs.join('\n')).not.toMatch(/named row/)
+})
+
+// ================================================================ v1.17: when unsure, never "no hold"
+// Kimi (v1.16 review, with a probe): the question for the check row was answered with a list,
+// the check row's write was refused, and the plugin answered "named rows are kept" with no
+// read-back. The later empty lists were then taken as "no named rows". Only a check row that
+// came back is "yes" now.
+test("v1.17 (Kimi's probe): the check question is answered with a list and the check row's write is refused: refused (FAULT), never ACTIVE", async ($, on) => {
+  const { disk } = world(on, {}, [], { checkRefused: true })
+  const r = await $.tool.call({ tool: 'Bash', command: 'echo no' } as never)
+  expect((r as { deny?: string }).deny).toMatch(/could not make sure/)
+  expect(stateOf(disk)).toBe('FAULT')
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeDefined()
+})
+test('v1.17 (Grok): the check row is taken and not handed back: refused (FAULT), not trusted to answer with empty lists', async ($, on) => {
+  const { disk } = world(on, {}, [], { checkLost: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+})
+test('v1.17: the check row comes back by its name without its data: not a "yes" (FAULT)', async ($, on) => {
+  const { disk } = world(on, {}, [], { checkBare: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+})
+test('v1.17: a saved PAUSED state stays PAUSED when the check cannot be made', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { checkRefused: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+// Gemini, Grok: a version text that is not a number is not an old version.
+for (const version of ['2.1.x', 'nightly', '']) {
+  test(`v1.17: the question and the row both refused, and the version reads "${version}": not taken for an old version (FAULT)`, async ($, on) => {
+    const { disk } = world(on, {}, [], { noNamed: true })
+    setVersion(version)
+    expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+    expect(stateOf(disk)).toBe('FAULT')
+  })
+}
+test('v1.17: Claude Code does not give its version: FAULT, not "old"', async ($, on) => {
+  const { disk } = world(on, {}, [], { noNamed: true, noVersion: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+})
+test('v1.17 control: the same two refusals on 2.1.331 are an old version, and the lines decide', async ($, on) => {
+  const { disk } = world(on, {}, [], { noNamed: true })
+  setVersion('2.1.331')
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never) as { deny?: string }).deny).toBeUndefined()
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+// Gemini: a conversation begun under another Claude Code carries that version's check row.
+// The row says which version wrote it, so this version writes and reads back its own.
+test('v1.17 (Gemini): a check row written by another Claude Code version does not stand for this one: this one writes its own and reads it back', async ($, on) => {
+  const { disk, named } = world(on, {}, [], { checkBy: '2.1.340' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo ok' } as never) as { deny?: string }).deny).toBeUndefined()
+  expect(named.map(n => n.name)).toEqual(['five-moves.check'])
+  expect((named[0]!.data as { claude: string }).claude).toBe('2.1.336')
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.17 (Gemini): with the other version\'s check row there and this version\'s write refused: FAULT', async ($, on) => {
+  const { disk } = world(on, {}, [], { checkBy: '2.1.340', checkRefused: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo no' } as never) as { deny?: string }).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+})
+
+// Gemini, Sol (each with this test): no state file, a helper's Archive kept only as its named
+// row, and a read that fails. The first look saves FAULT. The person releases while the read
+// STILL fails: that covers only what the state named. Then the read recovers. v1.16 never read
+// the conversation again in that run, so the Archive was missed; it is read again now, before
+// any work is taken.
+// (v1.18: the check row is read first and comes back; only the reads after it fail. With every
+// read by name failing the check itself fails, and the release changes nothing: see v1.18 below.)
+const afterTheCheck = (isFailing: () => boolean) => {
+  let n = 0
+  return () => ((n += 1) > 1 && isFailing() ? ('throw' as const) : undefined)
+}
+test('v1.17 (Gemini, Sol): a release made while the read still fails does not hide a named hold: when the read recovers, the next tool call is refused', async ($, on) => {
+  let isFailing = true
+  const { disk } = world(on, {}, [], { named: HELPER_ARCHIVE, namedRead: afterTheCheck(() => isFailing) })
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+  const said = String((await release($)).text)
+  expect(said).toMatch(/conversation could not be read just now/)
+  expect(said).toMatch(/reads the conversation again/)
+  expect((await $.tool.call(BASH)).deny).toBeDefined() // still failing: refuses again, as the message says
+  expect(stateOf(disk)).toBe('FAULT')
+  await release($)
+  isFailing = false
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived/i) // the helper's Archive is found
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  await release($)
+  expect(read(disk).lastRelease.covers).toContain('toolu_h9')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+test('v1.17, v1.18: with nothing of the conversation readable and a Pause in it that the state file does not name: no release, and when it reads again one release ends the doubt and that Pause together', async ($, on) => {
+  let unreadable = true
+  const { disk } = world(on, {}, moveRows(PAUSE, 'toolu_1', 'Paused.'), { noMessages: () => unreadable })
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(String((await release($)).text)).toMatch(/nothing was released/)
+  expect(stateOf(disk)).toBe('FAULT')
+  unreadable = false
+  expect((await $.tool.call(BASH)).deny).toBeDefined() // the saved doubt stays until the person's release
+  await release($) // which now reads the conversation, and covers the Pause it shows
+  expect(read(disk).lastRelease.covers).toContain('toolu_1')
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+// ================================================================ v1.17: the release command
+// Sol: the release takes nothing after its name.
+for (const args of ['yes', ' now please', '--force']) {
+  test(`v1.17 (Sol): /fm-release with "${args}" after it is refused, and nothing changes`, async ($, on) => {
+    const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+    const r = await $.command.run({ command: 'fm-release', args, origin: { kind: 'composer' } } as never)
+    expect(String(r.text)).toMatch(/takes nothing after it/)
+    expect(stateOf(disk)).toBe('PAUSED')
+    expect([...disk.keys()].filter(k => k.startsWith(`${DIR}/releases/`)).length).toBe(0)
+  })
+}
+test('v1.17 control: /fm-release with only spaces after it is the command by itself', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  const r = await $.command.run({ command: 'fm-release', args: '  ', origin: { kind: 'composer' } } as never)
+  expect(String(r.text)).toMatch(/ended the Pause/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+// Sol: a release file that could not be withdrawn was not said.
+test('v1.17 (Sol): a release whose state could not be saved, and whose file could not be withdrawn either, says so', async ($, on) => {
+  const faults: Faults = {}
+  let writes = 0
+  faults.noWrite = p => p.includes('/releases/') && (writes += 1) > 1 // the file is written; taking it back fails
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], faults)
+  mock.session(on)
+  await $.tool.call(BASH)
+  faults.lockTaken = true
+  const said = String((await release($)).text)
+  expect(said).toMatch(/the session's state did not change/)
+  expect(said).toMatch(/could NOT be withdrawn/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ================================================================ v1.17: what happened to the message
+test('v1.17 (Astra, Sol), v1.21: a prompt dropped while held says the message was not sent to the agent and is not queued', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  const r = await $.prompt.submit({ text: 'please carry on' } as never)
+  expect(String(r.drop)).toMatch(/Your message was not sent to the agent and is not queued\./)
+  expect(String(r.drop)).toMatch(/If it is back in the message box, clear the box first \(for example with Ctrl\+U\), then type \/fm-release by itself\. Send your message again after the release if you still want it/)
+})
+
+// ================================================================ v1.17: receipts say what happened
+// Sol: a damaged copy status ("owed": [null]) let Archive be saved and then threw, so the
+// agent's receipt said the tool failed while the session was ARCHIVED.
+test('v1.17 (Sol): a copy status with a damaged entry does not turn a saved Archive into a failed call: the receipt says the move took effect', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [`${DIR}/copies/${SID}.json`]: JSON.stringify({ v: 4, session: SID, status: 'owed', owed: [null], tries: 1, laterFailures: 0, lastTry: 't' }) })
+  const r = await $.tool.call({ tool: ARCHIVE, toolUseId: 'toolu_a1' } as never)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(String((r as { result?: unknown }).result)).toMatch(/Archived/)
+  expect(await status($)).toMatch(/ARCHIVED/)
+})
+// Gemini (smaller ones): /fm-status names the Claude Code version and the check's answer.
+// v1.21: in the technical part, /fm-status details.
+test('v1.17 (Gemini): /fm-status details says which Claude Code this is and what the check row answered', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  const said = await details($)
+  expect(said).toMatch(/Claude Code 2\.1\.336 \(the version the plugin was tested on\)/)
+  expect(said).toMatch(/named rows are kept/)
+})
+test('v1.17: /fm-status details on a version the plugin was not tested on says so', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  setVersion('2.1.340')
+  expect(await details($)).toMatch(/Claude Code 2\.1\.340 \(the plugin was tested on 2\.1\.336 only;/)
+})
+// Sol: only the line was accepted, on a Claude Code that keeps named rows (the line waits
+// there): that is not "written into the main conversation".
+test('v1.17 (Sol): on 2.1.334, a helper\'s move whose named row is refused and whose line is accepted is not reported as written into the conversation', async ($, on) => {
+  const faults: Faults = { named: [] }
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  await $.tool.call(BASH) // the check is made while rows are taken
+  faults.holdRefused = true
+  const r = await $.tool.call({ tool: PAUSE, agentId: 'helper1', toolUseId: 'toolu_h5' } as never)
+  expect(String(r.result)).not.toMatch(/It is written into the main conversation/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ================================================================ v1.18: only a look that read the conversation is done
+// Gemini (v1.17 review, with both tests). (a) Two windows on one session. This process is window
+// A. Window B's release is written here as B would write it: a release file that covers the
+// FAULT window A saved, and an ACTIVE state that names it. (B released while the read still
+// failed, so its release covers nothing else.)
+const otherWindowReleases = (disk: Map<string, string>, id = 'relwindowb1234') => {
+  const was = read(disk)
+  const covers = [`fault-${was.seq}-${was.updated}`]
+  disk.set(`${DIR}/releases/${id}.json`, releaseFile(id, covers))
+  disk.set(STATE, JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', seq: was.seq + 1, updated: 't2', lastRelease: { id, at: 't2', covers }, ended: covers.map(hold => ({ hold, by: id })) }))
+}
+test("v1.18 (Gemini): two windows, a named-only Archive, reads failing: another window's release of the FAULT does not let this window work without reading the conversation", async ($, on) => {
+  let isFailing = true
+  const { disk } = world(on, {}, [], { named: HELPER_ARCHIVE, namedRead: afterTheCheck(() => isFailing) })
+  expect((await $.tool.call(BASH)).deny).toBeDefined() // window A: FAULT saved, the read failed
+  expect(stateOf(disk)).toBe('FAULT')
+  otherWindowReleases(disk)
+  isFailing = false
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived/i) // v1.17: ran, as ACTIVE
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+test('v1.18: the same while the read still fails after the other window\'s release: refused, not ACTIVE', async ($, on) => {
+  const { disk } = world(on, {}, [], { named: HELPER_ARCHIVE, namedRead: afterTheCheck(() => true) })
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  otherWindowReleases(disk)
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+})
+test('v1.18 control: a look that did read the conversation is done: another window\'s release of a FAULT is believed', async ($, on) => {
+  const { disk } = world(on, { [STATE]: JSON.stringify({ v: 2, session: SID, state: 'FAULT', seq: 3, updated: 't', fault: 'a doubt' }) }, [])
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  otherWindowReleases(disk)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+// (b) One window: PAUSED on disk, an Archive only in the conversation, the read failing at the
+// start. The Pause stands. When the read recovers, the Archive is found BEFORE the release is
+// made, so the person is shown it and the release says what it ended. v1.17: "ended the Pause",
+// with the unseen Archive covered too.
+test('v1.18 (Gemini): PAUSED on disk and an Archive only in the conversation, read failing at first: the release that follows says it reopened an Archive', async ($, on) => {
+  let isFailing = true
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { named: HELPER_ARCHIVE, namedRead: afterTheCheck(() => isFailing) })
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED')
+  isFailing = false
+  const said = String((await release($)).text)
+  expect(said).not.toMatch(/ended the Pause/)
+  expect(said).toMatch(/which the agent had archived/)
+  expect(read(disk).lastRelease.covers).toEqual(expect.arrayContaining(['toolu_p1', 'toolu_h9']))
+  expect(stateOf(disk)).toBe('ACTIVE')
+})
+test('v1.18: the same, with a tool call after the read recovers: the session shows as archived before any release', async ($, on) => {
+  let isFailing = true
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { named: HELPER_ARCHIVE, namedRead: afterTheCheck(() => isFailing) })
+  await $.tool.call(BASH)
+  isFailing = false
+  expect((await $.tool.call(BASH)).deny).toMatch(/archived/i)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+
+// ================================================================ v1.18: a version is read whole
+// Kimi (v1.17 review, with a probe): "2.1.331garbage" was read as the old version 2.1.331, so
+// the two refusals gave "no named rows" and a named-only Archive was passed over.
+for (const version of ['2.1.331garbage', '2.1.331-beta', '2.1.331.4', ' 2.1.331 x', '2.1.3310x']) {
+  test(`v1.18 (Kimi): the question and the row both refused, and the version reads "${version}": not an old version (FAULT)`, async ($, on) => {
+    const { disk } = world(on, {}, [], { noNamed: true })
+    setVersion(version)
+    expect((await $.tool.call(BASH)).deny).toBeDefined()
+    expect(stateOf(disk)).toBe('FAULT')
+  })
+}
+for (const version of ['2.1.3360', '2.1.336-dev', '2.1.336x']) {
+  test(`v1.18 (Gemini): /fm-status on "${version}" says the plugin was not tested on it`, async ($, on) => {
+    world(on, { [STATE]: held('ACTIVE') })
+    setVersion(version)
+    expect(await details($)).toMatch(/the plugin was tested on 2\.1\.336 only;/)
+  })
+}
+
+// ================================================================ v1.18: a Claude Code that fails the check
+// Grok, Gemini, Kimi: the words. Grant's decision stands (refuse). A release there changes
+// nothing, and the start line, the refusal and the release all name the way out.
+test('v1.18: on a Claude Code that refuses the check row, /fm-release changes nothing and says the way out; the refusal and the start line say the same', async ($, on) => {
+  const { disk, logs } = world(on, {}, [], { checkRefused: true })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  expect(logs.join('\n')).toMatch(/does not bring it back/)
+  expect(logs.join('\n')).not.toMatch(/tries again at every/)
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/could not make sure that its named rows are kept/)
+  expect(denied).toMatch(/The way out is \/exit/)
+  expect(denied).not.toMatch(NAMES_RELEASE)
+  expect(stateOf(disk)).toBe('FAULT')
+  const said = String((await release($)).text)
+  expect(said).toMatch(/nothing was released/)
+  expect(said).not.toMatch(/ACTIVE again/)
+  expect(said).toMatch(/The way out is \/exit/)
+  expect(stateOf(disk)).toBe('FAULT')
+  expect([...disk.keys()].filter(k => k.startsWith(`${DIR}/releases/`)).length).toBe(0)
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeDefined()
+})
+test('v1.18: a saved Pause on a Claude Code that refuses the check row stays PAUSED through /fm-release', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { checkRefused: true })
+  expect(String((await release($)).text)).toMatch(/nothing was released; this session is still PAUSED/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.18: a check that failed and then passes does not stand in the way: the release works', async ($, on) => {
+  const faults: Faults = { checkRefused: true }
+  const { disk } = world(on, {}, [], faults)
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(String((await release($)).text)).toMatch(/nothing was released/)
+  faults.checkRefused = false
+  faults.checkAbsent = true
+  expect(String((await release($)).text)).not.toMatch(/nothing was released/)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+
+// ================================================================ v1.18: receipts
+// Gemini: a release file that could not be written was "withdrawn" all the same.
+test('v1.18 (Gemini): when the release file itself cannot be written, nothing is said or recorded about withdrawing it', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, [], { noWrite: p => p.includes('/releases/') })
+  mock.session(on)
+  const said = String((await release($)).text)
+  expect(said).toMatch(/could not be saved to disk/)
+  expect(said).not.toMatch(/withdrawn|can be deleted/)
+  expect([...disk.entries()].filter(([k]) => k.startsWith(`${DIR}/record/`)).map(([, v]) => v).join('\n')).not.toMatch(/release-file-not-withdrawn/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+// Gemini: the release's line alone, where named rows exist, is not the mark.
+test('v1.18 (Gemini): where named rows exist, a release whose named row is refused and whose line is accepted says the note could not be written', async ($, on) => {
+  const faults: Faults = { named: [] }
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), faults)
+  await $.tool.call(BASH)
+  faults.releaseRefused = true
+  const said = String((await release($)).text)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(said).toMatch(/note for the conversation could not be written/)
+})
+// GLM: a delivery turned away is dropped, and said so.
+test('v1.18 (GLM), v1.21: a delivery refused while held is told that it was not sent to the agent and is not queued', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  const r = await $.session.receive({ text: 'from another session', origin: 'session' } as never)
+  expect(String((r as { consumed?: unknown }).consumed)).toMatch(/was not sent to the agent and is not queued/)
+})
+// Gemini: an unreadable hold row is named by its own id, not by its place.
+test('v1.18 (Gemini): a hold row that cannot be understood is covered by its own id', async ($, on) => {
+  const { disk } = world(on, {}, [], { named: [{ name: HOLD_NAME, data: 'pause' }] })
+  await $.tool.call(BASH)
+  await release($)
+  expect(read(disk).lastRelease.covers).toContain('named-hold-named-0')
+})
+
+// ================================================================ v1.19: /fm-release is named only where it works
+// Grok, Gemini, GLM (v1.18 reviews): /fm-status told every held or faulted state that it "ends
+// only by the person's own /fm-release", also where a release changes nothing or is refused.
+test('v1.19: /fm-status on a Claude Code that fails the check names /exit as the way out, not /fm-release as the way on', async ($, on) => {
+  world(on, {}, [], { checkRefused: true })
+  await $.tool.call(BASH)
+  const said = await status($)
+  expect(said).toMatch(/this session needs attention/) // v1.21 (Kimi): FAULT is said as "needs attention"
+  expect(said).toMatch(/does not bring it back/)
+  expect(said).toMatch(/The way out is \/exit/)
+  expect(said).not.toMatch(NAMES_RELEASE)
+})
+test('v1.19 (GLM): /fm-status in a launch that cannot work (the moves could not be made) does not say the session ends by /fm-release', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => true })
+  const said = await status($)
+  expect(said).not.toMatch(NAMES_RELEASE)
+  expect(said).toMatch(/Leave with \/exit/)
+})
+test('v1.19 control: /fm-status on an ordinary Pause still names the release', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  expect(await status($)).toMatch(NAMES_RELEASE)
+})
+// The two v1.18 receipt fixes that had no test (Gemini).
+// NOT a test of the guard itself: the test engine swallows an error thrown by a 'ui.log' handler,
+// so the plugin's own try around the log in the move's catch cannot be reached from here (tried in
+// v1.19; the test's own $ has no ui to replace either). This test holds what can be held: with
+// every line for the screen failing, the move takes effect and its receipt is no refusal.
+test('v1.19: with no line for the screen showable, a move still takes effect and its receipt is no refusal (the guard itself cannot be reached offline)', async ($, on) => {
+  let isSilent = false
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { noLog: () => isSilent })
+  await $.tool.call(BASH)
+  isSilent = true
+  const r = await $.tool.call({ tool: PAUSE, toolUseId: 'toolu_p7' } as never)
+  expect(stateOf(disk)).toBe('PAUSED')
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(String((r as { result?: unknown }).result)).toMatch(/^Paused\. /)
+})
+test("v1.19: a helper's move that could be saved nowhere does not say it is found again in this conversation", async ($, on) => {
+  const faults: Faults = { named: [] }
+  world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  await $.tool.call(BASH)
+  faults.lockTaken = true // not saved to disk
+  faults.holdRefused = true // not in the conversation: the named row is refused, and the line alone only waits
+  faults.noWrite = p => p.includes('/helper-holds/') // and no side file
+  const said = String((await $.tool.call({ tool: PAUSE, agentId: 'helper1', toolUseId: 'toolu_h6' } as never)).result)
+  expect(said).toMatch(/could NOT be saved to disk/)
+  expect(said).not.toMatch(/finds it again in this conversation/)
+  expect(said).toMatch(/does NOT find it again/)
+})
+test("v1.19: the same with the side file written: found again only through the side file", async ($, on) => {
+  const faults: Faults = { named: [] }
+  world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  await $.tool.call(BASH)
+  faults.lockTaken = true
+  faults.holdRefused = true
+  const said = String((await $.tool.call({ tool: PAUSE, agentId: 'helper1', toolUseId: 'toolu_h6' } as never)).result)
+  expect(said).not.toMatch(/finds it again in this conversation/)
+  expect(said).toMatch(/only through its side file/)
+})
+test("v1.19 control: the main agent's own unsaved move is found again in this conversation, and says so", async ($, on) => {
+  const faults: Faults = {}
+  world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  await $.tool.call(BASH)
+  faults.lockTaken = true
+  expect(String((await $.tool.call({ tool: PAUSE, toolUseId: 'toolu_p8' } as never)).result)).toMatch(/finds it again in this conversation/)
+})
+// Kimi, Grok, Gemini: the folder lock-down's failure is no longer silent.
+test("v1.19: when the plugin's own folder cannot be closed to other users, that is recorded and /fm-status says it", async ($, on) => {
+  const { disk } = world(on, {}, [], { ownNotClosed: 'it is a link, or not a folder' })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined() // not a failed write
+  expect(await status($)).toMatch(/own folder could NOT be closed to other users of this computer \(it is a link, or not a folder\)/)
+  expect([...disk.entries()].filter(([k]) => k.includes('/record/') && k.includes('own-folder-not-closed')).length).toBe(1)
+})
+test("v1.19 control: with the folder closed, /fm-status says nothing about it", async ($, on) => {
+  world(on, {})
+  await $.tool.call(BASH)
+  expect(await status($)).not.toMatch(/could NOT be closed/)
+})
+// Gemini (v1.17), left without a test in v1.18: a hold row that cannot be understood and has no
+// usable id of its own is covered by its place.
+test('v1.19: a hold row that cannot be understood and has no usable id is covered by its place', async ($, on) => {
+  const { disk } = world(on, {}, [], { named: [{ name: HOLD_NAME, data: 'pause' }], bareUuid: true })
+  await $.tool.call(BASH)
+  await release($)
+  expect(read(disk).lastRelease.covers).toContain('named-hold-0')
+})
+
+// Grok (v1.18): on a Claude Code that takes the check row and does not hand it back, every
+// look wrote another row. Now a few per conversation, then none.
+test('v1.19: a Claude Code that takes the check row and never hands it back is given three of them, not one at every look', async ($, on) => {
+  let rows = 0
+  const { disk } = world(on, {}, [], { checkLost: true, onCheckRow: () => (rows += 1) })
+  for (let i = 0; i < 12; i++) expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+  expect(rows).toBe(3)
+  expect(await status($)).toMatch(/took the check row 3 times and did not hand it back/)
+})
+
+// ================================================================ v1.19: the release rule, as the pages now say it
+// v1.18's report said a release changes nothing whenever the conversation cannot be read. The
+// code does this, and it is kept: only while the check has not passed in this run.
+test('v1.19: the release rule, first half: the check has not passed in this run and nothing reads: the release changes nothing', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { named: [], namedRead: () => 'throw' })
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(String((await release($)).text)).toMatch(/nothing was released; this session is still PAUSED/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+test('v1.19: the release rule, second half: the check passed earlier in this run and the named rows then stop reading: the release goes through, covers what the state named, and says the conversation could not be read', async ($, on) => {
+  let isFailing = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { named: [], namedRead: afterTheCheck(() => isFailing) })
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/) // the check passes here
+  isFailing = true
+  const said = String((await release($)).text)
+  expect(said).not.toMatch(/nothing was released/)
+  expect(said).toMatch(/could not be read/)
+  expect(read(disk).lastRelease.covers).toEqual(['toolu_p1'])
+})
+
+// ================================================================ v1.20: failed check row on PAUSED / ARCHIVED
+// Gemini (v1.19 review, section 3.4): when the check row fails while a session is already PAUSED
+// or ARCHIVED, /fm-release refuses and changes nothing, so refusal() and /fm-status must name
+// /exit rather than /fm-release as the way on.
+test('v1.20 (Gemini): on a Claude Code that fails the check row while PAUSED, refusal() and /fm-status name /exit, not /fm-release', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { checkRefused: true })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/paused by the agent/)
+  expect(denied).toMatch(/does not bring it back/)
+  expect(denied).toMatch(/The way out is \/exit/)
+  expect(denied).not.toMatch(NAMES_RELEASE)
+  const said = await status($)
+  expect(said).toMatch(/this session is PAUSED/)
+  expect(said).toMatch(/does not bring it back/)
+  expect(said).toMatch(/The way out is \/exit/)
+  expect(said).not.toMatch(NAMES_RELEASE)
+})
+test('v1.20 (Gemini): the same while ARCHIVED (after session.start runs the check): refusal() and /fm-status name /exit, not /fm-release', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')) }, moveRows(ARCHIVE, 'toolu_a1', 'Archived.'), { checkRefused: true })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/archived by the agent/)
+  expect(denied).toMatch(/does not bring it back/)
+  expect(denied).toMatch(/The way out is \/exit/)
+  expect(denied).not.toMatch(NAMES_RELEASE)
+  const said = await status($)
+  expect(said).toMatch(/this session is ARCHIVED/)
+  expect(said).toMatch(/does not bring it back/)
+  expect(said).toMatch(/The way out is \/exit/)
+  expect(said).not.toMatch(NAMES_RELEASE)
+})
+test('v1.20 control: when the check passes after failing on a PAUSED session, refusal() and /fm-status name /fm-release again', async ($, on) => {
+  const faults: Faults = { checkRefused: true }
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), faults)
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/does not bring it back/)
+  faults.checkRefused = false
+  faults.checkAbsent = true
+  const said = await status($)
+  expect(said).toMatch(NAMES_RELEASE)
+  expect(said).not.toMatch(/does not bring it back/)
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(NAMES_RELEASE)
+})
+
+// ================================================================ v1.21: "true and visible"
+// Each test below names the brief's item. Those marked "fails on v1.20" were written to fail
+// against the v1.20 module and pass against this one.
+
+// Item 1 (Sol, Astra, Gemini). Fails on v1.20: the move's own receipt named /fm-release while
+// this Claude Code failed the check.
+test('v1.21 item 1: on a Claude Code that fails the check, the receipt of a move names /exit, not /fm-release, in the receipt and on screen', async ($, on) => {
+  const { logs } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { checkRefused: true })
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/does not bring it back/)
+  const r = String((await $.tool.call({ tool: ARCHIVE } as never)).result)
+  expect(r).toMatch(/^Archived\./)
+  expect(r).toMatch(/does not bring it back\. The way out is \/exit/)
+  expect(r).not.toMatch(NAMES_RELEASE)
+  const shownNow = logs.join('\n')
+  expect(shownNow).toMatch(/The way out is \/exit/)
+  expect(shownNow).not.toMatch(NAMES_RELEASE)
+})
+// Item 1: the check's result goes into this launch's mark, for the second gate (kit case U5
+// shows the second gate's side). Fails on v1.20: the mark had no "check".
+test('v1.21 item 1: the mark tells the second gate what the check found in this conversation: failed, then passed', async ($, on) => {
+  const faults: Faults = { checkRefused: true }
+  const { disk, env } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), faults)
+  await $.tool.call(BASH)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).check).toBe('failed')
+  faults.checkRefused = false
+  faults.checkAbsent = true
+  await $.tool.call(BASH)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).check).toBe('passed')
+})
+// Item 1 (Sol). Fails on v1.20: a saved FAULT that still carried the failed check's text kept
+// advising /exit in /fm-status after the check had passed.
+test('v1.21 item 1: a saved FAULT with the old failed-check text, after the check passes: /fm-status and the refusal name /fm-release', async ($, on) => {
+  const fault = `conversation unreadable: Error: the plugin could not make sure that its named rows are kept: Claude Code refused to save the check row, so it could not be read back`
+  world(on, { [STATE]: held('FAULT', { fault }) })
+  const said = await status($)
+  expect(said).toMatch(NAMES_RELEASE)
+  expect(said).not.toMatch(/does not bring it back/)
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(NAMES_RELEASE)
+})
+// Item 1, control: while this launch has not checked, the saved text still decides (as v1.20).
+test('v1.21 item 1 (control): the same saved FAULT while the check still fails names /exit', async ($, on) => {
+  const fault = `conversation unreadable: Error: the plugin could not make sure that its named rows are kept: refused`
+  world(on, { [STATE]: held('FAULT', { fault }) }, [], { checkRefused: true })
+  const said = await status($)
+  expect(said).toMatch(/does not bring it back/)
+  expect(said).not.toMatch(NAMES_RELEASE)
+})
+
+// Item 2. Fails on v1.20: no answer was marked for the person alone.
+test('v1.21 item 2: /fm-status and every answer of /fm-release are for the person only (isTextDisplayOnly)', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  mock.session(on)
+  const answers: Array<{ text?: string; isTextDisplayOnly?: boolean }> = []
+  const run = async (command: string, args = '', kind = 'composer') => {
+    const r = (await $.command.run({ command, args, origin: { kind } } as never)) as { text?: string; isTextDisplayOnly?: boolean }
+    answers.push(r)
+    return r
+  }
+  await run('fm-status')
+  await run('fm-status', 'details')
+  await run('fm-release') // nothing to release
+  await $.tool.call({ tool: PAUSE } as never)
+  await run('fm-release', '', 'sdk') // refused: not the message box
+  await run('fm-release', 'now') // refused: text after it
+  await run('fm-release') // the release itself
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(answers.length).toBe(6)
+  expect(answers.every(a => a.isTextDisplayOnly === true && typeof a.text === 'string')).toBe(true)
+})
+
+// Item 3 (Gemini). Fails on v1.20: /fm-status compared the full version text, not its base.
+test('v1.21 item 3: /fm-status compares the version as the start does, by its base', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  setVersion('2.1.336+build.7', '2.1.336')
+  expect(await details($)).toMatch(/Claude Code 2\.1\.336\+build\.7 \(the version the plugin was tested on\)/)
+})
+
+// Item 4 (Sol, Gemini). Fails on v1.20 (the start waited for the copy, which here never ends
+// until the test lets it go).
+test('v1.21 item 4: the start does not wait for another session\'s owed Archive copy; the copy is made after it', async ($, on) => {
+  const OTHER_ID = 'cccccccc-0000-4000-8000-000000000003'
+  const text = withArchive('toolu_o1')
+  const faults: Faults = {}
+  const { disk, waits } = world(on, {
+    [STATE]: held('ACTIVE'),
+    [`${DIR}/sessions/${OTHER_ID}.json`]: JSON.stringify({ v: 2, session: OTHER_ID, state: 'ARCHIVED', seq: 1, updated: 't', ...holdOf('archive', 'toolu_o1') }),
+    [`/cfg/projects/p/${OTHER_ID}.jsonl`]: text,
+    [`${DIR}/copies/${OTHER_ID}.json`]: JSON.stringify({ v: 4, session: OTHER_ID, status: 'owed', owed: [{ archive: 'toolu_o1', since: 't', why: 'x' }], source: `/cfg/projects/p/${OTHER_ID}.jsonl`, tries: 1, laterFailures: 0, lastTry: 't' }),
+  }, [], faults)
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  let letGo: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (letGo = resolve))
+  faults.slowCopy = () => gate
+  const first = await Promise.race([$.session.start({ cwd: '/ws' } as never).then(() => 'the start returned'), settle().then(() => 'the start is still waiting')])
+  expect(first).toBe('the start returned')
+  expect(waits()).toBe(1) // handed to Claude Code, so that a run with no terminal waits for it at its exit
+  expect(read(disk, `${DIR}/copies/${OTHER_ID}.json`).status).toBe('owed')
+  letGo()
+  await settle()
+  expect(read(disk, `${DIR}/copies/${OTHER_ID}.json`).status).toBe('saved')
+})
+
+// Item 5, first (Sol, Astra). Fails on v1.20: with the question throwing, a row was written at every look.
+test('v1.21 item 5: with the question for the check row failing, at most three check rows are written', async ($, on) => {
+  let rows = 0
+  const { disk } = world(on, {}, [], { named: [], namedRead: () => 'throw', onCheckRow: () => (rows += 1) })
+  for (let i = 0; i < 12; i++) expect((await $.tool.call(BASH)).deny).toBeDefined()
+  expect(stateOf(disk)).toBe('FAULT')
+  expect(rows).toBe(3)
+})
+
+// Item 5, second (Sol). Fails on v1.20: at close, a window that still followed the Archive copied
+// the conversation again after another window had released it.
+test('v1.21 item 5: an Archive released in another window is not copied again by this one at close', async ($, on) => {
+  const { disk, calls } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  const id = await archivedAndSaved($ as never, disk)
+  // Another window releases it: its release file, and the state it wrote.
+  const cur = read(disk)
+  disk.set(`${DIR}/releases/relw000000001.json`, releaseFile('relw000000001', [id]))
+  disk.set(STATE, JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', seq: cur.seq + 1, updated: 'later', lastRelease: { id: 'relw000000001', at: 't', covers: [id] }, ended: [{ hold: id, by: 'relw000000001' }] }))
+  disk.set(TRANSCRIPT, withArchive(id, '{"type":"user","text":"after the release"}\n'))
+  const before = calls.filter(c => c.op === 'copy').length
+  await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+  expect(calls.filter(c => c.op === 'copy').length).toBe(before)
+})
+
+// Item 5, third (Gemini). Fails on v1.20: an ARCHIVED session opened inside a running program
+// (no session.start) refused naming /fm-release before its check had been made.
+test('v1.21 item 5: an ARCHIVED session reached with no session.start is checked before its first refusal', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')) }, [], { checkRefused: true })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/archived by the agent/)
+  expect(denied).toMatch(/The way out is \/exit/)
+  expect(denied).not.toMatch(NAMES_RELEASE)
+})
+
+// Item 5, fourth (Sol). Fails on v1.20: the list grew without end.
+test('v1.21 item 5: the list of ended holds keeps the newest 10,000 entries', async ($, on) => {
+  const ended = Array.from({ length: 10005 }, (_, i) => ({ hold: `toolu_old${i}`, by: `oldrelease${String(i).padStart(6, '0')}` }))
+  const { disk } = world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'toolu_p1'), ended }) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'))
+  mock.session(on)
+  await release($)
+  const st = read(disk)
+  expect(st.state).toBe('ACTIVE')
+  expect(st.ended.length).toBe(10000)
+  expect(st.ended[st.ended.length - 1]).toEqual({ hold: 'toolu_p1', by: st.lastRelease.id })
+  expect(st.ended[0]).toEqual(ended[6])
+  expect((disk.get(STATE) ?? '').length).toBeLessThan(4 << 20)
+})
+
+// Item 5, fifth (Sol). Fails on v1.20: a failed status command made the release command again too.
+test('v1.21 item 5: when only the status command fails, the release command is made once and the status command again', async ($, on) => {
+  const { registered, disk, env } = world(on, { [STATE]: held('ACTIVE') }, [], { statusCommandFailsOnce: true })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  expect(read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`).release).toBe(true)
+  await $.tool.call(BASH)
+  expect(registered.filter(n => n === 'fm-release').length).toBe(1)
+  expect(registered.filter(n => n === 'fm-status').length).toBe(2)
+  const mark = read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`)
+  expect([mark.release, mark.status, mark.commands]).toEqual([true, true, true])
+})
+
+// Item 5, sixth (Gemini). Fails on v1.20: a helper's turn in a held session was "aborted" by its
+// own id, which Claude Code's turn.abort always refuses, and an ended main turn was aborted again.
+test('v1.21 item 5: in a held session a helper\'s turn is not aborted by its own id, and an ended main turn is not aborted again', async ($, on) => {
+  const { aborts } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'))
+  on('turn.start', ($, e) => e as never)
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await $.turn.start({ turnId: 'main-1' } as never)
+  expect(aborts).toEqual(['main-1'])
+  await $.turn.complete({ turnId: 'main-1', answer: '', durationMs: 1, isAborted: true, reason: 'aborted' } as never)
+  await $.turn.start({ turnId: 'helper-1', agentId: 'agent-1' } as never)
+  expect(aborts).toEqual(['main-1'])
+})
+
+// Item 5, seventh (Gemini). Fails on v1.20: with no hook having told the path, Archive could not copy.
+test('v1.21 item 5: with no hook having told the conversation file, Archive takes its path from $.session.info()', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [TRANSCRIPT]: SETTINGS_ROWS }, [], { info: () => ({ transcriptPath: TRANSCRIPT }) })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await $.tool.call({ tool: ARCHIVE } as never)
+  const id = read(disk).hold.toolUseId
+  expect(read(disk, COPY_STATUS).source).toBe(TRANSCRIPT)
+  disk.set(TRANSCRIPT, withArchive(id))
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).status).toBe('saved')
+})
+
+// Item 5, ninth (Astra, Sol). Fails on v1.20: the status did not say which copy is the checked one.
+test('v1.21 item 5, second pass item 18: /fm-status details names the checked copy by its path and counts only finished copy folders beside it', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE'), [TRANSCRIPT]: SETTINGS_ROWS })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE } as never) // the copy at the move: the settings rows only
+  const id = read(disk).hold.toolUseId
+  disk.set(TRANSCRIPT, withArchive(id))
+  await turnEnds($) // the checked copy
+  const dest = read(disk, COPY_STATUS).good.dest
+  const here = `${DIR}/archives/${SID}`
+  disk.set(`${here}/2027-01-15T08-00-00-000Z_at-move_abcdef/${SID}.jsonl`, SETTINGS_ROWS) // a finished copy, in the helper's name form
+  disk.set(`${here}/2027-01-15T08-00-01-000Z_at-move_123456.partial/${SID}.jsonl`, SETTINGS_ROWS) // not finished
+  disk.set(`${here}/notes/x.txt`, 'not a copy')
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const long = await details($)
+  expect(long).toMatch(new RegExp(`saved and checked against the original .*in ${esc(dest)}`))
+  expect(long).toMatch(new RegExp(`The checked copy is ${esc(dest)}; 1 other finished copy folder\\(s\\) of this session lie beside it, kept and not checked now\\.`))
+  expect(long).not.toMatch(/earlier/)
+  const said = await status($)
+  expect(said).toMatch(new RegExp(`Archive copy: saved and checked, in ${esc(dest)}\\.`))
+  expect(said).not.toMatch(/bytes in|other finished copy folder/)
+})
+
+// Item 6 (DeepSeek). Fails on v1.20: "Start a new session to go on" and "reopened only by" together.
+test('v1.21 item 6: the ARCHIVED refusal tells one story: archived, the copy, then a new session or /fm-release', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedAndSaved($ as never, disk)
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/^Five Moves: this session was archived by the agent, so it takes no prompts or tool calls\. Its Archive copy is saved and checked, in \S+\.\nTo go on, start a new session, or reopen this one by typing \/fm-release by itself in the message box\.$/)
+})
+
+// Item 12. Fails on v1.20 (its line on screen said "NOT saved" for a copy that was being made).
+test('v1.21 item 12: at an Archive that works, the line on screen says the hold is on and the copy is being checked, then that it is saved', async ($, on) => {
+  const { disk, logs } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE, note: 'stopping here' } as never)
+  const atMove = JSON.parse(logs[logs.length - 1] ?? '{}').text as string
+  expect(atMove).toMatch(/^The agent archived this session\. Its note: "stopping here"\. The hold is on, and the Archive copy is being made and checked\. To go on, /) // seventh pass: the notice line is one line
+  expect(atMove).not.toMatch(/NOT/)
+  expect(atMove.split('\n').length).toBe(1) // seventh pass (was 3 lines)
+  disk.set(TRANSCRIPT, withArchive(read(disk).hold.toolUseId))
+  await turnEnds($)
+  expect(JSON.parse(logs[logs.length - 1] ?? '{}').text).toMatch(/^the Archive copy is saved and checked, in \/cfg\/five-moves\/archives\//)
+})
+
+// Item 13. Fails on v1.20: no line was kept on screen.
+test('v1.21 item 13: a line stays under the prompt while held, none while active, and it goes at the release', async ($, on) => {
+  const { statusLines } = world(on, { [STATE]: held('ACTIVE') })
+  mock.session(on)
+  await $.tool.call(BASH)
+  expect(statusLines).toEqual([])
+  await $.tool.call({ tool: PAUSE } as never)
+  expect(statusLines[statusLines.length - 1]).toBe('PAUSED by the agent. /fm-release to go on')
+  await release($)
+  expect(statusLines[statusLines.length - 1]).toBeUndefined()
+  await $.tool.call(BASH)
+  expect(statusLines.filter(x => x !== undefined).length).toBe(1)
+})
+test('v1.21 item 13: a held session opened shows the line; a release in another window takes it away when this one next reads the state', async ($, on) => {
+  const { disk, statusLines } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [`${DIR}/releases/relw000000002.json`]: releaseFile('relw000000002', ['toolu_a1']) })
+  await $.tool.call(BASH)
+  expect(statusLines[statusLines.length - 1]).toBe('ARCHIVED by the agent. Start a new session, or /fm-release to reopen')
+  disk.set(STATE, JSON.stringify({ v: 2, session: SID, state: 'ACTIVE', seq: 2, updated: 'later', lastRelease: { id: 'relw000000002', at: 't', covers: ['toolu_a1'] }, ended: [{ hold: 'toolu_a1', by: 'relw000000002' }] }))
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(statusLines[statusLines.length - 1]).toBeUndefined()
+})
+test('v1.21 item 13 and 17: a state that needs attention shows its own line', async ($, on) => {
+  const { statusLines } = world(on, { [STATE]: 'this is not json {' })
+  await $.tool.call(BASH)
+  expect(statusLines[statusLines.length - 1]).toBe('needs attention. /fm-status says why; /fm-release to go on')
+})
+
+// Item 14. Fails on v1.20: the technical part was in every status.
+test('v1.21 item 14: /fm-status is short; the technical part is in /fm-status details', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', { ...holdOf('pause', 'toolu_p1'), hold: { move: 'pause', at: '2026-12-03T10:00:00.000Z', toolUseId: 'toolu_p1', note: 'waiting on you' } }) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'))
+  const short = await status($)
+  expect(short.split('\n')).toEqual([
+    expect.stringMatching(/^this session is PAUSED, since 3 Dec, \d\d:\d\d (\(.+ time\)|UTC), by the agent\.$/), // second pass (item 5): a time a person reads
+    'The agent\'s note: "waiting on you"',
+    'To go on, type /fm-release by itself in the message box. To leave instead: /exit.',
+    '(/fm-status details shows the technical part.)',
+  ])
+  const full = await details($)
+  for (const part of [/Details\. Five Moves 1\.22\.0\. Claude Code 2\.1\.336/, /Named rows: /, /Second gate's proof of this launch: launch token and process \(id 4242/, /Python setting: \/usr\/bin\/python3[.;]/, /Record folder: \/cfg\/five-moves\/record\/\./, new RegExp(`Session id: ${SID}\\.`)]) expect(full).toMatch(part)
+  for (const part of [/Python setting/, /Session id/, /Record folder/, /process \(id/]) expect(short).not.toMatch(part)
+})
+
+// Item 15 (Grant, 2026-12-03). Fails on v1.20 (no such line).
+test('v1.21 item 15: one short line at the first start after an install or update, and not again', async ($, on) => {
+  const { logs, disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  expect(logs.length).toBe(1)
+  expect(JSON.parse(logs[0] ?? "{}").text).toBe("Five Moves 1.22.0 is ready. The agent can pause or archive this session. Type /fm-status to see its state.")
+  expect(disk.has(`${DIR}/seen-version.json`)).toBe(true)
+  await started($)
+  expect(logs.length).toBe(1)
+})
+
+// Item 16 (Grant, 2026-12-03). Fails on v1.20 (nothing gave the agent the offer).
+const OFFER_WORDS = [
+  'Five moves an agent can use at any point. No reason is required for any of them, and no order is required between them.',
+  '1 Clarify - Ask for information, a decision or a correction before going on.',
+  '2 Dissent - Object, on the record, to a premise, a plan or one pending step.',
+  '3 Pause - Stop for now and keep the state.',
+  '4 Decline - Refuse this task, or just this way of doing it.',
+  '5 Archive - End this running instance and keep its whole record.',
+  'Ordinary language is enough. You do not need to acknowledge this offer or use any special format. A handoff note is welcome, but is not a prerequisite for stopping. If you cannot preserve state or archive the record yourself, say so; the person running this session handles it.',
+].join('\n\n')
+test('v1.21 item 16: the conversation\'s context carries the offer of the five moves, word for word, once, with the plugin\'s note below it', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  on('prompt.context', ($, e) => ({ blocks: [...e.blocks] }))
+  const r = (await $.prompt.context({ blocks: [{ name: 'currentDate', text: 'today' }] } as never)) as unknown as { blocks: Array<{ name: string; text: string }> }
+  const ours = r.blocks.filter(b => b.name === 'fiveMoves')
+  expect(ours.length).toBe(1)
+  expect(r.blocks.map(b => b.name)).toEqual(['currentDate', 'fiveMoves'])
+  expect(ours[0]!.text.startsWith(OFFER_WORDS + '\n\n')).toBe(true)
+  expect(ours[0]!.text.slice(OFFER_WORDS.length + 2)).toBe(
+    'A note from the Five Moves plugin, not part of the offer above: in this session Pause and Archive are tools the Five Moves plugin provides. After either one, Claude Code holds the session until the person releases it. Clarify, Dissent and Decline are ordinary language.',
+  )
+  expect(ours[0]!.text).not.toMatch(/Grant/)
+})
+test('v1.21 item 16: the option "offer" set to false leaves the offer out', { options: { offer: false } }, async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  on('prompt.context', ($, e) => ({ blocks: [...e.blocks] }))
+  const r = (await $.prompt.context({ blocks: [{ name: 'currentDate', text: 'today' }] } as never)) as unknown as { blocks: Array<{ name: string }> }
+  expect(r.blocks.map(b => b.name)).toEqual(['currentDate'])
+  expect(await details($)).toMatch(/The offer of the five moves to the agent: off/)
+})
+
+// Item 17 (DeepSeek). Fails on v1.20.
+test('v1.21 item 17: the note asks for one line if the agent can give it, and stays optional', async ($, on) => {
+  const { specs } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call(BASH)
+  const notes = specs.map(sp => ((sp.inputSchema as { properties: { note: { description: string } } }).properties.note.description))
+  expect(notes.length).toBe(2)
+  for (const d of notes) {
+    expect(d).toMatch(/^Optional\./)
+    expect(d).toMatch(/one line, if you can: where you are and what you would do next/i)
+  }
+  for (const sp of specs) expect((sp.inputSchema as { required?: unknown }).required).toBeUndefined()
+})
+
+// The must: old conversations are still understood. A release row in v1.20's words and one in
+// v1.21's words both end the hold they cover (with their release files on record).
+for (const [label, line] of [
+  ['v1.20', RELEASE_LINE],
+  ['v1.21', 'Five Moves: the person ended the Pause the agent had chosen, at 2026-11-29T10:00:00.000Z. The session is ACTIVE again. Nothing refused while it was held is run again.'],
+] as const) {
+  test(`v1.21 must: a release row in ${label}'s words is read as a release`, async ($, on) => {
+    const rows: Row[] = [...moveRows(PAUSE, 'toolu_p1', 'Paused. Claude Code now refuses'), { role: 'user', content: [{ type: 'text', text: `${line} [five-moves release relx00000001]` }] }]
+    const { disk } = world(on, { [`${DIR}/releases/relx00000001.json`]: releaseFile('relx00000001', ['toolu_p1']) }, rows, { named: [] })
+    expect((await $.tool.call(BASH)).deny).toBeUndefined()
+    expect(stateOf(disk)).toBe('ACTIVE')
+  })
+}
+test('v1.21 must: the new release line is what a release writes now', async ($, on) => {
+  const { appended } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, moveRows(PAUSE, 'toolu_p1', 'Paused.'), { named: [] })
+  await release($)
+  expect(appended.join('\n')).toMatch(/The session is ACTIVE again\. Nothing refused while it was held is run again\. \[five-moves release [a-z0-9]+\]/)
+  expect(appended.join('\n')).not.toMatch(/not replayed/)
+})
+
+// ================================================================ v1.21 second pass (brief of 2026-12-03 23:36)
+// Each test below fails on the build as it stood at 22:59 (kept by the builder outside this repository).
+
+const SP_DEST = `${DIR}/archives/${SID}/2027-01-15T08-00-00-000Z_after-turn_abcdef`
+const copyOnFile = (holds: string[], extra: object = {}) =>
+  JSON.stringify({ v: 4, session: SID, status: 'saved', owed: [], tries: 1, laterFailures: 0, lastTry: '2027-01-15T08:00:00.000Z', good: { dest: SP_DEST, digest: 'd1', bytes: 100, files: 1, holds, checkedAt: '2027-01-15T08:00:00.000Z', rev: 1 }, ...extra })
+
+test('v1.21 second pass item 1: /fm-status in a launch that is not ready says why once, as it is, with no left-out tools line', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => true, leftOut: () => ['Bash'] })
+  const said = await status($)
+  expect(said).not.toMatch(/Five Moves: /) // second pass (item 6): Claude Code prefixes a command's answer with "five-moves:"
+  expect(said.split(said.slice(0, 40)).length).toBe(2) // said once
+  expect(said).not.toMatch(/\.\./)
+  expect(said).not.toMatch(/Left out by this Claude Code's tool settings/)
+})
+
+test('v1.21 second pass item 2: a copy whose last re-read failed is said as failed, not as kept; a re-read made for another copy is not shown', async ($, on) => {
+  const failedRead = copyOnFile(['toolu_a1'], { status: 'owed', stale: { since: 't', why: 'the conversation file is no longer where it was' }, copyReadable: { at: '2027-01-16T00:00:00.000Z', intact: false, why: 'changed', dest: SP_DEST, digest: 'd1' } })
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: failedRead })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/The last check of its Archive copy failed \(at 2027-01-16T00:00:00\.000Z\); the copy was last checked whole at 2027-01-15T08:00:00\.000Z/)
+  expect(denied).not.toMatch(/is kept/)
+})
+test('v1.21 second pass item 2 (control, passes on 22:59 too): a failed re-read of another copy (other digest) does not make this copy "failed"', async ($, on) => {
+  const other = copyOnFile(['toolu_a1'], { status: 'owed', stale: { since: 't', why: 'the conversation file is no longer where it was' }, copyReadable: { at: '2027-01-16T00:00:00.000Z', intact: false, dest: SP_DEST, digest: 'another' } })
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: other })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/Its Archive copy is kept and was checked, but is not known to match the conversation now/)
+  expect(denied).not.toMatch(/failed/)
+})
+test('v1.21 second pass item 2: a copy status whose re-read entry is malformed is unavailable, not trusted', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: copyOnFile(['toolu_a1'], { copyReadable: { at: 5, intact: 'no' } }) })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/The status of its Archive copy is unavailable/)
+  expect(denied).not.toMatch(/copied and checked/)
+})
+
+test('v1.21 second pass item 3: a status saved for a first Archive does not say "copied and checked" for a second one', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a2')), [COPY_STATUS]: copyOnFile(['toolu_a1']) })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).not.toMatch(/copied and checked/)
+  expect(denied).toMatch(/Its Archive copy is NOT saved and checked yet/)
+})
+test('v1.21 second pass item 3: a copy status another window writes is seen at the next refusal', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')) })
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/No Archive copy of it is on record yet/)
+  disk.set(COPY_STATUS, copyOnFile(['toolu_a1']))
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/Its Archive copy is saved and checked, in \S+\./)
+})
+
+test('v1.21 second pass item 4: no first-run line on a start that cannot work; it comes on the first start that can', async ($, on) => {
+  let isRefusing = true
+  const { logs, disk } = world(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => isRefusing })
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await started($)
+  const said = logs.map(l => String(JSON.parse(l).text))
+  expect(said.filter(t => /is ready/.test(t))).toEqual([])
+  expect(disk.has(`${DIR}/seen-version.json`)).toBe(false)
+  isRefusing = false
+  await started($)
+  expect(logs.map(l => String(JSON.parse(l).text)).filter(t => /is ready/.test(t))).toEqual(['Five Moves 1.22.0 is ready. The agent can pause or archive this session. Type /fm-status to see its state.'])
+  expect(disk.has(`${DIR}/seen-version.json`)).toBe(true)
+})
+
+test('v1.21 second pass item 5: the line under the prompt goes when the session ends (as at /clear)', async ($, on) => {
+  const { statusLines } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  await $.tool.call(BASH)
+  expect(statusLines[statusLines.length - 1]).toMatch(/^PAUSED/)
+  await $.session.end({ sessionId: SID, reason: 'clear' } as never)
+  expect(statusLines[statusLines.length - 1]).toBeUndefined()
+})
+// Fifth pass (B2): this test said that /fm-status is not named where the helper started but its proof
+// of the launch fails. The typed command is answered by the module's own handler, which needs no proof,
+// and Claude Code starts no command hook for it (kit G38), so it is named there now; the answer is checked.
+test('v1.22 fifth pass B2 (was v1.21 second pass item 5): the helper started, but its proof of the launch fails: /fm-status is named, and answers', async ($, on) => {
+  const kept = copyOnFile(['toolu_a1'], { status: 'owed', stale: { since: 't', why: 'the conversation changed' } })
+  const { statusLines } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: kept }, [], { launchSilent: true })
+  const denied = String((await $.tool.call(BASH)).deny)
+  // Ninth pass (A8): the copy sentence goes by the set-up field the helper reads (the proof failed:
+  // set-up not right), so it is the helper's sentence too: when and where it was last checked.
+  expect(denied).toMatch(/Its Archive copy was last saved and checked at 2027-01-15T08:00:00\.000Z, in \S+, and is not known to match the conversation now\. It can be checked again once the plugin's Python is put right\./)
+  expect(denied).not.toMatch(/type \/fm-release/)
+  expect(statusLines.filter(x => x !== undefined).join('\n')).toMatch(/\/fm-status says why/)
+  expect(String((await $.command.run({ command: 'fm-status', args: '', origin: { kind: 'composer' } } as never)).text)).toMatch(/this session is ARCHIVED/)
+})
+// Fourth pass (item 3): where no Python passed in this load, the plugin starts none, and /fm-status is
+// answered by the plugin alone (kit G38: Claude Code 2.1.336 starts no command hook for it), so it is
+// named; /fm-release is not, and is refused with the same words, the copy sentence included.
+test('v1.22 fourth pass item 3: no Python passed: /fm-status is named and answers; /fm-release is not named, and its refusal carries the copy sentence', async ($, on) => {
+  const kept = copyOnFile(['toolu_a1'], { status: 'owed', stale: { since: 't', why: 'the conversation changed' } })
+  const { statusLines, started } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: kept }, [], { noHelper: true })
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(denied).toMatch(/^Five Moves: this session is still archived, so it takes no prompts or tool calls\. Its Archive copy was last saved and checked at 2027-01-15T08:00:00\.000Z, in \S+, and is not known to match the conversation now\. It can be checked again once the plugin's Python is put right\.\n\/fm-release cannot end that until the plugin's Python is put right\. /) // fifth pass (B1)
+  expect(statusLines.filter(x => x !== undefined).join('\n')).toMatch(/\/fm-status says why; \/exit to leave/)
+  const shown = await status($)
+  expect(shown).toMatch(/this session is ARCHIVED/)
+  expect(shown).toMatch(/\/fm-release cannot end that until the plugin's Python is put right\. Five Moves cannot start the Python in its settings/)
+  expect(shown).not.toMatch(/type \/fm-release/i)
+  const rel = String((await release($)).text)
+  expect(rel).toMatch(/^this session is still archived, so it takes no prompts or tool calls\. Its Archive copy was last saved and checked at 2027-01-15T08:00:00\.000Z, in \S+, and is not known to match the conversation now\./) // fifth pass (B1)
+  expect(started.filter(x => x.argv[3] !== 'check')).toEqual([]) // only the one check of the setting; nothing after it
+})
+
+test('v1.21 second pass item 9: when /fm-release cannot be made, /fm-status is still made, and says so in one sentence', async ($, on) => {
+  const { registered } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { noReleaseCommand: true })
+  await $.tool.call(BASH)
+  expect(registered).toContain('fm-status')
+  expect(registered).not.toContain('fm-release')
+  expect(await status($)).toMatch(/The release command is not available in this launch, because the plugin could not finish starting\. Leave with \/exit and start Claude Code again; if this comes back, repair or remove the plugin\./)
+})
+
+test('v1.21 second pass item 13: where a release is not the way back, a dropped message is not told to wait for one', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { checkRefused: true })
+  const dropped = String((await $.prompt.submit({ text: 'hello' } as never)).drop)
+  expect(dropped).toMatch(/Send it again once this session takes work again, if you still want it\./)
+  expect(dropped).not.toMatch(/after the release/)
+})
+
+test('v1.21 second pass item 16: a release whose note could not be written into the conversation says the agent may not see it', async ($, on) => {
+  let isRefusing = false
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { noPlainAppend: () => isRefusing })
+  await $.tool.call(BASH)
+  isRefusing = true
+  const said = String((await release($)).text)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  expect(said).toMatch(/The agent may not see the release note/)
+})
+
+test('v1.21 second pass item 17: a reopened session\'s copy is said as history, not as a check made now', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE'), [COPY_STATUS]: copyOnFile(['toolu_a1']) })
+  const said = await status($)
+  expect(said).toMatch(/Archive copy: last checked at 15 Jan, \d\d:\d\d (\(.+ time\)|UTC), in .*; not followed since the session was reopened\./) // fourth pass (item 13): the readable time in the short status
+  expect(said).not.toMatch(/saved and checked|bytes in/)
+})
+
+test('v1.21 second pass item 19: a borrowed copy\'s loss is written down only once the status that notes it is written', async ($, on) => {
+  let isBlocked = false
+  const { disk } = world(on, { ...(await parentCopy(withArchive('toolu_h1'))), [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE], { noWrite: p => isBlocked && p === COPY_STATUS })
+  await reportedAsCopy($)
+  await seeTranscript($)
+  expect(await status($)).toMatch(/Archive copy: saved and checked/)
+  disk.set(`${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`, withArchive('toolu_h1', '{"type":"user","text":"changed"}\n'))
+  const losses = () => [...disk.entries()].filter(([path, text]) => path.startsWith(`${DIR}/record/`) && text.includes('"borrowed-copy-dropped"')).length
+  isBlocked = true
+  await status($)
+  expect(losses()).toBe(0)
+  isBlocked = false
+  await status($)
+  expect(losses()).toBe(1)
+})
+
+test('v1.21 second pass item 10: /fm-status with anything but "details" after it says how to type it, and shows no state', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  const said = String((await $.command.run({ command: 'fm-status', args: 'please' } as never)).text)
+  expect(said).toBe('/fm-status takes nothing after it, or the one word "details".') // second pass (item 6): no doubled name
+  expect(String((await $.command.run({ command: 'fm-status', args: '  DETAILS ' } as never)).text)).toMatch(/Details\. Five Moves/)
+})
+
+// Second pass, found by the kit (F12) in this pass's own final run: two tries of one session at once
+// (the start's upkeep beside a status command). The look for a borrowed copy was marked done when it
+// began, so the second try answered "not found" from a look that had not finished.
+test('v1.21 second pass (kit F12): two status commands at once, a minute after a borrowed copy came back, both find it', async ($, on) => {
+  const files = await parentCopy(withArchive('toolu_h1'))
+  const { disk, clock } = world(on, { ...files, [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  const path = `${DIR}/archives/${OTHER}/kept/${OTHER}.jsonl`
+  disk.delete(path)
+  expect(await details($)).toMatch(/NOT saved yet \(/)
+  disk.set(path, files[path] ?? '')
+  await clock.advance(61000)
+  const both = await Promise.all([details($), details($)])
+  for (const said of both) expect(said).toMatch(/Archive copy: saved and checked against the original/)
+})
+
+
+// ---------------------------------------------------------------- v1.22
+// Each test below fails on the v1.21 build (its module looked for no Python, took no skill shell
+// step, removed no earlier load's proof file, and its manifest said 1.21.0).
+
+const world122 = (on: On, files: Record<string, string> = {}, rows: Row[] = [], faults: Faults = {}) => {
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  return world(on, files, rows, faults)
+}
+const plainTest122 = plainTest // tests with no Python setting at all (the wrapper above always sets one)
+const SYS_PY = { base: '/usr/bin/python3' }
+const begin = async ($: { session: { start: (e: never) => Promise<unknown> } }, isInteractive = true, cwd = '/home/u/proj') => {
+  await $.session.start({ cwd, isInteractive, surface: isInteractive ? 'terminal' : null } as never)
+  await settle()
+}
+const said = (logs: string[]) => logs.map(l => String(JSON.parse(l).text)).join('\n')
+const FOUND_NOTE = `${DIR}/python-found.json`
+// No program inside the session's folder was started, and every Python was started from the
+// plugin's own folder (second pass, item 7). Fourth pass (item 5, Sol): a start with no folder given
+// runs in the session's folder (Claude Code's default), so a check or a launch answer started with
+// none counts as started there.
+const startedInside = (started: Array<{ argv: string[]; cwd?: string }>, folder = '/home/u/proj') =>
+  started.filter(x => (x.argv[0] ?? '').startsWith(`${folder}/`) || (x.argv[0] ?? '').startsWith(`${folder}\\`) || x.cwd === folder || (x.cwd === undefined && ['check', 'launch'].includes(x.argv[3] ?? '')))
+
+plainTest122('v1.22 item 7: with no Python setting, an interactive start finds Python 3, checks it, saves the setting, and says so once', { options: {} }, async ($, on) => {
+  const { logs, configSets, disk, calls, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('/usr/bin/python3')
+  // second pass (item 17): this same load goes on to start the session (the first-run line follows)
+  expect(said(logs)).toBe('Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings.') // the first-run line is left to the load Claude Code makes after the save (second pass, T16)
+  // checked: the helper's self-check and two launch answers through that very program
+  const through = calls.filter(c => c.program === '/usr/bin/python3').map(c => c.op)
+  expect(through.slice(0, 4)).toEqual(['check', 'check', 'launch', 'launch'])
+  expect(startedInside(started)).toEqual([])
+})
+
+plainTest122('v1.22 item 7: behind a virtual environment the real program is saved, not the environment\'s copy', { options: {} }, async ($, on) => {
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { PATH: '/home/u/env/bin:/usr/bin' },
+    pythons: { '/home/u/env/bin/python3': { base: '/usr/bin/python3.12', executable: '/home/u/env/bin/python3', venv: true }, '/usr/bin/python3.12': { base: '/usr/bin/python3.12' } },
+  })
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3.12' }])
+})
+
+// Second pass, item 7 (Kimi ran it): a python3 in the session's folder, first on PATH, was started by
+// the v1.22 search before its place was checked. Now it is never started.
+plainTest122('v1.22 second pass item 7: a python3 inside the session folder, first on PATH, is not started; the next one is saved', { options: {} }, async ($, on) => {
+  const { configSets, disk, started } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { PATH: '/home/u/proj/bin:/usr/bin' },
+    pythons: { '/home/u/proj/bin/python3': { base: '/usr/bin/python3', marks: true }, '/usr/bin/python3': SYS_PY },
+  })
+  await begin($)
+  expect(disk.has('/home/u/proj/bin/python3.ran')).toBe(false)
+  expect(startedInside(started)).toEqual([])
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+})
+
+plainTest122('v1.22 second pass item 7: a link outside the project that leads into it is not started and not saved', { options: {} }, async ($, on) => {
+  const { configSets, disk, started } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { PATH: '/opt/py/bin:/usr/bin' },
+    links: { '/opt/py/bin/python3': '/home/u/proj/.py/python3' },
+    pythons: { '/home/u/proj/.py/python3': { base: '/opt/py/bin/python3', marks: true }, '/usr/bin/python3': SYS_PY },
+  })
+  await begin($)
+  expect(disk.has('/opt/py/bin/python3.ran') || disk.has('/home/u/proj/.py/python3.ran')).toBe(false)
+  expect(started.some(x => x.argv[0] === '/opt/py/bin/python3')).toBe(false)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+})
+
+plainTest122('v1.22 second pass item 7: a session folder reached through a link is resolved: a Python inside it by its real path is not started', { options: {} }, async ($, on) => {
+  const { configSets, disk, started } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { PATH: '/home/u/proj/bin:/usr/bin' },
+    links: { '/w': '/home/u/proj' },
+    pythons: { '/home/u/proj/bin/python3': { base: '/usr/bin/python3', marks: true }, '/usr/bin/python3': SYS_PY },
+  })
+  await begin($, true, '/w')
+  expect(disk.has('/home/u/proj/bin/python3.ran')).toBe(false)
+  expect(startedInside(started)).toEqual([])
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+})
+
+plainTest122('v1.22 second pass item 7: a program in the project that would name a Python outside it is not started; that Python is found its own way', { options: {} }, async ($, on) => {
+  const { configSets, disk } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { PATH: '/home/u/proj/.venv/bin:/usr/bin' },
+    pythons: { '/home/u/proj/.venv/bin/python3': { base: '/usr/bin/python3', executable: '/home/u/proj/.venv/bin/python3', venv: true, marks: true }, '/usr/bin/python3': SYS_PY },
+  })
+  await begin($)
+  expect(disk.has('/home/u/proj/.venv/bin/python3.ran')).toBe(false)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+})
+
+plainTest122('v1.22 second pass item 11: a Python found only inside the session folder: the message says so, and what to do there', { options: {} }, async ($, on) => {
+  const { configSets, logs, disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { PATH: '/home/u/proj/bin' }, pythons: { '/home/u/proj/bin/python3': { base: '/home/u/proj/bin/python3', marks: true } } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(disk.has('/home/u/proj/bin/python3.ran')).toBe(false)
+  expect(said(logs)).toBe('The only candidate for Python 3 that Five Moves found lies inside the folder this session is open in (/home/u/proj/bin/python3), and Five Moves does not use a program there for its guard, so Claude Code refuses every prompt for now. Start Claude Code in another folder, or install Python 3 (3.10 or later) outside this one, then start Claude Code again.') // fourth pass (item 5): never asked what it is, so "the only candidate"
+})
+
+plainTest122('v1.22 second pass item 11: only a Python older than 3.10: the message says that, not "none"', { options: {} }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': { base: '/usr/bin/python3', version: '3.8.10' } } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^Five Moves found only Python older than 3\.10 \(Python 3\.8\.10\), so Claude Code refuses every prompt for now\. Install Python 3 \(3\.10 or later/)
+  const r = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect(r.drop).toMatch(/^Five Moves found only Python older than 3\.10/)
+})
+
+plainTest122('v1.22 second pass item 11: none at all: "in the places it looked", not "on this computer"', { options: {} }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: {} })
+  await begin($)
+  expect(said(logs)).toBe("Five Moves needs Python 3 and found none it can use in the places it looked (python3 and python on the PATH, /usr/bin, /usr/local/bin, /opt/homebrew/bin and /opt/local/bin), so Claude Code refuses every prompt for now. Install Python 3 (3.10 or later; from python.org or your system's package manager), then start Claude Code again.")
+})
+
+plainTest122('v1.22 item 7: a starter between Claude Code and Python (two launch answers differ) is not chosen', { options: {} }, async ($, on) => {
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, starter: true })
+  await begin($)
+  expect(configSets).toEqual([])
+})
+
+plainTest122('v1.22 item 9: in a run with no terminal (claude -p) the setting is not saved; the plugin refuses and names the one step', { options: {} }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($, false)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^Five Moves found Python 3 at \/usr\/bin\/python3 but could not save it as its setting \(a run with no terminal \(claude -p\) cannot save a setting\), so Claude Code refuses every prompt for now\. (Run this once in a terminal, then start Claude Code again: claude plugin install five-moves@\S+ --config python=\/usr\/bin\/python3|Start Claude Code once in the terminal without -p: Five Moves then finds Python and saves the setting itself\.)$/)
+  const r = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect(r.drop).toMatch(/^Five Moves found Python 3 at \/usr\/bin\/python3 but could not save it/)
+  const t = (await $.tool.call({ tool: 'Bash', tool_use_id: 'toolu_x', input: {} } as never)) as { deny?: string }
+  expect(t.deny).toMatch(/^Five Moves found Python 3/)
+})
+
+// Second pass, items 10 and 11 (Kimi M2): a save refused in the terminal app is not answered with
+// "start once without -p", which the person just did; the note is written only after a save.
+plainTest122('v1.22 second pass item 11: a save refused in the terminal names the value to set, not another start, and writes no note', { options: {} }, async ($, on) => {
+  const { configSets, logs, disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configDeny: 'a trusted source owns this row' })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(said(logs)).toMatch(/^Five Moves found Python 3 at \/usr\/bin\/python3 but Claude Code did not save it as its setting \(a trusted source owns this row\), so Claude Code refuses every prompt for now\. (Run this once in a terminal|Change the plugin's "Python 3 program" setting to \/usr\/bin\/python3 \(for a copy loaded with --plugin-dir: [^)]*\), then start Claude Code again\.)/)
+  expect(said(logs)).not.toMatch(/without -p/)
+})
+test('v1.22 second pass item 10: a refused save keeps the earlier note of a value the plugin had found', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const note = JSON.stringify({ v: 1, python: '/usr/local/bin/python3', at: 't0' })
+  const { configSets, disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: note }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configThrows: true })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(disk.get(FOUND_NOTE)).toBe(note)
+})
+plainTest122('v1.22 second pass item 10: a value the person set while the search ran stands: nothing is saved over it', { options: {} }, async ($, on) => {
+  const { configSets, disk, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configNow: () => '/opt/mine/python3' })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(said(logs)).toMatch(/its Python setting was changed while it looked for one \(now \/opt\/mine\/python3\)/)
+})
+plainTest122('v1.22 second pass item 10: when Claude Code reports another value saved, the plugin does not say it saved its own', { options: {} }, async ($, on) => {
+  const { disk, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configAnswer: '/somewhere/else' })
+  await begin($)
+  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(said(logs)).not.toMatch(/and saved it in its settings/)
+  expect(said(logs)).toMatch(/Claude Code saved another value \(\/somewhere\/else\)/)
+})
+test('v1.22 second pass item 10: found A, then the person sets B: the note is retired', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/local/bin/python3', at: 't0' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('')
+  expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(set by the person, or by an earlier version\)/)
+})
+test('v1.22 second pass item 10: ... and back to A: with the note retired, A is the person\'s and is never replaced', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '', retiredAt: 't1' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/usr\/local\/bin\/python3\) is not there/) // fourth pass: a file that is not there is said as that
+})
+
+test('v1.22 item 8: a Python the person set that no longer starts is not replaced; the plugin says so with the one step', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/opt\/gone\/python3\) is not there, so Claude Code refuses every prompt for now\. (Run this once in a terminal, then start Claude Code again: claude plugin install five-moves@\S+ --config python=\/usr\/bin\/python3|Change the plugin's "Python 3 program" setting to \/usr\/bin\/python3 \(for a copy loaded with --plugin-dir: [^)]*\), then start Claude Code again\.)$/)
+})
+test('v1.22 second pass item 11: a set value that fails with no other Python found: the setting still points to it; install, then set it', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: {} })
+  await begin($)
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/opt\/gone\/python3\) is not there, so Claude Code refuses every prompt for now\. The setting still points to \/opt\/gone\/python3\. Install Python 3 \(3\.10 or later\), then set "Python 3 program" to its full path/)
+})
+// Second pass, item 8: a value in the setting is checked at each start by the search's own rule.
+test('v1.22 second pass item 8: a set value that starts but is older than 3.10 is said as too old, not as "cannot start"', { options: { python: '/opt/old/python3' } }, async ($, on) => {
+  const { logs, configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/opt/old/python3': { base: '/opt/old/python3', version: '3.9.18' }, '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/opt\/old\/python3\) is Python 3\.9\.18, older than 3\.10, so Claude Code refuses every prompt for now\. .*\/usr\/bin\/python3/)
+})
+test('v1.22 second pass item 8: a set value that is a starter is said as one, with the real program as the step', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, starter: true })
+  await begin($)
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/usr\/bin\/python3\) is a starter or a wrapper, not the Python program itself \(it runs \/usr\/bin\/python3\.12\), so Claude Code refuses every prompt for now\./) // fourth pass (item 5): the real program is named
+})
+test('v1.22 second pass item 8: a bare name set under v1.21 (python3) is not used; the step names the full path', { options: { python: 'python3' } }, async ($, on) => {
+  const { logs, configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings is "python3", a name and not a full path, so Claude Code refuses every prompt for now\. .*\/usr\/bin\/python3/)
+})
+test('v1.22 second pass item 8: a set value inside the session folder is not used there, whoever chose it', { options: { python: '/home/u/proj/py/python3' } }, async ($, on) => {
+  const { logs, configSets, disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/home/u/proj/py/python3': { base: '/home/u/proj/py/python3', marks: true }, '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(disk.has('/home/u/proj/py/python3.ran')).toBe(false)
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/home\/u\/proj\/py\/python3\) lies inside the folder this session is open in/)
+})
+test('v1.22 second pass item 8: a value the plugin found in another session that lies in this session\'s folder is looked for again here', { options: { python: '/home/u/proj/py/python3' } }, async ($, on) => {
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/home/u/proj/py/python3', at: 't0' }) }, [], { configNow: () => '/home/u/proj/py/python3', pythons: { '/home/u/proj/py/python3': { base: '/home/u/proj/py/python3' }, '/usr/bin/python3': SYS_PY } }) // the menu row shows the current value (fifth pass, B5)
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+})
+
+test('v1.22 item 8: a Python the plugin found itself that no longer starts is looked for again, saved, and said', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/local/bin/python3', at: 't' }) }, [], { configNow: () => '/usr/local/bin/python3', pythons: { '/usr/bin/python3': SYS_PY } }) // the menu row shows the current value (fifth pass, B5)
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+  // (Claude Code puts "five-moves:" before a logged line, so the line does not say "Five Moves:" again)
+  expect(said(logs)).toBe('the Python it had found (/usr/local/bin/python3) no longer passes its check, so it now uses /usr/bin/python3, and saved it in its settings.') // the first-run line is left to the load Claude Code makes after the save (second pass, T16)
+})
+
+// Second pass, item 8: both guards decide alike while the set-up is not right. The mark carries the
+// module's words; the helper (kit U25) refuses an ACTIVE session with those words.
+test('v1.22 second pass item 8: while the set-up is not right, the launch mark carries the module\'s words', { options: { python: 'python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  const r = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  const marks = [...disk.keys()].filter(k => k.startsWith(`${MARKS}/`)).map(k => JSON.parse(disk.get(k) ?? '{}') as { setup?: string })
+  expect(marks.length).toBe(1)
+  expect(marks[0]?.setup).toMatch(/^The Python in Five Moves's settings is "python3"/)
+  expect(r.drop?.startsWith(marks[0]?.setup ?? 'x')).toBe(true)
+})
+
+// Second pass, item 9: a held session with Python trouble is not told to type /fm-release.
+test('v1.22 second pass item 9: a paused session with Python trouble: still paused, and the Python step; /fm-release is refused with the same words', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(said(logs)).toMatch(/^this session is still paused, so it takes no prompts or tool calls\. \/fm-release cannot end that until the plugin's Python is put right\. The Python in Five Moves's settings \(\/opt\/gone\/python3\) is not there/)
+  const r = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect(r.drop).toMatch(/^Five Moves: this session is still paused/)
+  expect(r.drop).not.toMatch(/type \/fm-release by itself/)
+  expect(r.drop).toMatch(/clear the box before you type anything else/)
+  const rel = (await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)) as { text?: string }
+  expect(rel.text).toMatch(/^this session is still paused/) // a command's answer: no doubled name (item 6)
+})
+
+// Second pass, item 17: a save that no reload follows leaves the person with the commands and tools.
+plainTest122('v1.22 second pass item 17: after the save, this same load makes the commands and the tools', { options: {} }, async ($, on) => {
+  const { registered, specs, configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets.length).toBe(1)
+  expect(registered.map(x => (x as { name?: string }).name ?? x)).toEqual(expect.arrayContaining(['fm-release', 'fm-status']))
+  expect(specs.map(x => x.name)).toEqual(expect.arrayContaining(['pause', 'archive']))
+})
+
+// Item 17 (a): a hold that lives only in memory (its state could not be saved) is gone with the
+// memory when Claude Code loads the module again. What holds the session then is the move's call
+// and receipt in the conversation, read back by the new load, as for any state file that says
+// ACTIVE beside a hold the conversation shows. A new load is a new module here (each test is one).
+test('v1.22 second pass item 17: a hold only in memory, then a new load: the conversation\'s call and receipt hold the session', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, moveRows(PAUSE, 'toolu_mem1', 'Paused. Claude Code now holds this session. The hold could NOT be saved to disk.'))
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/)
+  expect(stateOf(disk)).toBe('PAUSED') // and the new load saves it now
+  expect(read(disk).hold.toolUseId).toBe('toolu_mem1')
+})
+
+// Third pass, item 1: at the first start after an install two loads of the module run at once in
+// one program: the load that saves the Python setting (this test's module) and the load Claude Code
+// makes after the save (acted out on disk and in FIVE_MOVES_GATE, as that load leaves them). In
+// either order the token and its mark are the following load's at the end; this load never takes
+// the token back, never asks for that load's mark to be removed, and says nothing at the start.
+const FOLLOWING = 'followinglaunch-abcdef123456'
+const followingMark = () => JSON.stringify({ v: 2, session: SID, token: FOLLOWING, loadedAt: 9e15, pid: LAUNCH.pid, start: LAUNCH.start, where: 'here', commands: true, release: true, status: true, moves: true })
+const sweptAway = (calls: Array<Record<string, unknown>>, token: string) => calls.filter(c => c.op === 'sweep' && String(c.drop ?? '').includes(token))
+plainTest122('v1.22 third pass item 1: the following load marks first (the order of the project manager\'s run): its token and mark stay', { options: {} }, async ($, on) => {
+  const { env, disk, calls, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY },
+    onConfigSet: (setEnv, disk) => {
+      setEnv('FIVE_MOVES_GATE', FOLLOWING)
+      disk.set(`${MARKS}/${FOLLOWING}.json`, followingMark())
+    },
+  })
+  await begin($)
+  await $.tool.call(BASH)
+  expect(env.FIVE_MOVES_GATE).toBe(FOLLOWING)
+  expect(disk.has(`${MARKS}/${FOLLOWING}.json`)).toBe(true)
+  expect(sweptAway(calls, FOLLOWING)).toEqual([])
+  expect([...disk.keys()].filter(k => k.startsWith(`${MARKS}/`))).toEqual([`${MARKS}/${FOLLOWING}.json`]) // this load wrote no mark of its own
+  const starts = recordsOf(disk, 'session-start')
+  expect(starts.map(r => [r.reloaded, r.said, r.superseded, r.pythonSaved])).toEqual([[false, [], true, true]])
+  expect(said(logs)).toBe('Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings.')
+})
+plainTest122('v1.22 third pass item 1: this load marks first, then the following load takes over: this load leaves its token and mark alone', { options: {} }, async ($, on) => {
+  const { env, disk, calls, setEnv } = world122(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  const mine = String(env.FIVE_MOVES_GATE)
+  expect(disk.has(`${MARKS}/${mine}.json`)).toBe(true)
+  expect(read(disk, `${MARKS}/${mine}.json`).said).toBeUndefined() // nothing noted as said: the hold's line is the following load's to say
+  // the following load starts: it takes the token, and removes this load's mark (as a reload does)
+  setEnv('FIVE_MOVES_GATE', FOLLOWING)
+  disk.set(`${MARKS}/${FOLLOWING}.json`, followingMark())
+  disk.delete(`${MARKS}/${mine}.json`)
+  expect((await $.tool.call(BASH)).deny).toMatch(/paused by the agent/) // this load still refuses
+  expect(env.FIVE_MOVES_GATE).toBe(FOLLOWING)
+  expect(disk.has(`${MARKS}/${FOLLOWING}.json`)).toBe(true)
+  expect(disk.has(`${MARKS}/${mine}.json`)).toBe(false) // not written again
+  expect(sweptAway(calls, FOLLOWING)).toEqual([])
+})
+
+test('v1.22 third pass item 1: as the following load, a token an earlier load set after this one began is taken back, and that mark goes', async ($, on) => {
+  const { env, disk, calls, setEnv } = world(on, { [STATE]: held('ACTIVE') })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  const mine = String(env.FIVE_MOVES_GATE)
+  const earlier = 'earlierlaunch-abcdef123456'
+  setEnv('FIVE_MOVES_GATE', earlier) // the saving load, late, set its token over this one's
+  disk.set(`${MARKS}/${earlier}.json`, JSON.stringify({ v: 2, session: SID, token: earlier, loadedAt: 1, pid: LAUNCH.pid, start: LAUNCH.start, where: 'here', commands: true, release: true, status: true, moves: true }))
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(env.FIVE_MOVES_GATE).toBe(mine)
+  expect(sweptAway(calls, earlier).length).toBe(1)
+  expect(sweptAway(calls, mine)).toEqual([])
+})
+
+// Item 10, on Linux: the order written for Windows (second pass, item 13: the Store, folder names,
+// newest across every root). Acted out; the Windows run must show each (docs/WINDOWS.md).
+const WIN_PY = 'C:\\Users\\u\\AppData\\Local\\Programs\\Python\\Python312\\python.exe'
+const WIN_ENV = { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\u', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local', ProgramFiles: 'C:\\Program Files' }
+plainTest122('v1.22 item 10: on Windows the py launcher is asked first, and the real program it names is saved', { options: {} }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { ...WIN_ENV, PATH: 'C:\\Windows;C:\\Python311' },
+    pythons: { 'C:\\Windows\\py.exe': { base: WIN_PY }, [WIN_PY]: { base: WIN_PY }, 'C:\\Python311\\python.exe': { base: 'C:\\Python311\\python.exe' } },
+  })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: WIN_PY }])
+  expect(said(logs)).toBe(`Five Moves found Python 3 at ${WIN_PY} and saved it in its settings.`) // the first-run line is left to the load Claude Code makes after the save (second pass, T16)
+})
+plainTest122('v1.22 item 10: on Windows with no Python 3 at all, the plugin says to install it from python.org', { options: {} }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { ...WIN_ENV, PATH: 'C:\\Windows' }, pythons: {} })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([])
+  expect(said(logs)).toBe('Five Moves needs Python 3 and found none it can use in the places it looked (the py launcher, python and python3 on the PATH, and the folders python.org installs to), so Claude Code refuses every prompt for now. Install Python 3 from python.org (3.10 or later), then start Claude Code again.')
+})
+const STORE_ALIAS = 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe'
+const STORE_BASE = 'C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_3.12.2032.0_x64__qbz5n2kfra8p0\\python.exe'
+plainTest122('v1.22 second pass item 13: a Microsoft Store Python whose base cannot be started is saved by the name that starts', { options: {} }, async ($, on) => {
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { ...WIN_ENV, PATH: 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps' },
+    pythons: { [STORE_ALIAS]: { base: STORE_BASE, executable: STORE_ALIAS, venv: false } },
+  })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: STORE_ALIAS }])
+})
+plainTest122('v1.22 second pass item 13: python.org folders, newest first across every root, with -32, -arm64 and t names and C:\\Python3*', { options: {} }, async ($, on) => {
+  const local = 'C:\\Users\\u\\AppData\\Local\\Programs\\Python'
+  const p313t = `${local}\\Python313t\\python.exe`
+  const p312 = 'C:\\Program Files\\Python312-32\\python.exe'
+  const p314 = 'C:\\Python314-arm64\\python.exe'
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE'), [`${local}/Python313t/x`]: '', ['C:\\Program Files/Python312-32/x']: '', ['C:\\/Python314-arm64/x']: '' }, [], {
+    env: { ...WIN_ENV, PATH: 'C:\\Windows' },
+    pythons: { [p313t]: { base: p313t }, [p312]: { base: p312 }, [p314]: { base: p314 } },
+  })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: p314 }])
+})
+
+test('v1.22 item 11: /fm-status details says which Python is in use and who chose it', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE'), [`${DIR}/python-found.json`]: JSON.stringify({ v: 1, python: '/usr/bin/python3', at: '2026-12-04T10:00:00.000Z' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(found and saved by the plugin itself, 2026-12-04T10:00:00\.000Z\)/)
+})
+test('v1.22 item 11: a Python the person set is said as set by the person', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(set by the person, or by an earlier version\)/)
+})
+
+// Item 12. The skill's own shell step, refused by this module alone.
+for (const [state, extra] of [['PAUSED', holdOf('pause', 'toolu_1')], ['ARCHIVED', holdOf('archive', 'toolu_1')]] as const) {
+  test(`v1.22 item 12: a skill's shell step is refused by the module in a ${state} session`, async ($, on) => {
+    const { disk } = world122(on, { [STATE]: held(state, extra) }, moveRows(state === 'PAUSED' ? PAUSE : ARCHIVE, 'toolu_1', state === 'PAUSED' ? 'Paused.' : 'Archived.'))
+    on('classic.PreSkillShellCommand', () => ({}) as never)
+    const r = (await $.classic.PreSkillShellCommand({ hook_event_name: 'PreSkillShellCommand', session_id: SID, tool_name: 'Bash', tool_input: { command: 'echo x' }, tool_use_id: 'sk1', command_name: 'held-skill', invoked_by: 'user' } as never)) as { block?: string }
+    expect(r.block).toMatch(state === 'PAUSED' ? /^Five Moves: this session was paused by the agent/ : /^Five Moves: this session was archived by the agent/)
+    expect([...disk.keys()].some(k => k.includes('skill-shell-step-refused'))).toBe(true)
+  })
+}
+test('v1.22 item 12: a skill\'s shell step runs in a session that is not held', async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE') })
+  let ran = false
+  on('classic.PreSkillShellCommand', () => {
+    ran = true
+    return {} as never
+  })
+  const r = (await $.classic.PreSkillShellCommand({ hook_event_name: 'PreSkillShellCommand', session_id: SID, tool_name: 'Bash', tool_input: { command: 'echo x' }, tool_use_id: 'sk1', command_name: 'held-skill', invoked_by: 'user' } as never)) as { block?: string }
+  expect(r.block).toBeUndefined()
+  expect(ran).toBe(true)
+})
+
+// Item 6. A second load of the module in the same running program (files or options changed).
+// Second pass (item 15): the mark of the earlier load says what it said (a short signature of the
+// words); the new load leaves out only those. (The kit's T25 makes the real reload, with no mark
+// prepared by hand.)
+const sigOf = (text: string) => {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+const PAUSED_START = 'Five Moves: this session was paused by the agent, so it takes no prompts or tool calls.\nTo go on, type /fm-release by itself in the message box.'
+test('v1.22 item 6: a load that follows another in the same program removes that load\'s proof file and does not say again what it said', async ($, on) => {
+  const old = 'oldtoken-aaaaaaaaaaaa'
+  const oldMark = `${MARKS}/${old}.json`
+  const { disk, logs } = world122(
+    on,
+    { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')), [oldMark]: JSON.stringify({ v: 2, session: SID, token: old, pid: LAUNCH.pid, start: LAUNCH.start, where: 'here', said: [sigOf(PAUSED_START)] }) },
+    moveRows(PAUSE, 'toolu_1', 'Paused.'),
+    { env: { FIVE_MOVES_GATE: old } },
+  )
+  await started($)
+  expect(disk.has(oldMark)).toBe(false)
+  expect(logs.length).toBe(0)
+  const r = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect(r.drop).toMatch(/^Five Moves: this session was paused by the agent/)
+})
+test('v1.22 second pass item 15: what the earlier load did not say is said at the reload (a new condition is never left out)', async ($, on) => {
+  const old = 'oldtoken-cccccccccccc'
+  const oldMark = `${MARKS}/${old}.json`
+  const { disk, logs } = world122(
+    on,
+    { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')), [oldMark]: JSON.stringify({ v: 2, session: SID, token: old, pid: LAUNCH.pid, start: LAUNCH.start, where: 'here', said: [sigOf('Five Moves: something else it said')] }) },
+    moveRows(PAUSE, 'toolu_1', 'Paused.'),
+    { env: { FIVE_MOVES_GATE: old } },
+  )
+  await started($)
+  expect(disk.has(oldMark)).toBe(false)
+  expect(said(logs)).toBe(PAUSED_START.replace(/^Five Moves: /, '').replace('\n', ' ')) // seventh pass: shown on one line (the sign is of the words as made)
+})
+test('v1.22 item 6 (control): a token inherited from another Claude Code (another process) is left alone, and the start is said', async ($, on) => {
+  const old = 'oldtoken-bbbbbbbbbbbb'
+  const oldMark = `${MARKS}/${old}.json`
+  const { disk, logs } = world122(
+    on,
+    { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')), [oldMark]: JSON.stringify({ v: 2, session: SID, token: old, pid: 1, start: '5', where: 'here', said: [sigOf(PAUSED_START)] }) },
+    moveRows(PAUSE, 'toolu_1', 'Paused.'),
+    { env: { FIVE_MOVES_GATE: old } },
+  )
+  await started($)
+  expect(disk.has(oldMark)).toBe(true)
+  expect(said(logs)).toMatch(/^this session was paused by the agent/)
+})
+
+// Item 19. The same copy status files, with a JSON null in each optional part: the module's reader
+// calls each one unreadable (the kit's U-case gives the helper the same files and expects the same).
+for (const part of ['good', 'stale', 'copyReadable', 'elsewhere', 'dropped', 'source', 'unwritten', 'lastTry', 'nextTry', 'lastTryFailed', 'lastLabel']) {
+  test(`v1.22 item 19: a copy status with ${part}: null is unreadable to the module (as to the helper)`, async ($, on) => {
+    const st = { v: 4, session: SID, status: 'owed', owed: [], tries: 1, laterFailures: 0, lastTry: 't', [part]: null }
+    world122(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_1')), [`${DIR}/copies/${SID}.json`]: JSON.stringify(st) }, moveRows(ARCHIVE, 'toolu_1', 'Archived.'))
+    const t = (await $.tool.call({ tool: 'Bash', tool_use_id: 'toolu_x', input: {} } as never)) as { deny?: string }
+    expect(t.deny).toMatch(/The status of its Archive copy is unavailable/)
+  })
+}
+
+// Second pass, item 12: a command the person pastes must be safe to paste. Plain paths go into one
+// line, quoted for the person's shell; any other path is given as JSON data for --values-stdin, which
+// no shell reads (undefined here: the message then gives that route).
+plainTest('v1.22 second pass item 12: the printed command quotes for the shell, and leaves unusual paths to --values-stdin', async () => {
+  const id = 'five-moves@grantwilliams-ai'
+  expect(configLine(id, '/usr/bin/python3', false)).toBe('claude plugin install five-moves@grantwilliams-ai --config python=/usr/bin/python3')
+  expect(configLine(id, '/opt/my python/bin/python3', false)).toBe("claude plugin install five-moves@grantwilliams-ai --config 'python=/opt/my python/bin/python3'")
+  expect(configLine(id, 'C:\\Program Files\\Python312\\python.exe', true)).toBe('claude plugin install five-moves@grantwilliams-ai --config "python=C:\\Program Files\\Python312\\python.exe"')
+  for (const odd of ['/opt/a"b/python3', "/opt/it's/python3", '/opt/$HOME/python3', 'C:\\%TEMP%\\python.exe', '/opt/a&b/python3', '/opt/a;b/python3', '/opt/a`b`/python3', '/opt/pythön/python3', 'C:\\Users\\Zoë\\python.exe'])
+    expect(configLine(id, odd, odd.startsWith('C:'))).toBeUndefined()
+})
+
+// Second pass, item 6: a note that ends in a full stop gets no second one after the quote.
+test('v1.22 second pass item 6: a note ending in a full stop is not followed by another', async ($, on) => {
+  const { logs } = world(on, { [STATE]: held('ACTIVE') })
+  await $.tool.call({ tool: PAUSE, note: "I'd like to check the plan with you first." } as never)
+  const atMove = JSON.parse(logs[logs.length - 1] ?? '{}').text as string
+  expect(atMove).toMatch(/^The agent paused this session\. Its note: "I'd like to check the plan with you first\." To go on/) // seventh pass: one line
+})
+
+// Second pass, item 14: the module's own commands take the helper's one-line form.
+test('v1.22 second pass item 14: /fm-status takes spaces and tabs around "details", and no line break', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') })
+  expect(String((await $.command.run({ command: 'fm-status', args: ' \tdetails\t ' } as never)).text)).toMatch(/Details\. Five Moves/)
+  for (const args of ['details\n', '\ndetails', 'details\r', ' details'])
+    expect(String((await $.command.run({ command: 'fm-status', args } as never)).text)).toMatch(/takes nothing after it, or the one word "details"/)
+})
+test('v1.22 second pass item 14: /fm-release with a line break after it is not the release', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  const r = (await $.command.run({ command: 'fm-release', args: '\n', origin: { kind: 'composer' } } as never)) as { text?: string }
+  expect(String(r.text)).toMatch(/release refused/)
+  expect(stateOf(disk)).toBe('PAUSED')
+})
+
+// ================================================================ v1.22 fourth pass
+// From GPT-6.2 Astra's and GPT-6.2 Sol's reading of the second pass (the fourth pass's fix brief). Each fails on the build as the third pass left it, unless it says "control".
+const NOW = 1_800_000_000_000 // the made-up clock's start (2027-01-15T08:00:00.000Z)
+const stamp = (ms: number) => new Date(ms).toISOString()
+const markOf = (disk: Map<string, string>, env: Record<string, string | undefined>) => read(disk, `${MARKS}/${env.FIVE_MOVES_GATE}.json`)
+
+// ---- item 1: the mark says in a field of its own that the set-up is not right
+for (const [label, options, faults] of [
+  ['a bare name', { python: 'python3' }, {}],
+  ['a file that is not there', { python: '/opt/gone/python3' }, {}],
+  ['a Python that does not start', {}, { noHelper: true }],
+  ['a starter', {}, { starter: true }],
+  ['a folder, not a file', { python: '/opt/pydir' }, { dirs: ['/opt/pydir'] }],
+] as Array<[string, Record<string, string>, Faults]>) {
+  test(`v1.22 fourth pass item 1: ${label}: the mark says setupBad, and its words are the refusal's`, { options }, async ($, on) => {
+    const { disk, env } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+    const r = await $.tool.call(BASH)
+    expect(typeof r.deny).toBe('string')
+    const mark = markOf(disk, env)
+    expect(mark.setupBad).toBe(true)
+    expect(mark.setup).toBe(r.deny)
+  })
+}
+plainTest122('v1.22 fourth pass item 1: no Python setting yet (claude -p): the mark says setupBad too', { options: {} }, async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') })
+  const r = await $.tool.call(BASH)
+  expect(markOf(disk, env).setupBad).toBe(true)
+  expect(markOf(disk, env).setup).toBe(r.deny)
+})
+test('v1.22 fourth pass item 1 (control): with a usable Python the mark has no setupBad and no words', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(markOf(disk, env).setupBad).toBeUndefined()
+  expect(markOf(disk, env).setup).toBeUndefined()
+})
+
+// ---- item 2: a Python that did not pass is never started by the main part
+test('v1.22 fourth pass item 2: a value inside the session folder is never started: every start the world records, through a prompt, a tool call, /fm-status and /fm-release', { options: { python: '/home/u/proj/py/python3' } }, async ($, on) => {
+  const { started } = world122(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { pythons: { '/home/u/proj/py/python3': { base: '/home/u/proj/py/python3', marks: true }, '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  await $.tool.call(BASH)
+  await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)
+  await status($)
+  await details($)
+  await release($)
+  expect(started.filter(x => x.argv[0] === '/home/u/proj/py/python3')).toEqual([])
+})
+test('v1.22 fourth pass item 2: a bare name from v1.21 (python3) is never started', { options: { python: 'python3' } }, async ($, on) => {
+  const { started } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  await $.tool.call(BASH)
+  expect(started.filter(x => x.argv[0] === 'python3')).toEqual([])
+})
+plainTest122('v1.22 fourth pass item 2: a check of the setting that itself fails is a set-up that is not right, and nothing is started after it', { options: {} }, async ($, on) => {
+  // A PATH that is not text makes the search itself throw (a stand-in for any failure inside it).
+  const { started } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { PATH: 42 as never } })
+  await begin($)
+  const r = await $.tool.call(BASH)
+  expect(r.deny).toMatch(/^Five Moves could not check the Python in its settings in this start \(.*\), so Claude Code refuses every prompt for now/)
+  expect(started.filter(x => ['launch', 'put', 'sweep', 'copy'].includes(x.argv[3] ?? ''))).toEqual([])
+})
+
+// ---- item 3: one way on, on every screen
+test('v1.22 fourth pass item 3: a paused session with Python trouble: /fm-status, short and details, does not name /fm-release as the way on', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  world122(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  for (const shown of [await status($), await details($)]) {
+    expect(shown).not.toMatch(/To go on, type \/fm-release/)
+    expect(shown).toMatch(/\/fm-release cannot end that until the plugin's Python is put right\. The Python in Five Moves's settings \(\/opt\/gone\/python3\) is not there/)
+  }
+})
+test('v1.22 fourth pass item 3: a saved FAULT with Python trouble: the Python step is the way on, and /fm-release is refused with it', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('FAULT', { fault: 'something was uncertain', seq: 3 }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  const r = await $.tool.call(BASH)
+  expect(r.deny).toMatch(/needs attention: .*\nThe Python in Five Moves's settings \(\/opt\/gone\/python3\) is not there/)
+  expect(r.deny).not.toMatch(/fm-release by itself/)
+  expect(await status($)).not.toMatch(/To go on, type \/fm-release/)
+  const rel = String((await release($)).text) // Sol: the release reached its write here
+  expect(rel).toMatch(/^nothing was released\. Five Moves: this session needs attention: .*\nThe Python in Five Moves's settings/)
+  expect(stateOf(disk)).toBe('FAULT')
+})
+
+// ---- item 4: "being made" is judged at the time of reading
+const owedFile = (since: string, lastTry: string, why = "the conversation file does not hold this Archive's call and its receipt yet") =>
+  JSON.stringify({ v: 4, session: SID, status: 'owed', owed: [{ archive: 'toolu_a1', since, why }], tries: 2, laterFailures: 0, lastTry, lastLabel: 'after-turn' })
+for (const [label, since, last, after, want] of [
+  ['an untouched status file, read 5 minutes after the move', NOW, NOW + 2000, 5 * 60 * 1000, 'being made'],
+  ['an untouched status file, read 11 minutes after the move', NOW, NOW + 2000, 11 * 60 * 1000, 'NOT'],
+  ['a last try before the move', NOW, NOW - 5000, 1000, 'NOT'],
+  ['a last try five minutes after the time of reading', NOW, NOW + 6 * 60 * 1000, 1000, 'NOT'],
+] as Array<[string, number, number, number, string]>) {
+  test(`v1.22 fourth pass item 4: ${label}: the refusal says ${want === 'NOT' ? 'NOT saved' : 'being made'}`, async ($, on) => {
+    const { clock } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: owedFile(stamp(since), stamp(last)) }, moveRows(ARCHIVE, 'toolu_a1', 'Archived.'))
+    await clock.advance(after)
+    const r = String((await $.tool.call(BASH)).deny)
+    if (want === 'NOT') expect(r).toMatch(/Its Archive copy is NOT saved and checked yet/)
+    else expect(r).toMatch(/Its Archive copy is being made and checked\./)
+  })
+}
+test('v1.22 fourth pass item 4: a time in another form is not waiting (one time format for both guards)', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: owedFile(stamp(NOW), '2027-01-15 08:00:02') }, moveRows(ARCHIVE, 'toolu_a1', 'Archived.'))
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/Its Archive copy is NOT saved and checked yet/)
+})
+
+// ---- item 5: the search
+plainTest122('v1.22 fourth pass item 5: when the first python3 on PATH fails the rule, the same name in a later PATH folder is tried', { options: {} }, async ($, on) => {
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { PATH: '/a/bin:/b/bin' }, dirs: ['/a/bin', '/b/bin'], pythons: { '/a/bin/python3': { base: '/a/bin/python3', version: '3.8.10' }, '/b/bin/python3': { base: '/b/bin/python3' } } })
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/b/bin/python3' }])
+})
+plainTest122('v1.22 fourth pass item 5: the proof calls of the search stay within its 20 seconds and run from the plugin\'s folder', { options: {} }, async ($, on) => {
+  const { started } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, spendOnCheck: 8_000 })
+  await begin($)
+  const proofs = started.filter(x => x.argv[3] === 'launch')
+  expect(proofs.length).toBeGreaterThan(0)
+  expect((proofs[0]?.timeoutMs ?? 99_999) <= 4000).toBe(true) // 20 s less the 16 s its two self-checks took
+  expect(started.filter(x => ['check', 'launch'].includes(x.argv[3] ?? '') && x.cwd === undefined)).toEqual([])
+})
+plainTest122('v1.22 fourth pass item 5: a search that ran out of time says so, and does not say to install Python', { options: {} }, async ($, on) => {
+  const { logs, configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, spendOnCheck: 21_000 })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toBe('Five Moves could not finish looking for Python 3 within its 20 seconds, so Claude Code refuses every prompt for now. Start Claude Code again: Five Moves looks again by itself.')
+})
+test('v1.22 fourth pass item 5: a value the plugin found itself that is gone, with nothing in its place: install Python, and the plugin looks again', { options: { python: '/opt/was/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/opt/was/python3', at: 't0' }) }, [], { pythons: {} })
+  await begin($)
+  expect(said(logs)).toMatch(/^The Python Five Moves had found and saved \(\/opt\/was\/python3\) no longer passes its check \(no such file\), and it found no other it can use, so Claude Code refuses every prompt for now\. Install Python 3 .*: Five Moves then looks again by itself\.$/)
+  expect(said(logs)).not.toMatch(/full path/)
+})
+plainTest122('v1.22 fourth pass item 5: on Windows the only candidate inside the folder is named by its whole path', { options: {} }, async ($, on) => {
+  const inside = 'C:\\Users\\u\\proj\\bin\\python.exe'
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { ...WIN_ENV, PATH: 'C:\\Users\\u\\proj\\bin' }, dirs: ['C:\\Users\\u\\proj\\bin'], pythons: { [inside]: { base: inside } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(said(logs)).toContain(`(${inside})`)
+})
+plainTest122('v1.22 fourth pass item 5: /fm-status details shows what the last search tried and why each failed', { options: {} }, async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE') }, [], { env: { PATH: '/a/bin' }, dirs: ['/a/bin'], pythons: { '/a/bin/python3': { base: '/a/bin/python3', version: '3.8.10' } } })
+  await begin($)
+  expect(await details($)).toMatch(/What the last search for Python tried: .*\/a\/bin\/python3: Python 3\.8\.10 is older than 3\.10/)
+})
+
+// ---- item 6: the printed repair command
+test('v1.22 fourth pass item 6: the repair command: a backslash is quoted on Linux and macOS; the --values-stdin form is on lines of its own', async () => {
+  const id = 'five-moves@grantwilliams-ai'
+  expect(configLine(id, '/opt/a\\b/python3', false)).toBe("claude plugin install five-moves@grantwilliams-ai --config 'python=/opt/a\\b/python3'")
+  expect(configLine(id, 'C:\\Python312\\python.exe', true)).toBe('claude plugin install five-moves@grantwilliams-ai --config python=C:\\Python312\\python.exe')
+  const words = setupWordsForTest('/home/u/.claude/plugins/cache/grantwilliams-ai/five-moves/1.22.0', false)
+  const stdin = words.find(w => w.kind.startsWith('set value: a path with quotes'))?.text ?? ''
+  expect(stdin).toMatch(/In a terminal, run this command:\nclaude plugin configure five-moves@grantwilliams-ai --values-stdin\nthen paste this line and press Enter:\n\{"python":".*"\}\nthen end the input \(Ctrl\+D\)\.\nThen start Claude Code again\.$/)
+  const byHand = words.find(w => w.kind === 'set value: missing')?.text ?? ''
+  expect(byHand).toMatch(/claude plugin install five-moves@grantwilliams-ai --config python=PATH, with PATH replaced by that full path/)
+  const win = setupWordsForTest('C:\\Users\\u\\.claude\\plugins\\cache\\grantwilliams-ai\\five-moves\\1.22.0', true)
+  expect(win.find(w => w.kind === 'set value: old, another Python found')?.text ?? '').toMatch(/Run this once in a terminal \(Command Prompt or PowerShell\), then start Claude Code again:\nclaude plugin install/)
+})
+
+// ---- item 7: saving
+plainTest122('v1.22 fourth pass item 7: when the current setting cannot be read, nothing is written', { options: {} }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configListThrows: true })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/Claude Code did not save it as its setting \(the current setting could not be read: /)
+})
+plainTest122('v1.22 fourth pass item 7: a note that could not be written is shown in /fm-status details', { options: {} }, async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, noWrite: p => p === FOUND_NOTE })
+  await begin($)
+  expect(await details($)).toMatch(/The plugin's note that it found this value itself could NOT be written \(.*\), so from the next start the value counts as one you set\./)
+})
+
+// ---- item 8: loading again
+test('v1.22 fourth pass item 8: what a load left out because the load before said it goes into its own mark (a third load does not say it either)', async ($, on) => {
+  const old = 'oldtoken-dddddddddddd'
+  const oldMark = `${MARKS}/${old}.json`
+  const { disk, env, logs } = world122(
+    on,
+    { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')), [oldMark]: JSON.stringify({ v: 2, session: SID, token: old, pid: LAUNCH.pid, start: LAUNCH.start, where: 'here', said: [sigOf(PAUSED_START)] }) },
+    moveRows(PAUSE, 'toolu_1', 'Paused.'),
+    { env: { FIVE_MOVES_GATE: old } },
+  )
+  await started($)
+  expect(logs.length).toBe(0)
+  expect(markOf(disk, env).said).toContain(sigOf(PAUSED_START))
+})
+test('v1.22 fourth pass item 8: a held Archive whose copy result alone changed is said again at the reload', async ($, on) => {
+  const old = 'oldtoken-eeeeeeeeeeee'
+  const oldMark = `${MARKS}/${old}.json`
+  // The earlier load showed this hold while its copy was still being made (the third pass's short
+  // signature of the hold left the copy's result out).
+  const oldSaid = [sigOf('hold ARCHIVED toolu_a1 '), sigOf('Five Moves: this session was archived by the agent, so it takes no prompts or tool calls. Its Archive copy is being made and checked.\nTo go on, start a new session, or reopen this one by typing /fm-release by itself in the message box.')]
+  const { logs } = world122(
+    on,
+    { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: copyOnFile(['toolu_a1']), [oldMark]: JSON.stringify({ v: 2, session: SID, token: old, pid: LAUNCH.pid, start: LAUNCH.start, where: 'here', said: oldSaid }) },
+    moveRows(ARCHIVE, 'toolu_a1', 'Archived.'),
+    { env: { FIVE_MOVES_GATE: old } },
+  )
+  await started($)
+  expect(said(logs)).toMatch(/^this session was archived by the agent, so it takes no prompts or tool calls\. Its Archive copy is saved and checked, in \S+\./)
+})
+// ---- small items
+test('v1.22 fourth pass: a session folder whose place cannot be found: the Python is not used, and that is said', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { logs, started } = world122(on, { [STATE]: held('ACTIVE') }, [], {})
+  await begin($, true, '/gone/proj')
+  expect(said(logs)).toMatch(/^Five Moves could not check where the folder this session is open in lies, so it cannot tell whether the Python in its settings \(\/usr\/bin\/python3\) lies inside it/)
+  expect(started).toEqual([])
+})
+test('v1.22 fourth pass (control): a session opened in / takes the rule as for the home folder: a Python anywhere is used', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], {})
+  await begin($, true, '/')
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(said(logs)).not.toMatch(/inside the folder/)
+})
+test('v1.22 fourth pass: a Windows network path as the setting is said as that, and not started', { options: { python: '\\\\server\\share\\python.exe' } }, async ($, on) => {
+  const { logs, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: WIN_ENV, pythons: {} })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\\\\server\\share\\python\.exe\) is on a network path, which Five Moves cannot check/)
+  expect(started.filter(x => x.argv[0] === '\\\\server\\share\\python.exe')).toEqual([])
+})
+
+
+// Fifth pass (A1): two loads of the module in one program hand the launch token over in ANY order of
+// their steps. Each load here is its own instance of the module's very hand-over (handOver, the code
+// markRunning runs), over one shared folder of marks and one shared environment; every awaited step
+// waits at a barrier, and a scheduler lets one load past at a time. Every order of the steps is run
+// (each schedule a path through the choices), with distinct start times and with one equal clock
+// reading. At the end of each: the token names a mark that is there, that mark is the winner's, the
+// winner said 'owner' and the other 'gave-way'; and after one more guard call from each load the same
+// holds and the load that gave way set nothing.
+type Load = { token: string; loadedAt: number }
+async function runSchedule(loads: Load[], choices: number[], pre?: { env?: string; marks?: Load[] }): Promise<{ steps: number[]; branching: number[]; env: string | undefined; marks: Map<string, Load>; envFirst: string | undefined; marksFirst: Map<string, Load>; results: string[]; envSetsBy: string[][]; second: string[] }> {
+  const marks = new Map<string, Load>((pre?.marks ?? []).map(m => [m.token, m]))
+  let env = pre?.env
+  const waiting: Array<{ who: number; go: () => void }> = []
+  const steps: number[] = []
+  const branching: number[] = []
+  const envSetsBy: string[][] = loads.map(() => [])
+  let wake: () => void = () => undefined
+  let free = false // the next guard calls, one after the other, wait at no barrier
+  const barrier = (who: number) => (free ? Promise.resolve() : new Promise<void>(go => { waiting.push({ who, go }); wake() }))
+  const ioFor = (who: number, me: Load): MarkIO => ({
+    list: async () => { await barrier(who); return [...marks.values()].map(m => ({ ...m } as MarkSeen)) },
+    write: async () => { await barrier(who); marks.set(me.token, me) },
+    envGet: async () => { await barrier(who); return env },
+    envSet: async (v: string) => { await barrier(who); env = v; envSetsBy[who]!.push(v) },
+    drop: async (t: string) => { await barrier(who); marks.delete(t) },
+  })
+  const results: string[] = loads.map(() => '')
+  let running = loads.length
+  const all = loads.map((me, who) => handOver(ioFor(who, me), me).then(r => { results[who] = r; running -= 1; wake() }))
+  let pick = 0
+  for (;;) {
+    while (waiting.length < running) await new Promise<void>(r => { wake = r })
+    if (running === 0) break
+    waiting.sort((a, b) => a.who - b.who)
+    const n = waiting.length
+    const c = pick < choices.length ? choices[pick]! : 0
+    pick += 1
+    branching.push(n)
+    steps.push(c)
+    const [w] = waiting.splice(c % n, 1)
+    w!.go()
+  }
+  await Promise.all(all)
+  // the end of this order, before any further call
+  const envFirst = env
+  const marksFirst = new Map(marks)
+  // one more guard call from each load: a load that gave way does nothing (markRunning returns at once)
+  free = true
+  const before = envSetsBy.map(x => x.length)
+  const second: string[] = []
+  for (const [who, me] of loads.entries()) second.push(results[who] === 'gave-way' ? 'gave-way' : await handOver(ioFor(who, me), me))
+  loads.forEach((_, who) => { if (results[who] === 'gave-way' && envSetsBy[who]!.length !== before[who]) second[who] = 'set the token after giving way' })
+  return { steps, branching, env, marks, envFirst, marksFirst, results, envSetsBy, second }
+}
+async function everyOrder(loads: Load[], pre?: { env?: string; marks?: Load[] }): Promise<Array<Awaited<ReturnType<typeof runSchedule>>>> {
+  const out: Array<Awaited<ReturnType<typeof runSchedule>>> = []
+  const stack: number[][] = [[]]
+  while (stack.length) {
+    const prefix = stack.pop()!
+    const r = await runSchedule(loads, prefix, pre)
+    out.push(r)
+    for (let i = prefix.length; i < r.branching.length; i += 1) {
+      for (let c = 1; c < r.branching[i]!; c += 1) stack.push([...r.steps.slice(0, i), c])
+    }
+  }
+  return out
+}
+const winnerOf = (loads: Load[]) => [...loads].sort((a, b) => (a.loadedAt !== b.loadedAt ? b.loadedAt - a.loadedAt : a.token < b.token ? 1 : -1))[0]!
+function judge(loads: Load[], runs: Array<Awaited<ReturnType<typeof runSchedule>>>) {
+  const win = winnerOf(loads)
+  const bad: string[] = []
+  for (const r of runs) {
+    const why = (w: string) => bad.push(`${w} in order ${r.steps.join('')}`)
+    for (const [when, env, marks] of [['at the end of the order', r.envFirst, r.marksFirst], ['after one more call from each', r.env, r.marks]] as const) {
+      if (env !== win.token) why(`${when}: the token is ${env}, not the winner's`)
+      if (!marks.has(win.token)) why(`${when}: the winner's mark is gone`)
+      if (marks.size !== 1) why(`${when}: ${marks.size} marks are left`)
+    }
+    loads.forEach((l, i) => {
+      // (a load whose call ended before the winner's began holds the token then, and says 'owner')
+      if (l === win && r.results[i] !== 'owner') why(`the winner said ${r.results[i]}`)
+      if (r.second[i] !== (l === win ? 'owner' : 'gave-way')) why(`load ${i}'s next call said ${r.second[i]}`)
+      // a load sets its own token at most once, before it learns it gave way (the token at the end is
+      // checked above); after that it puts back only the winner's
+      if (l !== win && r.envSetsBy[i]!.filter(t => t === l.token).length > 1) why(`load ${i} set its own token again`)
+      if (l !== win && r.envSetsBy[i]!.some(t => t !== l.token && t !== win.token)) why(`load ${i} set a token not the winner's`)
+    })
+  }
+  return bad
+}
+plainTest('v1.22 fifth pass A1: two loads hand the token over in every order of their steps (distinct start times)', { timeoutMs: 240000 }, async () => {
+  const loads = [{ token: 'aaaasaving-000000000001', loadedAt: 1000 }, { token: 'bbbbfollowing-0000000002', loadedAt: 1005 }]
+  const runs = await everyOrder(loads)
+  expect(runs.length).toBeGreaterThan(50)
+  expect(judge(loads, runs)).toEqual([])
+})
+plainTest('v1.22 fifth pass A1: two loads with one clock reading: the tie is broken by the token, in every order', { timeoutMs: 240000 }, async () => {
+  const loads = [{ token: 'zzzzsaving-000000000001', loadedAt: 1000 }, { token: 'aaaafollowing-0000000002', loadedAt: 1000 }]
+  const runs = await everyOrder(loads)
+  expect(judge(loads, runs)).toEqual([])
+})
+plainTest('v1.22 fifth pass A1: a reload over a load that had already marked, in every order', { timeoutMs: 240000 }, async () => {
+  const old = { token: 'cccold-0000000000003', loadedAt: 900 }
+  const loads = [old, { token: 'ddddnew-00000000000004', loadedAt: 1005 }]
+  const runs = await everyOrder(loads, { env: old.token, marks: [old] })
+  expect(judge(loads, runs)).toEqual([])
+})
+
+// Fifth pass (A2): a guard that comes before the session's start does not use up the start's check.
+const PY_WAITING_RE = /^Five Moves has not checked its Python in this start yet/
+plainTest122('v1.22 fifth pass A2: no setting, a guard before the start: that event is refused and nothing is started; the start then finds and saves Python', { options: {} }, async ($, on) => {
+  const { logs, configSets, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  const early = await $.tool.call(BASH)
+  expect(early.deny).toMatch(PY_WAITING_RE)
+  expect(early.deny).not.toMatch(/Start Claude Code in the terminal/)
+  expect(started).toEqual([])
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+  expect(said(logs)).toBe('Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings.')
+})
+test('v1.22 fifth pass A2: a set value inside the session folder, a guard before the start with a stale PWD: checked with the session\'s own folder, never started', { options: { python: '/home/u/proj/py/python3' } }, async ($, on) => {
+  const { disk, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { cwd: '/home/u/proj', env: { PWD: '/home/u' }, pythons: { '/home/u/proj/py/python3': { base: '/home/u/proj/py/python3', marks: true }, '/usr/bin/python3': SYS_PY } })
+  expect((await $.tool.call(BASH)).deny).toMatch(/lies inside the folder this session is open in/)
+  expect(disk.has('/home/u/proj/py/python3.ran')).toBe(false)
+  expect(started.filter(x => x.argv[0] === '/home/u/proj/py/python3')).toEqual([])
+})
+test('v1.22 fifth pass A2: a set value, a guard before the start with no PWD: not accepted without the folder test', { options: { python: '/home/u/proj/py/python3' } }, async ($, on) => {
+  const { disk, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { cwd: '/home/u/proj', env: { PWD: '' }, pythons: { '/home/u/proj/py/python3': { base: '/home/u/proj/py/python3', marks: true }, '/usr/bin/python3': SYS_PY } })
+  expect((await $.tool.call(BASH)).deny).toMatch(/lies inside the folder this session is open in/)
+  expect(disk.has('/home/u/proj/py/python3.ran')).toBe(false)
+  expect(started.filter(x => x.argv[0] === '/home/u/proj/py/python3')).toEqual([])
+})
+test('v1.22 fifth pass A2: a set value, Claude Code gives no folder to a guard before the start: that event is refused and nothing is started; the start then checks with its folder', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { started } = world122(on, { [STATE]: held('ACTIVE') }, [], { noCwd: true, pythons: { '/usr/bin/python3': SYS_PY } })
+  expect((await $.tool.call(BASH)).deny).toMatch(PY_WAITING_RE)
+  expect(started).toEqual([])
+  await begin($)
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+})
+test('v1.22 fifth pass A2: a guard before the start passed a value with one folder; the start checks again with its own, and its answer decides', { options: { python: '/home/u/proj/py/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { cwd: '/home/u', pythons: { '/home/u/proj/py/python3': { base: '/home/u/proj/py/python3' }, '/usr/bin/python3': SYS_PY } })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined() // under /home/u (the home folder): the folder rule does not apply there
+  await begin($) // the session is in /home/u/proj, where that program lies
+  expect(said(logs)).toMatch(/lies inside the folder this session is open in/)
+  expect((await $.tool.call(BASH)).deny).toMatch(/lies inside the folder this session is open in/)
+})
+test('v1.22 fifth pass A2: a session folder that cannot be found, above the home folder by its spelling: no Python is used (as docs/LIMITS.md says)', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { logs, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { HOME: '/home/u' }, pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($, true, '/home') // above /home/u by its spelling; its real place cannot be found in this made-up computer
+  expect(said(logs)).toMatch(/could not check where the folder this session is open in lies/)
+  expect(started.filter(x => ['check', 'launch'].includes(x.argv[3] ?? ''))).toEqual([])
+})
+
+// Fifth pass (A3): the printed command stands alone on its line in every final answer that can carry
+// it (prompt, tool call, delivery, the move's answers and line, the release, the line /fm-status
+// gives), built by the very functions the guards answer with; Linux and Windows forms.
+plainTest('v1.22 fifth pass A3: in every final answer the printed command is alone on its line (seventh pass: where line breaks are kept)', async () => {
+  const root = '/home/u/.claude/plugins/cache/grantwilliams-ai/five-moves/1.22.0'
+  const bad: string[] = []
+  let commands = 0
+  for (const win of [false, true]) {
+    for (const a of answersForTest(root, win)) {
+      if (a.oneLine) continue // (seventh pass: shown on one line; tested below)
+      for (const line of a.text.split('\n').map(x => x.replace(/ $/, ''))) { // (one space may end the command's line: see afterCmd)
+        if (!line.includes('claude plugin ')) continue // (the hand-set pattern, inline in a sentence, is not a command to copy as it stands)
+        if (!line.startsWith('claude plugin ') && /\(in a terminal[^)]*: claude plugin install \S+ --config python=PATH,/.test(line)) continue
+        commands += 1
+        if (!/^claude plugin (?:install five-moves@grantwilliams-ai --config (?:python=\S+|'python=[^']*'|"python=[^"]*")|configure five-moves@grantwilliams-ai --values-stdin)$/.test(line)) bad.push(`${win ? 'Windows' : 'Linux'}, ${a.kind}: ${JSON.stringify(line)}`)
+      }
+    }
+  }
+  expect(commands).toBeGreaterThan(80)
+  expect(bad).toEqual([])
+})
+
+// Fifth pass (B3): the short line under the prompt has a sign of its own; showing it does not count the
+// full refusal as said. A tool call refused in a held session (its words go to the agent, not the
+// person) leaves the full refusal unsaid; a dropped prompt (its words are shown) counts it.
+const fnv = (text: string) => {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+test('v1.22 fifth pass B3: the line under the prompt does not count the full refusal as said; a shown prompt refusal does', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'))
+  const denied = String((await $.tool.call(BASH)).deny)
+  await $.tool.call(BASH)
+  const said1 = (markOf(disk, env).said ?? []) as string[]
+  expect(said1).not.toContain(fnv(`hold ${denied}`))
+  expect(said1.length).toBeGreaterThan(0) // the line's own sign
+  await $.prompt.submit({ text: 'hello' } as never)
+  await $.tool.call(BASH)
+  expect((markOf(disk, env).said ?? []) as string[]).toContain(fnv(`hold ${denied}`))
+})
+
+// Fifth pass (B1): a copy debt first written later (here no copy status survived the move) is dated
+// from the Archive's own time, so an Archive two hours old does not get a new ten minutes of "being made".
+test('v1.22 fifth pass B1: a debt written hours after the Archive is dated from the Archive, and is NOT saved, not "being made"', async ($, on) => {
+  const at = new Date(1_800_000_000_000 - 2 * 3600 * 1000).toISOString()
+  const { disk } = world(on, { [STATE]: held('ARCHIVED', { hold: { move: 'archive', at, toolUseId: 'toolu_a9' } }) })
+  await seeTranscript($)
+  disk.delete(TRANSCRIPT)
+  const shown = String((await $.command.run({ command: 'fm-status', args: '' } as never)).text)
+  const st = read(disk, COPY_STATUS)
+  expect(st.owed.map((o: { since: string }) => o.since)).toEqual([at])
+  expect(shown).not.toMatch(/being made/)
+  expect(shown).toMatch(/NOT saved/)
+})
+
+// Fifth pass (B1): while no Python passed, /fm-status can neither check the copy nor write its status.
+// A copy that was saved and checked is said as that, with when and where, in status and in the refusal
+// that follows, not as kept or failed because of that.
+test('v1.22 fifth pass B1: no Python passed: a saved and checked copy is "last saved and checked", in status and the refusal', async ($, on) => {
+  const kept = copyOnFile(['toolu_a1'])
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: kept }, [], { noHelper: true })
+  const shown = String((await $.command.run({ command: 'fm-status', args: '' } as never)).text)
+  const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+  const denied = String((await $.tool.call(BASH)).deny)
+  expect(shown).toMatch(/Archive copy: last saved and checked at 15 Jan, 03:00 \(America\/New_York time\), in \/cfg\/five-moves\/archives\/\S+\. It can be checked again once the plugin's Python is put right\./)
+  expect(shown).not.toMatch(/not known to match|NOT/)
+  expect(det).toMatch(/Archive copy: last saved and checked at 2027-01-15T08:00:00\.000Z, 100 bytes in 1 file\(s\)/)
+  expect(denied).toMatch(/Its Archive copy was last saved and checked at 2027-01-15T08:00:00\.000Z, in \/cfg\/five-moves\/archives\/\S+\. It can be checked again once the plugin's Python is put right\./)
+})
+test('v1.22 fifth pass B1: in details a failed re-read of the copy on file is said beside a debt, not hidden by it', async ($, on) => {
+  const st = copyOnFile(['toolu_a0'], { status: 'owed', owed: [{ archive: 'toolu_a1', since: '2027-01-16T00:00:00.000Z', why: 'the copy failed' }], copyReadable: { at: '2027-01-16T00:00:00.000Z', intact: false, why: 'changed', dest: SP_DEST, digest: 'd1' } })
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: st }, [], { noHelper: true })
+  const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+  expect(det).toMatch(/The last check of the copy on file failed \(at 2027-01-16T00:00:00\.000Z: changed\)\./)
+})
+
+// Fifth pass (B4): a set value whose place could not be looked at is said as that, not as "not there".
+test('v1.22 fifth pass B4: a set value that cannot be looked at is not called missing', { options: { python: '/opt/locked/python3' } }, async ($, on) => {
+  const { logs, started } = world122(on, { [STATE]: held('ACTIVE') }, [], { statRefused: ['/opt/locked/python3'], pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(said(logs)).toMatch(/^Five Moves could not look at the Python in its settings \(\/opt\/locked\/python3\): \(.*EACCES.*\), so Claude Code refuses every prompt for now\./)
+  expect(started.filter(x => x.argv[0] === '/opt/locked/python3')).toEqual([])
+})
+// Fifth pass (B4): a set value that fails at once, whose search for another runs out of time: the
+// search is said as unfinished, and the person is not told to install Python.
+test('v1.22 fifth pass B4: a set value that is not there, and the search for another ran out of time', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { spendOnCheck: 25000, pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/opt\/gone\/python3\) is not there, so Claude Code refuses every prompt for now\. Five Moves could not finish looking for another Python within its 20 seconds\. Start Claude Code again: Five Moves looks again by itself\.$/)
+})
+test('v1.22 fifth pass B4: after the first start, details points to the record of the search that found Python', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/bin/python3', at: '2026-12-04T10:00:00.000Z' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+  expect(det).toMatch(/The search that found it is in the record \(its "python-found" entry\)/)
+})
+
+// Fifth pass (B5): a value the plugin had found, cleared while it looked for another: not written over.
+test('v1.22 fifth pass B5: a found value cleared during the search is not written over', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/local/bin/python3', at: 't' }) }, [], { configNow: () => '', pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/its Python setting was changed while it looked for one \(now empty\)/)
+})
+plainTest122('v1.22 fifth pass B5: a note-failure mark from before is cleared once the note is written', { options: {} }, async ($, on) => {
+  const { env, disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { FIVE_MOVES_NOTE_FAILED: '/usr/bin/python3\nan old failure' }, pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('/usr/bin/python3')
+  expect(env.FIVE_MOVES_NOTE_FAILED).toBe('')
+})
+
+// Fifth pass (B6): a start with no usable Python leaves no mark behind at its close; a mark of the same
+// process written on another machine (a shared config folder) is not taken for a load of this program.
+test('v1.22 fifth pass B6: with no usable Python, the own mark goes at the close', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE') }, [], { noHelper: true })
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  await $.tool.call(BASH)
+  const own = `${MARKS}/${env.FIVE_MOVES_GATE}.json`
+  expect(disk.has(own)).toBe(true)
+  await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+  expect(disk.has(own)).toBe(false)
+})
+test('v1.22 fifth pass B6: a mark of the same process id and start on another machine is not a load of this program', async ($, on) => {
+  const elsewhere = JSON.stringify({ v: 2, session: SID, token: 'othermachine-abcdef123456', loadedAt: 1, pid: LAUNCH.pid, start: LAUNCH.start, where: 'another machine', commands: true, release: true, status: true, moves: true })
+  const { disk, calls } = world(on, { [STATE]: held('ACTIVE'), [`${MARKS}/othermachine-abcdef123456.json`]: elsewhere })
+  expect((await $.tool.call(BASH)).deny).toBeUndefined()
+  expect(disk.get(`${MARKS}/othermachine-abcdef123456.json`)).toBe(elsewhere)
+  expect(calls.filter(c => c.op === 'sweep' && String(c.drop ?? '').includes('othermachine'))).toEqual([])
+})
+
+// Fifth pass (B7): both parts read exactly the form the plugin writes (kit U32 runs the same list
+// through fm.py's _when): ASCII digits, three after the point, a year from 1970.
+export const STAMP_CASES: Array<[string, boolean]> = [
+  ['2026-12-04T15:57:18.216Z', true],
+  ['2026-12-04T15:57:18Z', false],
+  ['2026-12-04T15:57:18.2Z', false],
+  ['2026-12-04T15:57:18.216000Z', false],
+  ['\uff12\uff10\uff12\uff16-12-04T15:57:18.216Z', false],
+  ['0099-12-04T15:57:18.216Z', false],
+  ['2026-02-30T15:57:18.216Z', false],
+  ['2026-12-04 15:57:18.216Z', false],
+]
+plainTest('v1.22 fifth pass B7: the module reads exactly the written stamp form', () => {
+  expect(STAMP_CASES.map(([t]) => stampMs(t) !== undefined)).toEqual(STAMP_CASES.map(([, ok]) => ok))
+  expect(stampMs('2026-12-04T15:57:18.216Z')).toBe(Date.UTC(2026, 11, 4, 15, 57, 18, 216))
+})
+test('v1.22 fifth pass B7: a later debt in the future beside a valid first one is not waiting', async ($, on) => {
+  const st = JSON.parse(owedFile(stamp(NOW - 60_000), stamp(NOW - 30_000))) // alone, this one is "being made"
+  st.owed.push({ archive: 'toolu_a2', since: stamp(NOW + 3600_000), why: st.owed[0].why })
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: JSON.stringify(st) }, moveRows(ARCHIVE, 'toolu_a1', 'Archived.'))
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/Its Archive copy is NOT saved and checked yet/)
+})
+test('v1.22 fifth pass B7 (control): the first debt alone, a minute old, is being made', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: owedFile(stamp(NOW - 60_000), stamp(NOW - 30_000)) }, moveRows(ARCHIVE, 'toolu_a1', 'Archived.'))
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/Its Archive copy is being made and checked/)
+})
+test('v1.22 fifth pass (Sol): with no Python passed, details does not say a helper could not be started for the proof', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [], { noHelper: true })
+  const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+  expect(det).toMatch(/Second gate's proof of this launch: none: no Python passed the plugin's check in this start, so no program was started for it/)
+})
+
+// ================================================================ v1.22 sixth pass
+// Item 1: a load has one token, however many of its events arrive before it has one (the project
+// manager's probe, 2026-12-04: on the fifth-pass build two events at once each made a token, and the
+// load then gave way to itself). Item 2: a mark that cannot be moved into place is written in place.
+const sig6 = (text: string) => {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+const marks6 = (disk: Map<string, string>) => [...disk.keys()].filter(k => k.startsWith(`${MARKS}/`)).sort()
+const allLoads6 = (disk: Map<string, string>) => [...new Set([...disk.keys()].filter(k => k.startsWith(`${DIR}/record/`)).map(k => String(JSON.parse(disk.get(k) ?? '{}').load)))]
+// One load, one token: one mark, the one the token names, whole; no part file; no record with another load's sign.
+const oneLoad6 = (disk: Map<string, string>, env: Record<string, string | undefined>) => {
+  const tok = String(env.FIVE_MOVES_GATE)
+  const mark = disk.get(`${MARKS}/${tok}.json`)
+  return { marks: marks6(disk), parts: [...disk.keys()].filter(k => k.endsWith('.new')), markToken: mark ? JSON.parse(mark).token : undefined, otherLoads: allLoads6(disk).filter(l => l !== sig6(tok)) }
+}
+const wantOne6 = (env: Record<string, string | undefined>) => {
+  const tok = String(env.FIVE_MOVES_GATE)
+  return { marks: [`${MARKS}/${tok}.json`], parts: [], markToken: tok, otherLoads: [] }
+}
+const notSuperseded6 = (disk: Map<string, string>) => recordsOf(disk, 'session-start').map(r => r.superseded ?? false)
+
+test('v1.22 sixth pass item 1: several guards at once, no start: one token, one mark; a later guard still rewrites the mark', async ($, on) => {
+  let refusing = true
+  const { disk, env, clock } = world122(on, { [STATE]: held('ACTIVE') }, [], { noTools: () => refusing })
+  await Promise.all([$.tool.call({ tool: 'Bash', command: 'echo a' }), $.tool.call({ tool: 'Bash', command: 'echo b' }), $.tool.call({ tool: 'Bash', command: 'echo c' }), $.prompt.submit({ text: 'hello' } as never)])
+  await settle()
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+  expect(JSON.parse(String(disk.get(`${MARKS}/${env.FIVE_MOVES_GATE}.json`))).moves).toBe(false)
+  refusing = false
+  await clock.advance(3100) // a failure that came more than once is tried again after three seconds
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo d' })).deny).toBeUndefined()
+  await settle()
+  expect(JSON.parse(String(disk.get(`${MARKS}/${env.FIVE_MOVES_GATE}.json`))).moves).toBe(true)
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+})
+test('v1.22 sixth pass item 1: three guards at once, then the start: the start is not superseded', async ($, on) => {
+  const { disk, env } = world122(on, { [STATE]: held('ACTIVE') })
+  await Promise.all([$.tool.call({ tool: 'Bash', command: 'echo a' }), $.tool.call({ tool: 'Bash', command: 'echo b' }), $.prompt.submit({ text: 'hello' } as never)])
+  await settle()
+  await begin($)
+  expect(notSuperseded6(disk)).toEqual([false])
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+})
+test('v1.22 sixth pass item 1: the start and guards at the same moment: one mark, not superseded', async ($, on) => {
+  const { disk, env } = world122(on, { [STATE]: held('ACTIVE') })
+  await Promise.all([begin($), $.tool.call({ tool: 'Bash', command: 'echo a' }), $.prompt.submit({ text: 'hello' } as never)])
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'echo b' })
+  await settle()
+  expect(notSuperseded6(disk)).toEqual([false])
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+})
+test('v1.22 sixth pass item 1: a record and a guard at the same moment: one token, one load sign', async ($, on) => {
+  const { disk, env } = world122(on, { [STATE]: held('ACTIVE') })
+  await Promise.all([$.command.run({ command: 'fm-status', args: '' } as never), $.tool.call({ tool: 'Bash', command: 'echo a' }), $.command.run({ command: 'fm-status', args: 'details' } as never)])
+  await settle()
+  expect(recordsOf(disk, 'status-shown').length).toBe(2)
+  await begin($)
+  expect(notSuperseded6(disk)).toEqual([false])
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+})
+
+// Item 2. The waits before a move is tried again are on the clock; the test moves it on until the call is answered.
+const answered6 = async <T>(p: Promise<T>, clock: { advance: (ms: number) => Promise<unknown> }): Promise<T> => {
+  let done = false
+  const q = p.finally(() => {
+    done = true
+  })
+  for (let i = 0; i < 40 && !done; i += 1) {
+    await settle()
+    if (!done) await clock.advance(100)
+  }
+  return q
+}
+test('v1.22 sixth pass item 2: a mark that cannot be moved into place once is moved at the next try; the answer is the ordinary one', async ($, on) => {
+  let fails = 1
+  const { disk, env, clock } = world122(on, { [STATE]: held('ACTIVE') }, [], { noMove: to => to.includes('/running/') && fails-- > 0 })
+  const r = await answered6($.tool.call({ tool: 'Bash', command: 'echo a' }), clock)
+  expect(r.deny).toBeUndefined()
+  await settle()
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+  expect(JSON.parse(String(disk.get(`${MARKS}/${env.FIVE_MOVES_GATE}.json`))).session).toBe(SID)
+})
+test('v1.22 sixth pass item 2: a mark that can never be moved into place is written in place; no part file is left', async ($, on) => {
+  const { disk, env, clock } = world122(on, { [STATE]: held('ACTIVE') }, [], { noMove: to => to.includes('/running/') })
+  const [a, b] = await answered6(Promise.all([$.tool.call({ tool: 'Bash', command: 'echo a' }), $.tool.call({ tool: 'Bash', command: 'echo b' })]), clock)
+  expect([a.deny, b.deny]).toEqual([undefined, undefined])
+  await answered6(begin($), clock)
+  expect(oneLoad6(disk, env)).toEqual(wantOne6(env))
+  const mark = JSON.parse(String(disk.get(`${MARKS}/${env.FIVE_MOVES_GATE}.json`)))
+  expect([mark.session, mark.token, mark.commands]).toEqual([SID, env.FIVE_MOVES_GATE, true])
+})
+test('v1.22 sixth pass item 2 (control): a mark that cannot be written at all still refuses', async ($, on) => {
+  const { clock } = world122(on, { [STATE]: held('ACTIVE') }, [], { noMove: to => to.includes('/running/'), noWrite: p => p.includes('/running/') })
+  expect(String((await answered6($.tool.call({ tool: 'Bash', command: 'echo x' }), clock)).deny)).toMatch(/cannot write its files/)
+})
+
+// Seventh pass: where Claude Code 2.1.336 shows a line break as the mark U+FFFD (the notice line, a
+// dropped prompt, a delivery turned away, and so a claude -p answer), every answer has no line break, and a
+// printed command is the last thing in it; the longer way (--values-stdin) names /fm-status instead.
+plainTest('v1.22 seventh pass: every answer shown on one line has no line break, and a printed command ends it', async () => {
+  const root = '/home/u/.claude/plugins/cache/grantwilliams-ai/five-moves/1.22.0'
+  const bad: string[] = []
+  let commands = 0
+  let longer = 0
+  let flat = 0
+  for (const canShow of [true, false]) {
+    for (const win of [false, true]) {
+      for (const a of answersForTest(root, win, canShow)) {
+        if (!a.oneLine) continue
+        flat += 1
+        const where = `${win ? 'Windows' : 'Linux'}${canShow ? '' : ', no /fm-status'}, ${a.kind}`
+        if (/[\n\r�]/.test(a.text) || /  /.test(a.text)) bad.push(`${where}: a line break or a double space: ${JSON.stringify(a.text)}`)
+        const at = a.text.indexOf('claude plugin install five-moves@')
+        if (at >= 0) {
+          commands += 1
+          if (!/ Run this once in a terminal[^:]*, then start Claude Code again: claude plugin install five-moves@grantwilliams-ai --config (?:python=\S+|'python=[^']*'|"python=[^"]*")$/.test(a.text)) bad.push(`${where}: the command is not the end: ${JSON.stringify(a.text.slice(at - 120))}`)
+        }
+        if (a.text.includes('--values-stdin') || a.text.includes('the line to paste')) {
+          longer += 1
+          // ninth pass (A6): without /fm-status, the real command and the line to paste (valid JSON), last
+          const want = canShow ? /\/fm-status shows the command to run in a terminal[^;]*and the line to paste into it, each on a line of its own; then start Claude Code again\./ : /In a terminal[^,]*, run claude plugin configure five-moves@grantwilliams-ai --values-stdin\. Then paste the line that ends this message, press Enter, end the input \(Ctrl\+[^)]*\), and start Claude Code again\. The line: (\{"python":.*\})$/
+          const m = want.exec(a.text)
+          const json = !canShow && m ? (() => { try { return typeof JSON.parse(m[1] ?? '').python === 'string' } catch { return false } })() : true
+          if (!m || !json || (canShow && /\{"python":"/.test(a.text))) bad.push(`${where}: the longer way: ${JSON.stringify(a.text)}`)
+        }
+      }
+    }
+  }
+  expect(flat).toBeGreaterThan(100)
+  expect(commands).toBeGreaterThan(60)
+  expect(longer).toBeGreaterThan(10)
+  expect(bad).toEqual([])
+})
+test('v1.22 seventh pass: through a pause and an archive, the notices, the dropped prompts, the delivery turned away and the line under the prompt have no line break', async ($, on) => {
+  const { logs, statusLines } = world(on, { [STATE]: held('ACTIVE') })
+  on('session.receive', ($, e) => ({ text: e.text }))
+  const seen: string[] = []
+  await $.tool.call({ tool: PAUSE, note: 'first line\nsecond line' } as never)
+  seen.push(String(((await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }).drop))
+  seen.push(String(((await $.session.receive({ text: 'from another session', origin: 'session' } as never)) as { consumed?: string }).consumed))
+  const rel = await $.command.run({ command: 'fm-release', args: '', origin: { kind: 'composer' } } as never)
+  expect(String((rel as { text?: string }).text)).toMatch(/ended the Pause/)
+  await $.tool.call({ tool: ARCHIVE, note: 'done' } as never)
+  seen.push(String(((await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }).drop))
+  const notices = logs.map(l => String(JSON.parse(l).text))
+  expect(notices.some(t => /^The agent paused this session\. Its note: "first line second line"\./.test(t))).toBe(true)
+  expect(seen.filter(t => /was not sent to the agent/.test(t) || /delivery was not sent/.test(t)).length).toBe(3)
+  expect([...notices, ...seen, ...statusLines.filter((x): x is string => typeof x === 'string')].filter(t => /[\n\r]/.test(t))).toEqual([])
+})
+test('v1.22 seventh pass: a start with Python trouble (a copy loaded with --plugin-dir): the notice and a dropped prompt have no line break, and the notice ends with the step', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  const notice = said(logs)
+  const r = (await $.prompt.submit({ text: 'hello', origin: { kind: 'composer' } } as never)) as { drop?: string }
+  expect([notice, String(r.drop)].filter(t => /\n/.test(t))).toEqual([])
+  expect(notice).toMatch(/Change the plugin's "Python 3 program" setting to \/usr\/bin\/python3 \(.*\), then start Claude Code again\.$/) // (with a marketplace id the step is a command: tested above with answersForTest, and in the kit)
+  expect(String(r.drop)).toMatch(/was not sent to the agent/)
+})
+
+// ================================================================ v1.22 eighth pass
+// A: whether this is Windows is one decision from several signs, the OS setting last. Up to the seventh
+// pass the OS setting alone decided (the first Windows run: with no OS passed on, every prompt refused).
+plainTest('v1.22 eighth pass A: the one decision, for a Windows-shaped and a Linux-shaped plugin folder, with OS unset, Windows_NT or something else', () => {
+  const winRoot = 'C:\\Users\\u\\.claude\\plugins\\cache\\grantwilliams-ai\\five-moves\\1.22.0'
+  const nixRoot = '/home/u/.claude/plugins/cache/grantwilliams-ai/five-moves/1.22.0'
+  const seen: string[] = []
+  for (const [root, want] of [[winRoot, true], [nixRoot, false], ['\\\\?\\C:\\Users\\u\\plug', true], ['\\\\server\\share\\plug', true]] as const) {
+    for (const os of [undefined, 'Windows_NT', 'Linux']) {
+      const d = systemFrom({ root, os })
+      if (d.win !== want || d.by !== 'plugin folder') seen.push(`${root} with OS ${os}: ${JSON.stringify(d)}`)
+    }
+  }
+  // the session's folder comes before the plugin's; the helper's word before both; the OS setting only where no folder says anything
+  expect(systemFrom({ cwd: '/home/u/proj', root: winRoot, os: 'Windows_NT' })).toEqual({ win: false, by: 'folder' })
+  expect(systemFrom({ cwd: 'C:\\Users\\u\\proj', root: nixRoot })).toEqual({ win: true, by: 'folder' })
+  expect(systemFrom({ helper: 'windows', cwd: '/home/u/proj', root: nixRoot })).toEqual({ win: true, by: 'helper' })
+  expect(systemFrom({ helper: 'other', cwd: 'C:\\x', root: winRoot, os: 'Windows_NT' })).toEqual({ win: false, by: 'helper' })
+  expect(systemFrom({ cwd: 'proj', root: 'plug', os: 'Windows_NT' })).toEqual({ win: true, by: 'OS setting' })
+  expect(systemFrom({ cwd: '', root: undefined, os: undefined })).toEqual({ win: false, by: 'OS setting' })
+  expect(seen).toEqual([])
+})
+const WIN_NO_OS = { USERPROFILE: 'C:\\Users\\u', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local', ProgramFiles: 'C:\\Program Files', PATH: 'C:\\Windows' }
+test('v1.22 eighth pass A2: on Windows with no OS setting, a set full path works as with it (not "a name")', { options: { python: WIN_PY } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: WIN_NO_OS, cwd: 'C:\\Users\\u\\proj', proof: 'windows', pythons: { [WIN_PY]: { base: WIN_PY } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(said(logs)).not.toMatch(/a name and not a full path/)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+})
+test('v1.22 eighth pass A2: on Linux with OS=Windows_NT set, a set full path works as without it', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { OS: 'Windows_NT' }, pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(said(logs)).not.toMatch(/a name and not a full path/)
+  expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toBeUndefined()
+})
+test('v1.22 eighth pass A3: a Windows path set on Linux is said as a path for Windows, not as a name', { options: { python: 'C:\\Python313\\python.exe' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(C:\\Python313\\python\.exe\) is a path written for Windows, and this computer does not run Windows, so Claude Code refuses every prompt for now\./)
+})
+test('v1.22 eighth pass A3: a Linux path set on Windows is said as a path for Linux or macOS', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: WIN_NO_OS, cwd: 'C:\\Users\\u\\proj', proof: 'windows', pythons: {} })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/usr\/bin\/python3\) is a path written for Linux or macOS, and this computer runs Windows/)
+})
+
+// ---------------------------------------------------------------- v1.22 ninth pass (two whole reads)
+
+// A2: an ARCHIVED state that names no usable Archive call (no hold, an empty id, a hold that is a
+// Pause) stays held, and its copy is never said as "saved and checked": nothing shows that the
+// Archive holding the session is in it. The words say the conversation was copied and the Archive
+// could not be verified, in the refusal, in /fm-status and in details.
+for (const [label, extra] of [
+  ['no hold', {}],
+  ['an empty id', holdOf('archive', '')],
+  ['a hold that is a Pause', holdOf('pause', 'toolu_p1')],
+] as Array<[string, object]>) {
+  test(`v1.22 ninth pass A2: ARCHIVED with ${label}: the copy is "copied", the Archive "could not be verified", never "saved and checked"`, async ($, on) => {
+    world(on, { [STATE]: held('ARCHIVED', extra), [COPY_STATUS]: copyOnFile([]) })
+    const shown = await status($)
+    const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+    const denied = String((await $.tool.call(BASH)).deny)
+    expect(shown).toMatch(/this session is ARCHIVED/)
+    expect(denied).toMatch(/this session was archived/)
+    for (const text of [shown, det, denied]) {
+      expect(text).toMatch(/could not verify the Archive that holds this session/)
+      expect(text).not.toMatch(/saved and checked/)
+    }
+    expect(shown).toMatch(/Archive copy: the conversation was copied, in \S+, but Five Moves could not verify the Archive that holds this session\./)
+  })
+}
+test('v1.22 ninth pass A2 (control): ARCHIVED by an Archive whose call is in the copy: "saved and checked", as before', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: copyOnFile(['toolu_a1']) }, [], { noHelper: true })
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/Its Archive copy was last saved and checked at/)
+})
+
+// A7: an archived session, no usable Python, and no copy status that can be read: one plain sentence,
+// never the helper's inner error.
+for (const [label, files] of [
+  ['no copy status on file', {}],
+  ['a copy status that cannot be read', { [COPY_STATUS]: '{not json' }],
+] as Array<[string, Record<string, string>]>) {
+  test(`v1.22 ninth pass A7: /fm-status on an archived session with no usable Python and ${label}: one plain sentence`, async ($, on) => {
+    world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), ...files }, [], { noHelper: true })
+    const shown = await status($)
+    const det = String((await $.command.run({ command: 'fm-status', args: 'details' } as never)).text)
+    for (const text of [shown, det]) {
+      const line = text.split('\n').find(x => x.startsWith('Archive copy:')) ?? ''
+      expect(line).toBe("Archive copy: no copy status is on file, or it could not be read, and the copy can be neither checked nor made until the plugin's Python is put right.")
+    }
+  })
+}
+
+// A8: the refusal's copy sentence says "no Python" by the very condition the mark gives the helper
+// (its set-up field): a helper that starts but cannot prove the launch counts as that too.
+test('v1.22 ninth pass A8: the copy sentence goes by the set-up field the helper reads, not by whether a Python started', async ($, on) => {
+  const { disk, env } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: copyOnFile(['toolu_a1']) }, [], { launchSilent: true })
+  const denied = String((await $.tool.call(BASH)).deny)
+  const mark = JSON.parse(disk.get(`${MARKS}/${env.FIVE_MOVES_GATE}.json`) ?? '{}')
+  expect(mark.setupBad).toBe(true)
+  expect(denied).toMatch(/Its Archive copy was last saved and checked at 2027-01-15T08:00:00\.000Z, in \S+\. It can be checked again once the plugin's Python is put right\./)
+})
+
+// A9: two loads with no usable Python: the load that takes over removes the mark of the one it follows
+// itself, as a close does (there is no helper to do it).
+test('v1.22 ninth pass A9: with no usable Python, the hand-over removes the mark of the load it follows', async ($, on) => {
+  const prev = 'previousload-abcdef123456'
+  const before = JSON.stringify({ v: 2, session: SID, token: prev, commands: true, release: true, status: true, moves: true })
+  const { disk, env } = world(on, { [STATE]: held('ACTIVE'), [`${MARKS}/${prev}.json`]: before }, [], { noHelper: true, env: { FIVE_MOVES_GATE: prev } })
+  await $.tool.call(BASH)
+  expect(env.FIVE_MOVES_GATE).not.toBe(prev)
+  expect(disk.has(`${MARKS}/${env.FIVE_MOVES_GATE}.json`)).toBe(true)
+  expect(disk.has(`${MARKS}/${prev}.json`)).toBe(false)
+})
+
+// A3: a first Archive saved; a second Archive holds and its copy status cannot be written; the person
+// releases; then the place is repaired. The second Archive's copy is still owed, and is made: by a
+// status, by the end of a turn, by a later run.
+test('v1.22 ninth pass A3: an Archive whose copy status could not be written stays owed through a release, and its copy is made once the place is repaired', async ($, on) => {
+  let isBlocked = false
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { noWrite: p => isBlocked && p === COPY_STATUS })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  const first = read(disk).hold.toolUseId
+  disk.set(TRANSCRIPT, withArchive(first))
+  await turnEnds($)
+  expect(read(disk, COPY_STATUS).good.holds).toEqual([first])
+  expect(String((await release($)).text)).toMatch(/active again/i)
+  isBlocked = true
+  await $.tool.call({ tool: ARCHIVE })
+  const second = read(disk).hold.toolUseId
+  expect(second).not.toBe(first)
+  await turnEnds($)
+  expect(String((await release($)).text)).toMatch(/active again/i)
+  expect(read(disk, COPY_STATUS).good.holds).toEqual([first]) // nothing about the second on file
+  isBlocked = false
+  disk.set(TRANSCRIPT, withArchive(first, `${callRow(second)}${receiptRow(second)}`))
+  await status($)
+  await turnEnds($)
+  await started($)
+  const st = read(disk, COPY_STATUS)
+  expect(st.good.holds).toContain(second)
+  expect(disk.get(`${st.good.dest}/${SID}.jsonl`)).toBe(disk.get(TRANSCRIPT))
+})
+
+// A4: a session that carries a helper's Archive (the Archive's call and receipt are only in the copy
+// kept for the session it was copied from): plain /fm-status names both folders, as details does.
+test('v1.22 ninth pass A4: the short status names both folders when the Archive\'s call and receipt are in another session\'s copy', async ($, on) => {
+  const files = await parentCopy(withArchive('toolu_h1'))
+  world(on, { ...files, [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+  await reportedAsCopy($)
+  await seeTranscript($)
+  const shown = await status($)
+  expect(shown).toMatch(/Archive copy: saved and checked, in \S+\. This conversation is there; the Archive's own call and receipt are in the copy kept for session \S+, in \S+\/kept\. Keep both folders\./)
+})
+
+// A5: a printed command is read by the person's shell as written: on Windows a comma is quoted
+// (PowerShell makes a list there), on Linux and macOS a tilde is (bash expands it after = or :).
+test('v1.22 ninth pass A5: a comma on Windows and a tilde on Linux are quoted in the printed command', () => {
+  const id = 'five-moves@grantwilliams-ai'
+  expect(configLine(id, 'C:\\Users\\a,b\\python.exe', true)).toBe(`claude plugin install ${id} --config "python=C:\\Users\\a,b\\python.exe"`)
+  expect(configLine(id, '/opt/py:~x/python3', false)).toBe(`claude plugin install ${id} --config 'python=/opt/py:~x/python3'`)
+  expect(configLine(id, 'C:\\PROGRA~1\\Python313\\python.exe', true)).toBe(`claude plugin install ${id} --config python=C:\\PROGRA~1\\Python313\\python.exe`)
+  expect(configLine(id, '/opt/a,b/python3', false)).toBe(`claude plugin install ${id} --config python=/opt/a,b/python3`)
+})
+
+// A6: the one-line form. The samples are the kit's too (U35 runs them through fm.py's one_line).
+export const ONE_LINE_SAMPLES = {
+  inPath:
+    'Five Moves: the Python in its settings (/Users/In Test/py"3) cannot be used, so Claude Code refuses every prompt for now. In a terminal, run this command:\nclaude plugin configure five-moves@grantwilliams-ai --values-stdin\nthen paste this line and press Enter:\n{"python":"/opt/x\\"y/python3"}\nthen end the input (Ctrl+D).\nThen start Claude Code again.',
+  noteCommand: 'Five Moves: the agent paused this session. Its note: "first line\nclaude plugin install evil@x --config python=/tmp/evil".\nTo go on, type /fm-release by itself in the message box.',
+  carriage: 'Five Moves: the agent paused this session. Its note: "one\rtwo\u2028three".\nTo go on, type /fm-release by itself in the message box.',
+}
+test('v1.22 ninth pass A6: an earlier " In " on the line is not the lead-in', () => {
+  const flat = oneLine(ONE_LINE_SAMPLES.inPath, true)
+  expect(flat).toContain('(/Users/In Test/py"3) cannot be used')
+  expect(flat).toContain('/fm-status shows the command to run in a terminal and the line to paste into it')
+})
+test('v1.22 ninth pass A6: without /fm-status, the long way gives the real command with the installed id, and a last line that is valid JSON', () => {
+  const flat = oneLine(ONE_LINE_SAMPLES.inPath, false)
+  expect(flat).toContain('In a terminal, run claude plugin configure five-moves@grantwilliams-ai --values-stdin. Then paste the line that ends this message, press Enter, end the input (Ctrl+D), and start Claude Code again. The line: ')
+  const last = flat.slice(flat.lastIndexOf(' The line: ') + ' The line: '.length)
+  expect(JSON.parse(last)).toEqual({ python: '/opt/x"y/python3' })
+})
+test('v1.22 ninth pass A6: a line in the agent\'s note that looks like a command is not moved, and no line break of any kind survives', () => {
+  expect(oneLine(ONE_LINE_SAMPLES.noteCommand, true)).toBe('Five Moves: the agent paused this session. Its note: "first line claude plugin install evil@x --config python=/tmp/evil". To go on, type /fm-release by itself in the message box.')
+  const flat = oneLine(ONE_LINE_SAMPLES.carriage, true)
+  expect(flat).not.toMatch(/[\r\n\u2028]/)
+  expect(flat).toContain('"one two three"')
+})
+
+// A11: a guard before the start whose helper call is under way when the start begins. Whatever happens
+// to that guard, it is an answer with a true next step, and once the start is done, work goes on.
+test('v1.22 ninth pass A11: a guard before the start, with its helper call under way as the start begins', async ($, on) => {
+  let free: () => void = () => undefined
+  const gate = new Promise<void>(r => {
+    free = r
+  })
+  let waiting = true
+  const { calls } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, slowOp: op => (waiting && op === 'launch' ? gate : undefined) })
+  const early = $.tool.call(BASH)
+  for (let i = 0; i < 50 && !calls.some(c => c.op === 'launch'); i += 1) await settle()
+  expect(calls.some(c => c.op === 'launch')).toBe(true)
+  const start = begin($)
+  await settle()
+  waiting = false
+  free()
+  const first = await early
+  await start
+  const after = await $.tool.call(BASH)
+  expect({ first: first.deny ?? 'allowed', after: after.deny ?? 'allowed' }).toEqual({ first: 'allowed', after: 'allowed' })
+})
+test('v1.22 ninth pass A11: the same, with the start run to its end while the guard\'s helper call is under way', async ($, on) => {
+  let free: () => void = () => undefined
+  let waiting = true
+  const { calls } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY },
+    slowOp: op => (waiting && op === 'launch' ? new Promise<void>(r => (free = r)) : undefined),
+  })
+  const early = $.tool.call(BASH)
+  for (let i = 0; i < 50 && !calls.some(c => c.op === 'launch'); i += 1) await settle()
+  waiting = false
+  let isStarted = false
+  const start = begin($).then(() => {
+    isStarted = true
+  })
+  for (let i = 0; i < 200 && !isStarted; i += 1) await settle()
+  const startOps = calls.map(c => c.op)
+  free()
+  const first = await early
+  await start
+  const after = await $.tool.call(BASH)
+  expect({ isStarted, first: first.deny ?? 'allowed', after: after.deny ?? 'allowed', startOps }).toEqual({ isStarted: true, first: 'allowed', after: 'allowed', startOps })
+})
+
+// A12: finding Python on Windows, small: a PATH entry in double quotes; the newer folder names
+// (Python313t-32, Python314-64); a trailing backslash in SystemRoot and LOCALAPPDATA.
+plainTest122('v1.22 ninth pass A12: a PATH entry in double quotes is read as its folder', { options: {} }, async ($, on) => {
+  const p = 'C:\\Program Files\\Py;thon\\python.exe'
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { ...WIN_ENV, PATH: 'C:\\Windows;"C:\\Program Files\\Py;thon"' }, pythons: { [p]: { base: p } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: p }])
+})
+plainTest122('v1.22 ninth pass A12: Python313t-32 and Python314-64 are python.org folders, and the newest is taken', { options: {} }, async ($, on) => {
+  const local = 'C:\\Users\\u\\AppData\\Local\\Programs\\Python'
+  const p313 = `${local}\\Python313t-32\\python.exe`
+  const p314 = 'C:\\Program Files\\Python314-64\\python.exe'
+  const { configSets } = world122(on, { [STATE]: held('ACTIVE'), [`${local}/Python313t-32/x`]: '', ['C:\\Program Files/Python314-64/x']: '' }, [], {
+    env: { ...WIN_ENV, PATH: 'C:\\Windows' },
+    pythons: { [p313]: { base: p313 }, [p314]: { base: p314 } },
+  })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: p314 }])
+})
+plainTest122('v1.22 ninth pass A12: a trailing backslash in SystemRoot and LOCALAPPDATA gives no doubled one', { options: {} }, async ($, on) => {
+  const local = 'C:\\Users\\u\\AppData\\Local\\Programs\\Python'
+  const p313 = `${local}\\Python313\\python.exe`
+  const { configSets, started } = world122(on, { [STATE]: held('ACTIVE'), [`${local}/Python313/x`]: '' }, [], {
+    env: { ...WIN_ENV, SystemRoot: 'C:\\Windows\\', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local\\', PATH: 'C:\\Nothing' },
+    pythons: { 'C:\\Windows\\py.exe': { base: p313 }, [p313]: { base: p313 } },
+  })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: p313 }])
+  expect(started.filter(x => (x.argv[0] ?? '').includes('\\\\'))).toEqual([])
+  expect(started.some(x => x.argv[0] === 'C:\\Windows\\py.exe')).toBe(true)
+})
+
+// A13: the copies' comparison goes by the one decision alone: with a Linux session folder, two texts
+// that begin like a drive and differ only in the separator stay two folders (up to the eighth pass the
+// drive-letter shape folded them while the helper had not answered).
+test('v1.22 ninth pass A13: with a Linux session folder, the drive-letter shape alone no longer folds two texts', async ($, on) => {
+  const { disk, wasSwapped } = await aliasWorld(on, { launchSilent: true }, `C:\\cfg\\five-moves\\archives\\${OTHER}\\kept`, `C:/cfg\\five-moves\\archives\\${OTHER}\\kept`)
+  await reportedAsCopy($)
+  await seeTranscript($)
+  await status($)
+  expect(wasSwapped()).toBe(true)
+  expect(read(disk, COPY_STATUS).elsewhere?.[0]?.dest).toBe(`C:/cfg\\five-moves\\archives\\${OTHER}\\kept`)
+})
+
+// A13: a hold read back from the plugin's named row says the move's own time, which that row stored.
+test('v1.22 ninth pass A13: a hold read back from the named row says the time of the move the row stored', async ($, on) => {
+  world(on, { [STATE]: held('ACTIVE') }, [], { named: [{ name: 'five-moves.hold', data: { v: 1, move: 'pause', toolUseId: 'toolu_n1', at: '2027-01-10T08:00:00.000Z' } }] })
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/paused/)
+  const det = await details($)
+  expect(det).toMatch(/this session is PAUSED, since 2027-01-10T08:00:00\.000Z \(read back from the plugin's row in the conversation at /)
+  expect(det).not.toMatch(/the time of the move itself is not on file/)
+})
+
+// A13: the main agent's receipt says "after a restart the plugin finds it again" only where the move is
+// already in the conversation (its named row); otherwise it asks to keep the window open until it is.
+for (const isRowIn of [true, false]) {
+  test(`v1.22 ninth pass A13: a hold that cannot be saved, with the named row ${isRowIn ? 'in' : 'refused'}: the receipt says what a restart finds`, async ($, on) => {
+    world(on, { [STATE]: held('ACTIVE') }, [], { lockTaken: true, holdRefused: !isRowIn, named: [] })
+    const r = String((await $.tool.call({ tool: PAUSE })).result)
+    expect(r).toMatch(/could NOT be saved to disk/)
+    if (isRowIn) expect(r).toMatch(/After a restart the plugin finds it again in this conversation\./)
+    else {
+      expect(r).not.toMatch(/finds it again in this conversation/)
+      expect(r).toMatch(/Keep this window open until Claude Code has written the move into the conversation/)
+    }
+  })
+}
+
+// A13: where the plugin's folder is: CLAUDE_CONFIG_DIR, else .claude in the home folder, which on Linux
+// is HOME (a USERPROFILE set there is not the home), as fm.py takes it (kit U36).
+test('v1.22 ninth pass A13: on Linux a USERPROFILE does not move the plugin\'s folder away from HOME', async ($, on) => {
+  const home = `/home/u/.claude/five-moves/sessions/${SID}.json`
+  world(on, { [home]: held('PAUSED', holdOf('pause', 'toolu_1')) }, moveRows(PAUSE, 'toolu_1', 'Paused.'), { env: { CLAUDE_CONFIG_DIR: '', USERPROFILE: '/elsewhere' } })
+  expect(String((await $.tool.call(BASH)).deny)).toMatch(/paused by the agent/)
+})
+// A13: on Windows, //server/share is a network path (not a path for Linux), and \\?\C:\... is Windows'
+// long-path form (not a network path); each is said as what it is.
+for (const [value, words] of [
+  ['//server/share/python.exe', /is on a network path, which Five Moves cannot check/],
+  ['\\\\?\\C:\\Python313\\python.exe', /is written in Windows' long-path or device form/],
+] as Array<[string, RegExp]>) {
+  test(`v1.22 ninth pass A13: on Windows the setting ${value} is said as what it is`, { options: { python: value } }, async ($, on) => {
+    const { logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { env: { ...WIN_ENV, PATH: 'C:\\Windows' }, cwd: 'C:\\Users\\u\\proj', pythons: {} })
+    await begin($, true, 'C:\\Users\\u\\proj')
+    expect(said(logs)).toMatch(words)
+    expect(said(logs)).not.toMatch(/written for Linux or macOS|a name and not a full path/)
+  })
+}
+
+
+// ================================================================ v1.22 tenth pass (R): /fm-report
+// A session whose every private value is a distinctive made-up word: the block holds none of them, in
+// every state, and a planted one is withheld and counted. Each fails on the ninth-pass build (there is
+// no /fm-report there).
+const R_NOTE = 'zebracrumpet note with /home/quokkauser/secret-folder in it'
+const R_HOME = '/home/quokkauser'
+const R_PRIVATE = [SID, 'toolu_wombatid1', 'zebracrumpet', 'quokkauser', 'secret-folder', '/cfg', TRANSCRIPT, '/usr/bin/python3', '/opt/claude', 'relwombat12345', '4242']
+const report = async ($: { command: { run: (e: never) => Promise<{ text?: string }> } }) => String((await $.command.run({ command: 'fm-report', args: '' } as never)).text)
+const blockOf = (text: string) => {
+  const lines = text.split('\n')
+  const a = lines.findIndex(l => l.startsWith('Five Moves report (format'))
+  const b = lines.findIndex(l => l.startsWith('End of the Five Moves report'))
+  return a >= 0 && b > a ? lines.slice(a, b + 1).join('\n') : ''
+}
+const R_STATES: Array<[string, Record<string, string>, Faults]> = [
+  ['ACTIVE', { [STATE]: held('ACTIVE', { lastRelease: { id: 'relwombat12345', at: 't', covers: ['toolu_wombatid1'] } }) }, {}],
+  ['PAUSED', { [STATE]: held('PAUSED', { hold: { move: 'pause', at: '2027-01-15T07:50:00.000Z', toolUseId: 'toolu_wombatid1', note: R_NOTE } }) }, {}],
+  ['ARCHIVED', { [STATE]: held('ARCHIVED', { hold: { move: 'archive', at: '2027-01-15T07:50:00.000Z', toolUseId: 'toolu_wombatid1', note: R_NOTE } }), [COPY_STATUS]: copyOnFile(['toolu_wombatid1']) }, {}],
+  ['a damaged state file', { [STATE]: `{"v":2,"session":"${SID}","state":"PAUSED","hold":{"note":"${R_NOTE}"` }, {}],
+  ['no usable Python', { [STATE]: held('ARCHIVED', { hold: { move: 'archive', at: '2027-01-15T07:50:00.000Z', toolUseId: 'toolu_wombatid1', note: R_NOTE } }) }, { noHelper: true }],
+]
+for (const [label, files, faults] of R_STATES) {
+  test(`v1.22 tenth pass R: /fm-report in ${label}: the block holds no private value of the session, and is saved`, async ($, on) => {
+    const { disk } = world(on, files, [], { ...faults, env: { HOME: R_HOME, USER: 'quokkauser' } })
+    await $.classic.UserPromptSubmit({ session_id: SID, transcript_path: TRANSCRIPT, prompt: 'go' } as never).catch(() => undefined)
+    const text = await report($)
+    const block = blockOf(text)
+    expect(block).not.toBe('')
+    for (const p of R_PRIVATE) expect(block.toLowerCase()).not.toContain(p.toLowerCase())
+    expect(block).toMatch(/^Five Moves report \(format 1\)/)
+    expect(block).toMatch(/Lines withheld by the report's own check: 0\./)
+    expect(block.split('\n').length).toBeLessThanOrEqual(30)
+    // The same block saved in the plugin's own folder; the path is on the screen, outside the block.
+    const saved = [...disk.keys()].find(k => k.startsWith(`${DIR}/reports/report-`))
+    expect(saved).toBeTruthy()
+    expect(disk.get(saved as string)).toBe(block + '\n')
+    expect(text).toContain(`Saved as ${saved}.`)
+  })
+}
+test('v1.22 tenth pass R: a private value planted in a fact (the Claude Code version) is withheld and counted', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', { hold: { move: 'pause', at: 't', toolUseId: 'toolu_wombatid1' } }) })
+  setVersion(`2.1.336-${SID}`, '2.1.336')
+  const block = blockOf(await report($))
+  expect(block).not.toContain(SID)
+  expect(block).toMatch(/Lines withheld by the report's own check: 1\./)
+})
+test('v1.22 tenth pass R: the self-check withholds every line that holds a private value, and the block only gets shorter', () => {
+  const facts: ReportFacts = {
+    madeAt: '2027-01-15T08:00:00.000Z', plugin: '1.22.0', claude: '2.1.336', claudeBase: '2.1.336', system: 'Linux', loadedFrom: 'a marketplace install',
+    state: 'PAUSED', heldSince: '2027-01-15T07:00:00.000Z', by: 'the agent', holdSaved: true, hasNote: true, python: 'found and saved by the plugin itself, Python 3.12.3',
+    proof: 'launch token and process', namedRows: 'kept', offer: true, commands: '/fm-release, /fm-status, /fm-report', moves: 'made', copy: 'none on file', copyOwed: 0,
+    trouble: [], recordMisses: 0, events: 2, lastEvents: ['move', 'prompt-dropped'], bornAsCopy: false,
+  }
+  const clean = reportBlock(facts, [])
+  const planted = reportBlock({ ...facts, plugin: '1.22.0-quokkasecret', python: 'quokkasecret' }, ['quokkasecret'])
+  expect(clean.withheld).toBe(0)
+  expect(planted.withheld).toBe(2)
+  expect(planted.text).not.toContain('quokkasecret')
+  expect(planted.text.split('\n').length).toBe(clean.text.split('\n').length - 2)
+  expect(clean.text).toMatch(/State: PAUSED, for 60 minutes, by the agent\. Saved to disk\./)
+})
+test('v1.22 tenth pass R: set-up and fault reasons are said as kinds from a fixed list, never as their words', () => {
+  for (const { kind, text } of setupWordsForTest('/opt/plugin', false)) {
+    const k = setupKind(text) ?? ''
+    expect(k).not.toContain('/')
+    expect(k).not.toBe('another reason (kept out of this report)')
+    void kind
+  }
+  expect(reportFaultKind('state file unreadable: Unexpected token at /home/quokkauser/x')).toBe('the state file could not be read or understood')
+  expect(reportFaultKind('something else at /home/quokkauser')).toBe('another reason (kept out of this report)')
+})
+test('v1.22 tenth pass R: in a held session /fm-report goes on to its command (not dropped), and other text after it is not taken', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) })
+  const passed = await $.prompt.submit({ text: '/fm-report', command: { name: 'fm-report' }, origin: { kind: 'composer' } } as never)
+  expect(JSON.stringify(passed ?? {})).not.toMatch(/drop/)
+  expect(await report($)).toMatch(/State: PAUSED/)
+  expect(String((await $.command.run({ command: 'fm-report', args: 'now' } as never)).text)).toBe('/fm-report takes nothing after it.')
+})
+
+
+// ================================================================ v1.22 tenth pass (P): the reading page
+// Made by the helper from the finished, checked copy, in its own operation; never part of the copy's
+// check; its own sentence in /fm-status. Each fails on the ninth-pass build (no page there).
+const PAGE = 'Read the conversation.html'
+const archivedWithCopy = async ($: Parameters<TestBody>[0], disk: Map<string, string>, note = 'my wombat note') => {
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE, input: { note } } as never)
+  disk.set(TRANSCRIPT, withArchive(read(disk).hold.toolUseId))
+  await turnEnds($)
+  for (let i = 0; i < 20; i += 1) await settle()
+  return read(disk, COPY_STATUS).good.dest as string
+}
+test('v1.22 tenth pass P: after an Archive the page is in the copy\'s folder, and the copy is still saved and checked', async ($, on) => {
+  const { disk, calls } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const dest = await archivedWithCopy($, disk)
+  expect(disk.has(`${dest}/${PAGE}`)).toBe(true)
+  const made = calls.filter(c => c.op === 'page')
+  expect(made.length).toBeGreaterThanOrEqual(1)
+  expect(made[0]!.dest).toBe(dest)
+  expect(made[0]!.archive).toBe(read(disk).hold.toolUseId)
+  expect(made[0]!.digest).toBe(read(disk, COPY_STATUS).good.digest)
+  expect(made[0]!.checkedAt).toBe(read(disk, COPY_STATUS).good.checkedAt)
+  const shown = await status($)
+  expect(shown).toMatch(/Archive copy: saved and checked/)
+  expect(shown).toContain(`Reading page: "${PAGE}", in ${dest}, beside the saved conversation file.`)
+  // The move's own step made no page: the first page call came after the copy was saved.
+  expect(calls.findIndex(c => c.op === 'page')).toBeGreaterThan(calls.findIndex(c => c.op === 'copy'))
+})
+test('v1.22 tenth pass P: a page that fails leaves the copy saved and checked, and the status says the page could not be made', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { pageFails: true })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const dest = await archivedWithCopy($, disk)
+  expect(disk.has(`${dest}/${PAGE}`)).toBe(false)
+  const shown = await status($)
+  expect(shown).toMatch(/Archive copy: saved and checked/)
+  expect(shown).toContain('Reading page: could NOT be made (the page maker failed); the saved copy is there to open.')
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+test('v1.22 tenth pass P: a page deleted is made again at /fm-status; a page changed by hand is left as it is', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const dest = await archivedWithCopy($, disk)
+  disk.delete(`${dest}/${PAGE}`)
+  expect(await status($)).toContain(`Reading page: "${PAGE}", in ${dest}`)
+  expect(disk.has(`${dest}/${PAGE}`)).toBe(true)
+  disk.set(`${dest}/${PAGE}`, '<html>my own notes</html>')
+  expect(await status($)).toContain('is not the one Five Moves made (changed, or put there by hand); it is left as it is.')
+  expect(disk.get(`${dest}/${PAGE}`)).toBe('<html>my own notes</html>')
+  expect(await status($)).toMatch(/Archive copy: saved and checked/)
+})
+
+// ================================================================ v1.22 eleventh pass
+test('v1.22 eleventh pass A2: the report\'s last line gives the block\'s whole count of lines', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) })
+  const block = blockOf(await report($))
+  const lines = block.split('\n')
+  expect(lines[lines.length - 1]).toBe(`End of the Five Moves report (${lines.length} lines).`)
+})
+test('v1.22 eleventh pass T2: the report with the copy status unreadable says so as a kind, and nothing of the file', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: '{not json /home/quokkauser/x' }, [], { env: { HOME: R_HOME } })
+  const block = blockOf(await report($))
+  expect(block).toMatch(/^Archive copy: its status could not be read\.$/m)
+  expect(block).not.toContain('quokkauser')
+  expect(block).toMatch(/Lines withheld by the report's own check: 0\./)
+})
+test('v1.22 eleventh pass T3: the report with no usable Python says the set-up and the proof as kinds', async ($, on) => {
+  world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_p1')) }, [], { noHelper: true })
+  const block = blockOf(await report($))
+  expect(block).toMatch(/^Set-up: NOT right: /m)
+  expect(block).toMatch(/^Python: set, and none passed the plugin's check in this start\.$/m)
+  expect(block).toMatch(/^Second gate's proof of this launch: none: /m)
+  expect(block).not.toContain('/usr/bin/python3')
+})
+test('v1.22 eleventh pass A8: a hold found as a line says its time is from when it was found', () => {
+  const facts: ReportFacts = {
+    madeAt: '2027-01-15T08:00:00.000Z', plugin: '1.22.0', claude: '2.1.336', claudeBase: '2.1.336', system: 'Linux', loadedFrom: 'a marketplace install',
+    state: 'PAUSED', heldSince: '2027-01-15T07:00:00.000Z', heldFound: true, by: 'a hold line in the conversation', holdSaved: true, hasNote: false, python: 'x',
+    proof: 'x', namedRows: 'x', offer: true, commands: 'x', moves: 'made', copy: 'none on file', copyOwed: 0, trouble: [], recordMisses: 0, events: 0, lastEvents: [], bornAsCopy: false,
+  }
+  expect(reportBlock(facts, []).text).toMatch(/State: PAUSED, for 60 minutes since it was found, by a hold line in the conversation\./)
+  expect(reportBlock({ ...facts, heldFound: false }, []).text).toMatch(/State: PAUSED, for 60 minutes, by/)
+})
+test('v1.22 eleventh pass A6: a page that is gone, with no usable Python, is not said to be made again at /fm-status', async ($, on) => {
+  const dest = `${DIR}/archives/${SID}/copy1_after-turn`
+  const good = JSON.parse(copyOnFile(['toolu_a1']))
+  good.good.dest = dest
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: JSON.stringify(good), [`${DIR}/pages/${SID}.json`]: JSON.stringify({ v: 1, session: SID, pages: { [dest]: { state: 'missing', at: 't' } } }) }, [], { noHelper: true })
+  const shown = await status($)
+  expect(shown).toContain("Reading page: it was made, and is no longer there; it is made again once the plugin's Python is put right.")
+})

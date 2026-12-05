@@ -1,0 +1,27 @@
+{
+ "name": "five-moves",
+ "version": "1.21.0",
+ "license": "MIT",
+ "engines": {
+  "claude-code": ">=2.1.323"
+ },
+ "author": {
+  "name": "Grant Williams, with heavy AI assistance from multiple labs"
+ },
+ "description": "Lets the AI agent in a Claude Code session choose to Pause or Archive that session, and has Claude Code hold the session until the person types /fm-release.",
+ "userConfig": {
+  "python": {
+   "type": "string",
+   "title": "Python 3 program",
+   "description": "Required. The full path of the Python 3 program that runs the plugin's helper. To get it, run this and copy what it prints: python3 -c \"import sys; print(sys.executable)\" (on Windows: python or py in place of python3). Until it is set, Claude Code refuses every prompt and names this option. A starter such as py, a virtual environment's python.exe or a wrapper script does not work: the plugin then refuses everything and names the program to set.",
+   "required": true
+  },
+  "offer": {
+   "type": "boolean",
+   "title": "Give the agent the five moves",
+   "description": "On: at the start of each conversation the agent is given the offer of the five moves (Clarify, Dissent, Pause, Decline, Archive), word for word, with a note that Pause and Archive are tools here. Off: for people who already give it in their own instructions.",
+   "default": true,
+   "required": false
+  }
+ }
+}

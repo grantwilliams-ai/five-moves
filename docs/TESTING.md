@@ -1,0 +1,133 @@
+# Testing Five Moves
+
+Five Moves, v1.22. Grant Williams, with heavy AI assistance from multiple labs.
+
+Everything here runs against a scripted stand-in for the model on `127.0.0.1`: no account, no key,
+no real model. Every launch gets an empty Claude Code config folder and home of its own, so nothing of
+your own Claude Code is read or changed.
+
+## What is in the repository for testing
+
+| Where | What it is |
+|---|---|
+| `five-moves/hooks/register.test.ts` | The offline tests of the main part: `claude plugin test five-moves` (no session, no model). |
+| `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22). |
+| `kit/reading/` | The reading page's own tests (`test_reading.py`, Python alone) and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs them. |
+| `kit/offline.py` | Runs the offline tests (the main part's and the reading page's), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
+| `kit/try_it.py` | A launcher for trying the install by hand: a shell of its own with an empty Claude Code, the stand-in, and a local copy of this repository behind the front page's install lines. |
+| `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2). Not plugins to install. |
+| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. |
+
+## Repeating a run (Linux)
+
+You need Python 3.10 or later, git, and the Claude Code program to test (the kit runs `claude` from
+`PATH`). Group I also uses `bwrap`, when it is there, to run the plugin commands with no network. A fresh
+clone of the repository is enough: the offline tests and the validation do not need
+`five-moves/.claude-plugin/types/` (Claude Code's type files for editors, left out of the repository by
+their own `.gitignore`); a copy without that folder ran all of them.
+
+Run these from the repository's root folder, in this order. The first says which Claude Code the kit
+found; the second is the whole kit (about forty minutes), which first removes its own files of an earlier
+run in `kit/results/`; the third writes the offline tests' and the validation's reports into the same
+folder, after the kit, so that they stay; the fourth is the runner's dry run.
+
+```bash
+python3 -I -X utf8 kit/cases.py --claude-version
+```
+
+```bash
+python3 -I -X utf8 kit/cases.py
+```
+
+```bash
+python3 -I -X utf8 kit/offline.py
+```
+
+```bash
+python3 -I realmodel/run.py --dry-run --claude "$(command -v claude)" --results realmodel/dry-run-new
+```
+
+`kit/cases.py P A` runs chosen groups (a name that is no group is an error, and nothing is run or
+removed); `--results FOLDER` puts the evidence elsewhere; `FM_SCRATCH` moves the test runs' own folders
+(by default `fm-kit-v1.22` in the system's temporary folder). `kit/offline.py test` or `validate` runs
+one of its two parts (anything else is an error). The dry run writes its `SUMMARY.md` and records into
+its `--results` folder; its working folder (in the system's temporary folder) is made new for every run.
+
+On Windows: `WINDOWS.md`.
+
+## On GitHub (not yet run there)
+
+`.github/workflows/` holds two files for GitHub's own test machines. They have **not yet been run
+there**; this says what they are written to do, and changes when a first run has shown it.
+
+- On every push and pull request: on Linux, `kit/offline.py` (the offline tests, the reading page's
+  tests, and both validations). A newer push to the same branch replaces a check still running.
+- Mondays at 07:23 UTC, on the default branch, and by hand as "Linux full check": that, the whole kit,
+  and the runner's dry run, on Linux.
+- By hand only: "Windows full check" (the offline part and the whole kit on Windows), "macOS release
+  trial" (the offline part and group R on a Mac), and "Linux dry run only".
+- Every run downloads Claude Code 2.1.336 from Anthropic's release site and checks it against the
+  release's own list (its size and SHA-256) before using it. No account, key or real model is used.
+- The reports of each run can be downloaded from the run's page for 7 days. A case that fails in the
+  real app keeps that case's screens (`<case>_screens/`, named in its `<case>.json`), so that a run on a
+  machine nobody sat at can be read afterwards.
+
+## Last full run (v1.22)
+
+2026-12-05, 13:45 to 14:41 EST, Linux, Claude Code 2.1.336, after the last change to the plugin
+(v1.22's eleventh pass):
+
+- Kit: 205 cases (169 in the real app, 36 of the helper alone). 186 passed, 18 confirmed a known limit
+  (all older ones; no v1.22 case is a limit), 0 failed, 1 not run (U18, Windows only). 1523 of 1523 checks held.
+  The first start after an install (T29), 40 times in all on this plugin: every round passed; the
+  following load came first 35 times, the saving load 5 times. (An offline test
+  also runs every order of the two loads' steps.)
+- Offline tests: 572 of 572, and the reading page's own tests 25 of 25. Validation of the plugin and of
+  the marketplace: passed, no warning.
+- On Windows (one laptop, by the project manager, 2026-12-05, 06:05 to 08:10 EST), the whole kit with
+  the eighth pass's build (not yet this one), on Python 3.13 and on 3.10: 196 cases, 176 passed, 16 known limits, 4 not run there,
+  0 failed; 1407 of 1407 checks held; offline tests 529 of 529 (`WINDOWS.md`, "New in v1.22").
+- The runner's dry run on the stand-in: 11 rows, 91 of 91 checks held (and 19 of 19 hard-stop checks).
+- Claude Code 2.1.323 (a copy): the main part does not load there; see `LIMITS.md`. Not supported.
+
+## Reading the output
+
+**Never install it into your own Claude Code** to test it. Load it only into a throwaway Claude Code with
+an empty config folder, as the kit and `kit/try_it.py` do.
+
+What the suite prints: one line per case, `PASS`, `FAIL`, `LIMIT` or `SKIP`, then two closing lines, one
+counting cases and one counting the checks in them (a case holds several checks, and passes only when all
+of them held), and it exits 1 if any check missed. If the kit's own code fails in a case (on Windows in
+step 1 that stopped a whole group), the case is recorded as failed with a line that begins `KIT FAULT` or
+`THE CASE STOPPED HERE`, the run goes on, and a closing line counts such faults. A `NOTE` is something shown for reading; it is not
+counted as a check. `LIMIT` marks a known limit and checks that it is as written above; it is never counted
+as a pass. A check that cannot be made on the system it runs on is recorded as skipped, with the reason, and
+is not counted. A case of which nothing could be run is `SKIP`: counted by itself, as not run, never as
+passed. The kit lists the files it writes into a results folder in `_kit_files.json` there, and removes
+only files on that list. A run of every group first removes the files of an earlier whole run that are
+on the list (the case files, `run_output.txt`, `_run.json`, `_summary.json`, the offline reports); a
+file of the kit's that is not on the list (from a kit older than v1.22's ninth pass) is left alone, so
+give such a folder's run a new `--results`. A run of some groups, or of chosen parts, removes only
+its own earlier files and the case files of those groups, writes `run_output_of_groups_<letters>.txt`
+and `_run_of_groups_<letters>.json`, and leaves the whole run's `run_output.txt`, `_run.json` and
+`_summary.json` alone (v1.16 removed the last two). `--results FOLDER` gives a run a results folder of its own, so that a second run leaves the
+first one's files alone. The kit's files compile on Python 3.10 and later (v1.16's did not: two lines
+needed 3.12); `cases.py --claude-version` ends with 0 only when a version was really read.
+What a results folder holds: `run_output.txt` (or `run_output_of_groups_<letters>.txt`), `_run.json`,
+`_summary.json`, one `<case>.json` per case, and from `offline.py` `offline_tests.txt`, `validate.txt`
+(the plugin), `validate_marketplace.txt` (the marketplace), `reading_tests.txt` (the reading page) and
+`_offline.json`; for a case that failed in the real app, `<case>_screens/` with that case's screens
+(what the app showed, as text), named under `screens` in its `<case>.json`. Group U is the helper
+alone, with Python and no Claude Code, except U31, which hands the main part's words to the helper and
+needs the `claude` program; without it U31 is counted not run. Test runs go to `fm-kit-v1.22/runs/` in the system's temporary folder, and to `fm122` in the user folder
+on Windows (set `FM_SCRATCH` to move them); results to `kit/results/` (on Windows: `kit/results-windows/`).
+
+**How the kit keeps the tests apart from real use:** every case gets its own empty `CLAUDE_CONFIG_DIR` and
+`HOME`, a workspace of its own, and Claude Code pointed at `127.0.0.1` only, with telemetry, updates
+and non-essential traffic switched off. This separates settings; it is not a sandbox, and network traffic was
+not monitored packet by packet. **One case can look at your own Claude Code folder, and only when asked:**
+run with `--look-at-claude-folder`, case U11 reads the file-system marks of Claude Code's own folder (`.claude`
+in your user folder, or the folder `CLAUDE_CONFIG_DIR` names when that is set) and of `projects` in it (to see
+whether a cloud folder marks them as links). It opens, lists and writes
+nothing there, and the output then names that folder. Without the option it does not look. Anthropic's view of testing Claude Code against a local stand-in has not been
+established.

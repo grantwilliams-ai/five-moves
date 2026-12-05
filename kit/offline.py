@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Runs the plugin's offline tests and its validation (claude plugin test, claude plugin validate)
+the way the kit runs everything: with an empty home and config folder of their own, made first,
+and nothing of the person's own environment. No model and no network are involved.
+
+    python -X utf8 offline.py            both, into the results folder
+    python -X utf8 offline.py test       the offline tests only (the main part's, and the reading
+                                         page's: kit/reading/test_reading.py, with this Python)
+    python -X utf8 offline.py validate   the validation only: of the plugin's folder, and of the
+                                         marketplace (the repository's root, which lists the plugin)
+    (--results FOLDER puts the output files in another folder, as for cases.py)
+
+Each writes its whole output, as UTF-8, to a file in the results folder (offline_tests.txt,
+validate.txt for the plugin, validate_marketplace.txt for the marketplace, reading_tests.txt for the
+reading page's tests), notes in _offline.json
+when that file was made and by which Claude Code, and prints the last lines. The exit code is 0 only
+when what was run passed. Anything else on the command line is an error, and nothing is run.
+"""
+import sys
+sys.dont_write_bytecode = True  # leave no __pycache__ folders in the kit or in the plugin
+import json, os, shutil, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from harness import KIT, PLUGIN, RESULTS, SCRATCH, UTF8, CLAUDE, base_env, claude_cmd, note_kit_file, without_results_option
+
+MARKETPLACE = os.path.abspath(os.path.join(KIT, ".."))  # the repository's root: .claude-plugin/marketplace.json
+
+
+def run(what, name, target=PLUGIN):
+    folder = os.path.join(SCRATCH, "_offline_" + what)
+    if os.path.exists(folder):
+        shutil.rmtree(folder)
+    for d in ("cfg", "home", "ws"):
+        os.makedirs(os.path.join(folder, d))
+    env = base_env(folder, 9)  # port 9: nothing listens there, and nothing here needs a model
+    # v1.12: the output goes straight into the file. Taken through a pipe, a long output (many
+    # failed tests) was cut off at 64 KiB on Linux when the program ended.
+    os.makedirs(RESULTS, exist_ok=True)
+    started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
+    note_kit_file(name)
+    note_kit_file("_offline.json")
+    with open(os.path.join(RESULTS, name), "wb") as f:
+        p = subprocess.run([*claude_cmd(), "plugin", what, target], cwd=os.path.join(folder, "ws"), env=env,
+                           stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=900)
+    with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    tail = [line for line in text.splitlines() if line.strip()][-6:]
+    # v1.16 (GLM): when each of the two files was made, and by which Claude Code, is written
+    # down beside them (_offline.json), so that nobody has to go by the files' own times.
+    note_path = os.path.join(RESULTS, "_offline.json")
+    try:
+        note = json.load(open(note_path, encoding="utf-8"))
+    except Exception:
+        note = {}
+    version = subprocess.run([*claude_cmd(), "--version"], env=env, stdin=subprocess.DEVNULL, **UTF8).stdout.strip()
+    note[name] = {"made_by": f"claude plugin {what}", "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode,
+                  "claude_code": version, "folder": target}
+    with open(note_path, "w", encoding="utf-8") as f:
+        json.dump(note, f, indent=1)
+    print(f"claude plugin {what}: started {started}, Claude Code {version}, exit code {p.returncode}; whole output in {os.path.join(RESULTS, name)}")
+    for line in tail:
+        print("    " + line)
+    sys.stdout.flush()
+    return p.returncode == 0
+
+
+def run_reading():
+    """Tenth pass (P): the reading page's own tests (unittest, Python alone), into reading_tests.txt."""
+    name = "reading_tests.txt"
+    os.makedirs(RESULTS, exist_ok=True)
+    started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
+    note_kit_file(name)
+    note_kit_file("_offline.json")
+    with open(os.path.join(RESULTS, name), "wb") as f:
+        p = subprocess.run([sys.executable, "-I", "-B", os.path.join(KIT, "reading", "test_reading.py")], cwd=os.path.join(KIT, "reading"),
+                           stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=900)
+    with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
+        tail = [line for line in f.read().splitlines() if line.strip()][-3:]
+    note_path = os.path.join(RESULTS, "_offline.json")
+    try:
+        note = json.load(open(note_path, encoding="utf-8"))
+    except Exception:
+        note = {}
+    note[name] = {"made_by": "kit/reading/test_reading.py", "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode, "python": sys.version.split()[0]}
+    with open(note_path, "w", encoding="utf-8") as f:
+        json.dump(note, f, indent=1)
+    print(f"the reading page's tests: started {started}, exit code {p.returncode}; whole output in {os.path.join(RESULTS, name)}")
+    for line in tail:
+        print("    " + line)
+    sys.stdout.flush()
+    return p.returncode == 0
+
+
+if __name__ == "__main__":
+    if not CLAUDE:
+        print("Claude Code (the claude command) was not found on this system; nothing was run.")
+        sys.exit(2)
+    which = without_results_option(sys.argv[1:]) or ["test", "validate"]
+    # Ninth pass (B5): an unknown word is an error before anything runs (it ran nothing and ended with 0).
+    unknown = [w for w in which if w not in ("test", "validate")]
+    if unknown:
+        print(f"Not something offline.py runs: {' '.join(unknown)}. It takes test, validate, or nothing (both). Nothing was run.")
+        sys.exit(2)
+    ok = True
+    if "test" in which:
+        ok = run("test", "offline_tests.txt") and ok
+        ok = run_reading() and ok
+    if "validate" in which:
+        # Ninth pass (B6): the plugin's folder and the marketplace, each validated (up to the eighth pass
+        # only the plugin's folder was).
+        ok = run("validate", "validate.txt") and ok
+        ok = run("validate", "validate_marketplace.txt", MARKETPLACE) and ok
+    sys.exit(0 if ok else 1)

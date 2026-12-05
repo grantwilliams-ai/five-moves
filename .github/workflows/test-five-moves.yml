@@ -1,0 +1,63 @@
+name: Test Five Moves
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '23 7 * * 1' # Mondays, 07:23 UTC, on the default branch
+  workflow_dispatch:
+    inputs:
+      check:
+        description: Which checks would you like to run?
+        type: choice
+        default: Linux full check
+        options:
+          - Linux full check
+          - Windows full check
+          - macOS release trial
+          - Linux dry run only
+
+permissions:
+  contents: read
+
+# Replace stale push and pull request checks. Keep requested runs and their reports.
+concurrency:
+  group: five-moves-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || 'changes' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+jobs:
+  offline:
+    if: inputs.check != 'Linux dry run only'
+    name: Plugin, reading page and installation files
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: ${{ inputs.check == 'Windows full check' && 'windows-2022' || inputs.check == 'macOS release trial' && 'macos-15' || 'ubuntu-22.04' }}
+      suite: offline
+      minutes: 15
+
+  cases:
+    if: github.event_name == 'schedule' || inputs.check == 'Linux full check' || inputs.check == 'Windows full check'
+    name: All cases in the test kit
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: ${{ inputs.check == 'Windows full check' && 'windows-2022' || 'ubuntu-22.04' }}
+      suite: cases
+      minutes: 125
+
+  release:
+    if: inputs.check == 'macOS release trial'
+    name: Try holding and releasing a session on a Mac
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: macos-15
+      suite: release
+      minutes: 20
+
+  dry:
+    if: github.event_name == 'schedule' || inputs.check == 'Linux full check' || inputs.check == 'Linux dry run only'
+    name: Rehearse the supervised test with a stand-in
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: ubuntu-22.04
+      suite: dry
+      minutes: 25

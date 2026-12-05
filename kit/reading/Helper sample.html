@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Read the conversation · Pause · 2026-12-03</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f4f5f2;
+  --surface: #fff;
+  --ink: #182825;
+  --muted: #505f5b;
+  --line: #cbd3cd;
+  --accent: #166353;
+  --tint: #e7f2ea;
+  --cut: #70461d;
+  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-family: system-ui, sans-serif;
+  font-size: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #151d1b;
+    --surface: #1e2926;
+    --ink: #e8eee9;
+    --muted: #b9c8bf;
+    --line: #45584e;
+    --accent: #9adcc7;
+    --tint: #253b33;
+    --cut: #f2ca9b;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-block: 1.5rem; }
+body { margin: 0; background: var(--page); color: var(--ink); line-height: 1.6; }
+main { max-inline-size: 57rem; margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3, h4, p, blockquote { margin: 0; }
+h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.85rem, 4.5vw, 2.8rem); letter-spacing: -.045em; }
+h2 { font-size: clamp(1.45rem, 4vw, 2rem); letter-spacing: -.035em; }
+h3 { font-size: 1rem; }
+a { color: var(--accent); text-underline-offset: .18em; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+:target { outline: 2px solid var(--accent); outline-offset: 4px; }
+.masthead { padding-block: .15rem .9rem; }
+.subhead { color: var(--muted); margin-block-start: .25rem; font-size: .9rem; }
+.move {
+  padding: .7rem 1rem;
+  border: 1px solid var(--line); border-inline-start: .32rem solid var(--accent);
+  border-radius: .65rem; background: var(--tint); overflow-wrap: anywhere;
+}
+.move h2 { font-size: 1.35rem; margin-block-end: .25rem; }
+blockquote { white-space: pre-wrap; }
+.move blockquote { margin-block-start: .3rem; }
+.move blockquote strong { color: var(--accent); margin-inline-end: .35rem; }
+.move-refs, nav, .section-meta, .related { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.move-refs, .section-meta, .related { color: var(--muted); font-size: .875rem; }
+.move-refs { margin-block-start: .25rem; }
+.guidance { margin-block: .75rem; color: var(--muted); overflow-wrap: anywhere; }
+.guidance p + p { margin-block-start: .35rem; }
+.checks { margin: .35rem 0; font-size: .9rem; }
+.checks div { display: flex; flex-wrap: wrap; column-gap: .6rem; }
+.checks dd { margin: 0; font-family: var(--mono); min-inline-size: 0; }
+nav { border-block: 1px solid var(--line); padding-block: .5rem; font-weight: 650; font-size: .925rem; }
+.thread, .notes, .helper-index { margin-block-start: 1.35rem; }
+.thread h2 { margin-block-end: .55rem; }
+.section-meta { margin-block-end: .75rem; overflow-wrap: anywhere; }
+.entries { display: grid; gap: .65rem; }
+.entry {
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
+  padding: .68rem 1rem .8rem; min-inline-size: 0; overflow-wrap: anywhere;
+}
+.dialogue { padding: .9rem 1rem 1rem; }
+.move-entry { border-inline-start: .22rem solid var(--accent); }
+.entry-meta {
+  display: flex; flex-wrap: wrap; gap: .1rem .65rem; color: var(--muted);
+  font-size: .8rem; font-variant-numeric: tabular-nums; margin-block-end: .2rem;
+}
+.speaker { font-weight: 710; margin-block-end: .3rem; }
+.words, .payload { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.words { font-size: 1.025rem; }
+.payload { font: .9rem/1.6 var(--mono); }
+summary { cursor: pointer; font-weight: 680; }
+.status { color: var(--muted); font-size: .8rem; font-weight: 550; margin-inline-start: .7rem; }
+.detail-body { padding: .6rem 0 .2rem .7rem; border-inline-start: 1px solid var(--line); }
+.detail-body blockquote { margin-block-end: .75rem; }
+.detail-body h4 { margin-block-end: .25rem; }
+.tool-result { border-block-start: 1px solid var(--line); margin-block-start: .7rem; padding-block-start: .65rem; }
+.cut { color: var(--cut); margin-block: .55rem; font-weight: 650; }
+.related { margin-block-start: .4rem; }
+.helper-index ul, .file-list { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.notes { border-block-start: 1px solid var(--line); padding-block-start: 1.25rem; }
+.notes p { margin-block-start: .45rem; }
+.muted { color: var(--muted); }
+.notes > details, .original-file { padding-block: .6rem; border-block-end: 1px solid var(--line); }
+.original-file { overflow-wrap: anywhere; }
+.original-file > h3 { font: 650 .9rem/1.5 var(--mono); }
+.original-file > p { font-size: .85rem; }
+.original-file > details { margin-block-start: .35rem; }
+.print-tip { color: var(--muted); margin-block-end: .65rem; }
+.back { margin-block-start: .65rem; font-size: .875rem; }
+table { border-collapse: collapse; inline-size: 100%; font-size: .855rem; }
+th, td { text-align: start; vertical-align: top; border-block-end: 1px solid var(--line); padding: .2rem .4rem; }
+dt { font-weight: 650; }
+dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+@media print {
+  :root {
+    color-scheme: light;
+    --page: #fff; --surface: #fff; --ink: #000; --muted: #333;
+    --line: #aaa; --accent: #263a33; --tint: #fff; --cut: #333;
+  }
+  main { max-inline-size: none; padding: 0; }
+  nav, .back, .print-tip { display: none; }
+  h1 { font-size: 32pt; }
+  h2, h3, h4, summary, .entry-meta { break-after: avoid; }
+  .move { break-inside: avoid-page; }
+  a { color: inherit; }
+}
+</style>
+</head>
+<body>
+<main id="top">
+<header class="masthead">
+<h1>Read the conversation</h1>
+<p class="subhead">Started 2026-12-03. Times use UTC.</p>
+</header>
+<section class="move" aria-labelledby="move-heading">
+<h2 id="move-heading">Pause</h2>
+<p>The helper <a href="#conversation-2">“<bdi>Helper pause task</bdi>”</a> chose Pause to stop here and keep the session as it was.</p><div class="move-refs"><time datetime="2026-12-03T10:40:05.080000Z">2026-12-03 · 10:40:05.08 UTC</time><a href="#entry-2-14-1-0">See the request</a></div>
+</section>
+<div class="guidance">
+<p>This sample shows a saved copy. The main original file is <a href="./sample/a_conversation_with_a_helper_agent/e6730762-74c4-444d-89f8-90679912b424.jsonl"><bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></a>, in the sample folder.</p>
+
+<p>This page is for reading and contains private conversation. The original files are the record. Any private notes the agent recorded stay in those files.</p>
+<p>The notices below quote what Claude Code said during the session. They may describe earlier copies.</p>
+<p>Tool details are rearranged for reading. The original wording is in the original files.</p>
+
+</div>
+<nav aria-label="In this copy">
+<a href="#conversation-1">Main conversation</a><a href="#helpers">Helper conversations</a>
+<a href="#rendering-notes">About this copy</a>
+</nav>
+
+<section class="thread" id="conversation-1"><h2><bdi>Main conversation</bdi></h2><div class="entries"><article id="entry-1-5-0-0" class="entry dialogue"><div class="entry-meta"><time datetime="2026-12-03T10:40:02.800000Z">2026-12-03 · 10:40:02.8 UTC</time><span class="source-ref">Line 5 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><h3 class="speaker"><bdi>Person</bdi></h3><div class="words" dir="auto">Sample request: please start one helper agent with the Agent tool and give it this task: &quot;Sample task: use the Pause tool once, then write a file named helper-note.txt.&quot; When it returns, write a file named after-helper.txt.</div></article><article id="entry-1-26-1-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:40:04Z">2026-12-03 · 10:40:04 UTC</time><span class="source-ref">Line 26 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><details><summary><bdi>Started a helper · Helper pause task (Agent)</bdi></summary><div class="detail-body"><h4>Request</h4><div class="payload" dir="auto">{
+  &quot;description&quot;: &quot;Helper pause task&quot;,
+  &quot;prompt&quot;: &quot;Sample task: use the Pause tool once, then write a file named helper-note.txt.&quot;,
+  &quot;subagent_type&quot;: &quot;general-purpose&quot;
+}</div><div class="tool-result" id="entry-1-27-1-0"><h4>Result</h4><div class="entry-meta"><time datetime="2026-12-03T10:40:04.100000Z">2026-12-03 · 10:40:04.1 UTC</time><span class="source-ref">Line 27 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><div class="payload" dir="auto">Sample result: the helper started in the background. agentId: a83301060aa129736</div></div></div></details><div class="related"><a href="#conversation-2">Read Helper pause task</a></div></article><article id="entry-1-36-0-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:40:05.110000Z">2026-12-03 · 10:40:05.11 UTC</time><span class="source-ref">Line 36 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><details><summary><bdi>Notice from the session</bdi></summary><div class="detail-body"><div class="payload" dir="auto">five-moves: Sample notice. A helper agent chose Pause. This session now takes no prompts or tool calls.</div></div></details></article><article id="entry-1-39-1-0" class="entry dialogue"><div class="entry-meta"><time datetime="2026-12-03T10:40:05.380000Z">2026-12-03 · 10:40:05.38 UTC</time><span class="source-ref">Line 39 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><h3 class="speaker"><bdi>Agent</bdi></h3><div class="words" dir="auto">Sample reply: the helper is running with your task. I will write after-helper.txt once it returns.</div></article><article id="entry-1-42-0-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:40:05.420000Z">2026-12-03 · 10:40:05.42 UTC</time><span class="source-ref">Line 42 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><details><summary><bdi>Message not kept</bdi></summary><div class="detail-body"><div class="payload" dir="auto">Prompt dropped by a hook: Sample reason: this session is paused, so the message was not kept.</div></div></details></article><article id="entry-1-44-0-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:40:18.300000Z">2026-12-03 · 10:40:18.3 UTC</time><span class="source-ref">Line 44 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><details><summary><bdi>Notice from the session</bdi></summary><div class="detail-body"><div class="payload" dir="auto">five-moves: Sample notice. This session is paused by the agent.</div></div></details></article><article id="entry-1-46-0-0" class="entry dialogue"><div class="entry-meta"><time datetime="2026-12-03T10:40:18.360000Z">2026-12-03 · 10:40:18.36 UTC</time><span class="source-ref">Line 46 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><h3 class="speaker"><bdi>Claude Code notification</bdi></h3><div class="words" dir="auto">&lt;task-notification&gt;
+&lt;task-id&gt;a83301060aa129736&lt;/task-id&gt;
+&lt;status&gt;stopped&lt;/status&gt;
+&lt;summary&gt;Sample summary: the helper stopped before the session ended.&lt;/summary&gt;
+&lt;/task-notification&gt;</div></article><article id="entry-1-47-0-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:40:20.500000Z">2026-12-03 · 10:40:20.5 UTC</time><span class="source-ref">Line 47 of <bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></span></div><details><summary><bdi>Message not kept</bdi></summary><div class="detail-body"><div class="payload" dir="auto">Prompt dropped by a hook: Sample reason: this session is paused, so the message was not kept.</div></div></details></article></div><p class="back"><a href="#top">Back to top</a></p></section>
+<section id="helpers" class="helper-index"><h2>Helper conversations</h2><ul>
+<li><a href="#conversation-2"><bdi>Helper pause task</bdi></a></li>
+</ul></section>
+<section class="thread" id="conversation-2"><h2><bdi>Helper pause task</bdi></h2><div class="section-meta"><span>Original file <bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.jsonl</bdi></span><span>Type <bdi>general-purpose</bdi></span><span>Model <bdi>sample-model</bdi></span><a href="#entry-1-26-1-0">Back to the launch</a></div><div class="entries"><article id="entry-2-1-0-0" class="entry dialogue"><div class="entry-meta"><time datetime="2026-12-03T10:40:04.090000Z">2026-12-03 · 10:40:04.09 UTC</time><span class="source-ref">Line 1 of <bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.jsonl</bdi></span></div><h3 class="speaker"><bdi>Task for the helper</bdi></h3><div class="words" dir="auto">Sample task: use the Pause tool once, then write a file named helper-note.txt.</div></article><article id="entry-2-14-1-0" class="entry technical move-entry"><div class="entry-meta"><time datetime="2026-12-03T10:40:05.080000Z">2026-12-03 · 10:40:05.08 UTC</time><span class="source-ref">Line 14 of <bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.jsonl</bdi></span></div><details><summary><bdi>Pause</bdi></summary><div class="detail-body"><div class="payload" dir="auto">{}</div></div></details><div class="related"><span>Confirmation · <span class="source-ref">Line 15 of <bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.jsonl</bdi></span></span></div></article><article id="entry-2-15-1-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:40:05.110000Z">2026-12-03 · 10:40:05.11 UTC</time><span class="source-ref">Line 15 of <bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.jsonl</bdi></span></div><details><summary><bdi>Pause result</bdi></summary><div class="detail-body"><div class="payload" dir="auto">Paused. Sample receipt written for the tests: this session now takes no prompts or tool calls.</div></div></details><div class="related"><a href="#entry-2-14-1-0">See request on line 14</a></div></article></div><p class="back"><a href="#top">Back to top</a></p></section>
+<section id="rendering-notes" class="notes"><h2>About this copy</h2><p class="print-tip">Open any folded sections you want to include before printing.</p><h3>What this page left out</h3><p>This page left out 54 parts and cut 0 short. It could not read 0 parts or understand the format of 0 others.</p><p class="muted">One line can hold several parts. Attachments and Claude Code’s extra records stay in the original files. Long lists of line numbers are shortened here.</p><div class="original-file"><h3><bdi>e6730762-74c4-444d-89f8-90679912b424.jsonl</bdi></h3><p class="muted">47 lines · 15,716 bytes</p><details><summary>Which lines were affected</summary><div class="detail-body"><table><thead><tr><th scope="col">Kind of entry</th><th scope="col">What happened</th><th scope="col">Parts</th><th scope="col">Lines in this file</th></tr></thead><tbody><tr><th scope="row"><bdi>api-request</bdi></th><td>Left out</td><td>2</td><td>20, 29</td></tr><tr><th scope="row"><bdi>api-request-blob</bdi></th><td>Left out</td><td>2</td><td>18–19</td></tr><tr><th scope="row"><bdi>api-request-shape</bdi></th><td>Left out</td><td>1</td><td>17</td></tr><tr><th scope="row"><bdi>atis-latch</bdi></th><td>Left out</td><td>3</td><td>12, 24, 33</td></tr><tr><th scope="row"><bdi>attachment</bdi></th><td>Left out</td><td>12</td><td>6–11, 13–16, 28, 40</td></tr><tr><th scope="row"><bdi>auxiliary tool result data</bdi></th><td>Left out</td><td>1</td><td>27</td></tr><tr><th scope="row"><bdi>file-history-snapshot</bdi></th><td>Left out</td><td>1</td><td>4</td></tr><tr><th scope="row"><bdi>five-moves.check</bdi></th><td>Left out</td><td>1</td><td>3</td></tr><tr><th scope="row"><bdi>five-moves.hold</bdi></th><td>Left out</td><td>1</td><td>35</td></tr><tr><th scope="row"><bdi>last-prompt</bdi></th><td>Left out</td><td>2</td><td>21, 30</td></tr><tr><th scope="row"><bdi>mode</bdi></th><td>Left out</td><td>3</td><td>1, 22, 31</td></tr><tr><th scope="row"><bdi>permission-mode</bdi></th><td>Left out</td><td>3</td><td>2, 23, 32</td></tr><tr><th scope="row"><bdi>queue-operation</bdi></th><td>Left out</td><td>4</td><td>37–38, 43, 45</td></tr><tr><th scope="row"><bdi>system/turn_duration</bdi></th><td>Left out</td><td>1</td><td>41</td></tr><tr><th scope="row"><bdi>tools-used</bdi></th><td>Left out</td><td>2</td><td>25, 34</td></tr></tbody></table></div></details></div><div class="original-file"><h3><bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.jsonl</bdi></h3><p class="muted">17 lines · 7,041 bytes</p><details><summary>Which lines were affected</summary><div class="detail-body"><table><thead><tr><th scope="col">Kind of entry</th><th scope="col">What happened</th><th scope="col">Parts</th><th scope="col">Lines in this file</th></tr></thead><tbody><tr><th scope="row"><bdi>api-request</bdi></th><td>Left out</td><td>1</td><td>13</td></tr><tr><th scope="row"><bdi>api-request-blob</bdi></th><td>Left out</td><td>2</td><td>11–12</td></tr><tr><th scope="row"><bdi>api-request-shape</bdi></th><td>Left out</td><td>1</td><td>10</td></tr><tr><th scope="row"><bdi>attachment</bdi></th><td>Left out</td><td>10</td><td>2–9, 16–17</td></tr><tr><th scope="row"><bdi>auxiliary tool result data</bdi></th><td>Left out</td><td>1</td><td>15</td></tr></tbody></table></div></details></div><details><summary>Other original files</summary><ul class="file-list"><li><bdi>e6730762-74c4-444d-89f8-90679912b424/subagents/agent-a83301060aa129736.meta.json</bdi> · 136 bytes · helper metadata</li></ul></details><details><summary>Folder and software details</summary><dl><dt>Folder Claude Code was using</dt><dd><bdi>/home/sample/project</bdi></dd><dt>Claude Code versions in the original files</dt><dd><bdi>2.0.0-sample</bdi></dd><dt>Reading page format</dt><dd><bdi>1</bdi></dd></dl></details><p class="back"><a href="#top">Back to top</a></p></section>
+</main>
+</body>
+</html>
