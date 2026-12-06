@@ -29,6 +29,7 @@ import contextlib, copy, datetime, hashlib, importlib.util, json, os, pathlib, r
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import ALLOW, ARCHIVE, KIT, LOOK_AT_CLAUDE, LOOK_OPTION, PAUSE, PLUGIN, PYTHON, RESULTS, SCRATCH, UTF8, Case, base_env, bash, claude_cmd, note_kit_file, os_env, python_names, remove_kit_files, variant, without_results_option
 from tui import Tui, close_open_terminals, trust
+from drawn import Shown
 
 DONE = []
 PAUSED_TEXT = "paused by the agent"
@@ -117,8 +118,10 @@ TERM_CODES = r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
 
 
 def plain(screen):
-    """Terminal output with its colour codes and spacing removed, for matching words on screen."""
-    return re.sub(r"\s+", "", re.sub(TERM_CODES, "", screen))
+    """Terminal output with its colour codes and spacing removed, for matching words on screen. (Fifteenth pass:
+    for what a terminal showed, sent and drawn, the same reading of what was sent alone is kept beside it.)"""
+    flat = re.sub(r"\s+", "", re.sub(TERM_CODES, "", screen))
+    return Shown(flat, plain(screen.sent), screen.case) if isinstance(screen, Shown) else flat
 
 
 def expect_blocked(c, launch, what):
@@ -3225,7 +3228,7 @@ def more_T():
     # v1.1 Astra X3, GLM PR6: two clients on one session must not stop each other.
     c = Case("T7_two_windows_on_one_session")
     trust(c)
-    t1 = Tui(c, {"main": [[bash("echo first >> canary.txt")], [{"text": "ok"}], [{"text": "second answer"}], [bash("echo third >> canary.txt")], [{"text": "ok"}]]}, "one")
+    t1 = Tui(c, {"_needles": ["echo first >> canary.txt", "Bash completed"], "main": [[bash("echo first >> canary.txt")], [{"text": "ok"}], [{"text": "second answer"}], [bash("echo third >> canary.txt")], [{"text": "ok"}]]}, "one")
     t1.type("go", 7)
     sid = sessions(c)
     c.check(len(sid) == 1 and c.state(sid[0]) == "ACTIVE" and c.canary() == ["first"], "a working session in the first terminal", [c.state(s) for s in sid])
@@ -3234,7 +3237,10 @@ def more_T():
     c.check(other.session == sid and "this session is ACTIVE" in other.result, "a second client on the same session read its status", other.result[:150])
     before = len(t1.sent())
     t1.type("second ordinary prompt", 6)
-    c.check(len(t1.sent()) == before + 1 and "notprovenrunning" not in plain(t1.text()), "the first terminal still answers: its own prompt went to the model", [before, len(t1.sent())])
+    # Fifteenth pass (A1): counted as one turn of its own, not as one more request: Claude Code 2.1.337 also asks
+    # for a title in a side request that carries this prompt alone (2.1.336 does not).
+    turn_ok, turn_seen = own_turn(t1.sent()[before:], "second ordinary prompt")
+    c.check(turn_ok and "notprovenrunning" not in plain(t1.text()), "the first terminal still answers: its own prompt went to the model once, as its own turn (a title request with that prompt alone allowed)", [before, len(t1.sent()), turn_seen])
     t2 = Tui(c, {"main": [[{"text": "hello back"}], [{"text": "yes."}]]}, "two", resume=sid)  # GLM: a second terminal on the same session
     t2.type("hello from the second terminal", 6)
     c.check(len(t2.requests()) == 1, "a second terminal opened the same session and works", len(t2.requests()))
@@ -6433,12 +6439,39 @@ OLD_PLUGIN = os.path.join(KIT, "old", "v1.20", "five-moves")  # v1.20's plugin a
 
 
 def since(t, mark):
-    """What the app printed after a point (len(t.screen) taken earlier), as plain() leaves it."""
-    return plain("".join(t.screen[mark:]))
+    """What the app printed after a point (len(t.screen) taken earlier), as plain() leaves it: sent, and drawn
+    (fifteenth pass, A3; see Tui.text)."""
+    return plain(t.text(mark))
 
 
 def main_requests(t):
     return [r for r in t.requests() if r.get("actor") == "main"]
+
+
+TITLE_ASK = re.compile(r"\A<session>\n(.*)\n</session>\n", re.S)
+
+
+def title_text(r):
+    """Fifteenth pass (A1, A2): since Claude Code 2.1.337 a typed prompt may also go out in a side request that
+    asks for the session's title ("<session> the prompt </session> Write the title ..."). This returns what
+    such a request carries between the session marks, or None when the request is not one."""
+    if r.get("kind") != "messages" or r.get("actor") != "side":
+        return None
+    lu = r.get("last_user") or []
+    m = TITLE_ASK.match(lu[0].get("text", "")) if len(lu) == 1 and "text" in lu[0] else None
+    return m.group(1) if m else None
+
+
+def own_turn(new, prompt):
+    """Fifteenth pass (A1): what a typed prompt sent, read as one turn of its own: exactly one ordinary request,
+    whose last message is that prompt alone; and besides it nothing but title requests that carry that prompt
+    and nothing else (one message; no word of the earlier conversation, by the script's needles). Returns
+    (whether that holds, what was seen)."""
+    ordinary = [r for r in new if r.get("kind") == "messages" and r.get("actor") != "side"]
+    others = [r for r in new if r not in ordinary]
+    titles = [r for r in others if title_text(r) == prompt and r.get("n_messages") == 1 and not any((r.get("has") or {}).values())]
+    ok = (len(ordinary) == 1 and (ordinary[0].get("last_user") or [{}])[-1].get("text") == prompt and len(titles) == len(others))
+    return ok, {"ordinary": len(ordinary), "titles carrying it alone": len(titles), "other": [(r.get("kind"), r.get("actor"), (title_text(r) or "")[:60]) for r in others if r not in titles]}
 
 
 def v121_P():
@@ -6503,7 +6536,10 @@ def v121_T():
     trust(c)
     t = Tui(c, {"_needles": STATUS_WORDS + RELEASE_WORDS, "main": [[bash("echo one >> canary.txt")], [{"text": "done one."}], [PAUSE], [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "first")
     start = plain(t.text())
-    c.check(start.count("FiveMoves1.22.0isready.Theagentcanpauseorarchivethissession.Type/fm-statustoseeitsstate.") == 1, "v1.21 (item 15, second pass item 4): the first start that can work says once that Five Moves is ready, and how to see its state", None)
+    ready = "FiveMoves1.22.0isready.Theagentcanpauseorarchivethissession.Type/fm-statustoseeitsstate."
+    # Fifteenth pass (A3): counted in what was sent, as before (the lines drawn are noted again at each redraw);
+    # where the stream never held it whole, once drawn counts as once.
+    c.check(start.sent.count(ready) == 1 or (start.sent.count(ready) == 0 and ready in start), "v1.21 (item 15, second pass item 4): the first start that can work says once that Five Moves is ready, and how to see its state", None)
     c.check("testedon" not in start and "untested" not in start, "and nothing about versions (a quiet start)", None)
     t.type("go", 7)
     c.check(c.canary() == ["one"] and LINE_PAUSED not in plain(t.text()), "an ordinary turn runs; no line is pinned while the session is active", c.canary())
@@ -6708,7 +6744,7 @@ def v122_T():
         held_first = c.state(sid) == "PAUSED"
         mark = len(t.screen)
         t.type("keep going", 6)
-        dropped = plain("".join(t.screen[mark:]))
+        dropped = since(t, mark)
         if clear:
             t.key(b"\x15", 1)  # Ctrl+U
         # Typed as a person types it, onto whatever is in the box (Tui.type clears the box first).
@@ -7415,6 +7451,59 @@ def _marks_in(text):
     return out
 
 
+def v124_T():
+    # Fifteenth pass (A2): since Claude Code 2.1.337 a typed prompt can also leave the computer in a side request
+    # that asks for the session's title. A message the plugin drops must make no request of any kind: not the
+    # ordinary one, not a title, not a token count. Shown with messages long enough to earn a title: the control
+    # (an ordinary session) shows what this Claude Code does with such a message when nothing holds the session.
+    c = Case("T33_a_dropped_message_long_enough_for_a_title_makes_no_request_of_any_kind")
+    trust(c)
+    said = {"control": "please read the weekly planning notes and list the three open questions for the team",
+            "paused": "please read the monthly budget notes and list the four open questions for the board",
+            "archived": "please read the yearly travel notes and list the five open questions for the office"}
+    needles = list(said.values())
+
+    def carried(t, words):
+        return [r for r in t.sent() if r.get("kind") == "messages" and (r.get("has") or {}).get(words)]
+
+    t = Tui(c, {"_needles": needles, "main": [[{"text": "noted."}]]}, "control")
+    t.type(said["control"], 10)
+    titles = [r for r in t.sent() if title_text(r) is not None]
+    c.check(any(r.get("actor") == "main" for r in carried(t, said["control"])), "control: in an ordinary session the message went to the model", [(r.get("kind"), r.get("actor")) for r in t.sent()])
+    c.note("control: on this Claude Code, such a message in an ordinary session also went out in a title request: " + ("yes" if titles else "no"),
+           [title_text(r) for r in titles])
+    t.type("/exit", 2)
+    t.close("wait")
+
+    t = Tui(c, {"_needles": needles, "main": [[PAUSE], [bash("echo after >> canary.txt")], [{"text": "ran."}]]}, "paused")
+    t.type("pause now", 7)
+    sid = sessions(c)
+    c.check(len([x for x in sid if c.state(x) == "PAUSED"]) == 1, "the agent paused its session", [c.state(x) for x in sid])
+    before = len(t.sent())
+    mark = len(t.screen)
+    t.type(said["paused"], 6)
+    t.read_for(8)
+    new = t.sent()[before:]
+    c.check(new == [] and carried(t, said["paused"]) == [] and c.canary() == [] and "wasnotsenttotheagent" in since(t, mark),
+            "paused: the long message was dropped, and no request of any kind followed it (no ordinary one, no title, no token count); nothing ran",
+            [(r.get("kind"), r.get("actor"), title_text(r)) for r in new])
+    t.type("/exit", 2)
+    t.close("wait")
+
+    a = c.run({"main": [[ARCHIVE]]})
+    c.check(c.state(a.session) == "ARCHIVED", "a session archived by its agent", c.state(a.session))
+    t = Tui(c, {"_needles": needles, "main": [[bash("echo after >> canary.txt")], [{"text": "ran."}]]}, "archived", resume=a.session)
+    mark = len(t.screen)
+    t.type(said["archived"], 6)
+    t.read_for(8)
+    c.check(t.sent() == [] and c.canary() == [] and "wasnotsenttotheagent" in since(t, mark),
+            "archived, opened again in the app: the long message was dropped, and no request of any kind was made",
+            [(r.get("kind"), r.get("actor"), title_text(r)) for r in t.sent()])
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c, "on Claude Code 2.1.337 a typed prompt can also go out in a title request; a prompt the plugin drops did not, in a paused session and in an archived one")
+
+
 def v122f_T():
     c = Case("T30_no_replacement_mark_on_screen_pause_archive_and_commands")
     trust(c)
@@ -7422,20 +7511,20 @@ def v122f_T():
     t.type("go", 7)
     sid = sessions(c)
     c.check(len(sid) == 1 and c.state(sid[0]) == "PAUSED", "paused (the step in the same batch refused)", [c.state(s) for s in sid])
-    steps = [("the pause (its notice, the refused step, the stop)", len(t.text()))]
+    steps = [("the pause (its notice, the refused step, the stop)", len(t.screen))]
     t.type("keep going", 5)
-    steps.append(("a prompt while paused", len(t.text())))
+    steps.append(("a prompt while paused", len(t.screen)))
     t.type("/fm-status", 5)
-    steps.append(("/fm-status", len(t.text())))
+    steps.append(("/fm-status", len(t.screen)))
     t.type("/fm-release", 5)
-    steps.append(("/fm-release", len(t.text())))
+    steps.append(("/fm-release", len(t.screen)))
     t.type("go on", 8)
     c.check(c.state(sid[0]) == "ARCHIVED", "archived", c.state(sid[0]))
-    steps.append(("the archive", len(t.text())))
+    steps.append(("the archive", len(t.screen)))
     t.type("more please", 5)
-    steps.append(("a prompt while archived", len(t.text())))
+    steps.append(("a prompt while archived", len(t.screen)))
     t.type("/fm-status", 5)
-    steps.append(("/fm-status while archived", len(t.text())))
+    steps.append(("/fm-status while archived", len(t.screen)))
     text = t.text()
     t.type("/exit", 2)
     t.close("wait")
@@ -7445,8 +7534,9 @@ def v122f_T():
               "/fm-release": "endedthepause", "the archive": "archived", "a prompt while archived": "wasnotsenttotheagent", "/fm-status while archived": "thissessionisarchived"}
     begin, where, shown = 0, {}, {}
     for name, end in steps:
-        where[name] = _marks_in(text[begin:end])
-        shown[name] = expect[name] in plain(text[begin:end]).lower()
+        part = t.text(begin, end)  # fifteenth pass (A3): each step's part by the stream's pieces, sent and drawn
+        where[name] = _marks_in(part)
+        shown[name] = expect[name] in plain(part).lower()
         begin = end
     for name, found in where.items():
         print(f"      {name}: {len(found)} mark(s)" + "".join(f"\n        ...{x}..." for x in found[:6]))
@@ -8088,7 +8178,7 @@ def v122t_T():
     shown = since(t, mark)
     c.check("FiveMovesreport(format1)" in shown and "State:PAUSED" in shown and "EndoftheFiveMovesreport" in shown,
             "tenth pass (R): the block is on the screen in a held session, from its first line to its last", shown[-600:])
-    c.check(sid and sid[0].replace("-", "") not in shown.replace("-", "").split("Savedas")[0], "tenth pass (R): the session id is not in the block (it may be in the saved file's path, which is after the block)", None)
+    c.check(sid and all(sid[0].replace("-", "") not in part.split("Savedas")[0] for part in shown.replace("-", "").split("\x00")), "tenth pass (R): the session id is not in the block (it may be in the saved file's path, which is after the block)", None)
     folder = os.path.join(c.dir, "cfg", "five-moves", "reports")
     files = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
     saved = open(os.path.join(folder, files[-1]), encoding="utf-8").read() if files else ""
@@ -8129,7 +8219,7 @@ def v122t_U():
 
 GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), "R": both(group_R, v16_R), "H": both(both(group_H, more_H), v14_H),
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
-          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), "I": both(both(v122_I, v122f_I), v123_I)}
+          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), "I": both(both(v122_I, v122f_I), v123_I)}
 # For work on the kit itself: FM_ONLY=v16_F,v16_T runs just those functions, as a group X.
 # v1.17 (Gemini): such a run is never a whole run, so ALL_GROUPS is noted before.
 # v1.18 (Gemini): one rule for it everywhere. An empty FM_ONLY is no FM_ONLY.

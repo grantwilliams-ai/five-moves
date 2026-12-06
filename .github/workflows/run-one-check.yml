@@ -12,6 +12,11 @@ on:
       minutes:
         required: true
         type: number
+      claude:
+        description: "Which Claude Code: 'tested' (the version the plugin was tested on) or 'newest' (Anthropic's latest release at the run's start)"
+        required: false
+        type: string
+        default: tested
 
 permissions:
   contents: read
@@ -22,7 +27,9 @@ jobs:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 160
     env:
-      CLAUDE_VERSION: '2.1.336'
+      # The one place the workflows name the Claude Code version the plugin was tested on.
+      CLAUDE_TESTED: '2.1.336'
+      CLAUDE_CHOICE: ${{ inputs.claude }}
       SUITE: ${{ inputs.suite }}
       KIT_PYTHON: ${{ inputs.system == 'ubuntu-22.04' && '/usr/bin/python3' || 'python' }}
     steps:
@@ -60,19 +67,38 @@ jobs:
           git --version
           /usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / -- /bin/true
 
-      - name: Download and verify the project's Claude Code version
+      - name: Download and verify the Claude Code version for this run
         timeout-minutes: 10
         shell: python
         run: |
-          import hashlib, json, os, urllib.request
+          import hashlib, json, os, re, urllib.request
           from pathlib import Path
+
+          choice = os.environ["CLAUDE_CHOICE"]
+          if choice not in ("tested", "newest"):
+              raise SystemExit(f"Unknown Claude Code choice {choice!r}: use 'tested' or 'newest'.")
+          if choice == "newest" and os.environ["SUITE"] == "dry":
+              raise SystemExit("The rehearsal runs only on the tested Claude Code: the runner checks that version's own file.")
+          version = os.environ["CLAUDE_TESTED"]
+          if choice == "newest":
+              with urllib.request.urlopen("https://downloads.claude.ai/claude-code-releases/latest", timeout=60) as response:
+                  version = response.read(64).decode("ascii", "replace").strip()
+              if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                  raise SystemExit(f"Anthropic's latest pointer did not give a version number: {version[:40]!r}")
+          print(f"Claude Code {version} ({choice}; the tested version is {os.environ['CLAUDE_TESTED']})")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              print(f"CLAUDE_VERSION={version}", file=f)
+          os.environ["CLAUDE_VERSION"] = version
 
           system = os.environ["RUNNER_OS"]
           arch = {"X64": "x64", "ARM64": "arm64"}[os.environ["RUNNER_ARCH"]]
           platform = {"Linux": "linux", "Windows": "win32", "macOS": "darwin"}[system] + "-" + arch
           url = "https://downloads.claude.ai/claude-code-releases/" + os.environ["CLAUDE_VERSION"]
           with urllib.request.urlopen(url + "/manifest.json", timeout=60) as response:
-              entry = json.load(response)["platforms"][platform]
+              manifest = json.load(response)
+          if manifest.get("version") != version:
+              raise SystemExit(f"The release manifest is for {manifest.get('version')!r}, not {version}.")
+          entry = manifest["platforms"][platform]
           folder = Path(os.environ["RUNNER_TEMP"]) / "fm-bin"
           folder.mkdir()
           exe = folder / ("claude.exe" if system == "Windows" else "claude")
@@ -146,7 +172,7 @@ jobs:
         env:
           OUTCOME: ${{ steps[inputs.suite].outcome }}
         run: |
-          import json, os
+          import json, os, re
           from pathlib import Path
 
           suite = os.environ["SUITE"]
@@ -165,7 +191,16 @@ jobs:
               "release": "Open run_output_of_groups_R.txt for the release cases and each missed check.",
               "dry": "Open SUMMARY.md for the session results. STOPPED.md gives the reason if the runner stopped early.",
           }
-          lines = [message, f"Revision `{os.environ['GITHUB_SHA']}` on {os.environ['RUNNER_OS']} ({os.environ['RUNNER_ARCH']})."]
+          tested, used = os.environ["CLAUDE_TESTED"], os.environ.get("CLAUDE_VERSION", "")
+          def number(v):
+              return tuple(int(x) for x in v.split(".")) if re.fullmatch(r"[0-9]+(\.[0-9]+)*", v) else ()
+          lines = []
+          if used and number(used) > number(tested):
+              lines.append(f"This run used Claude Code {used}, which is newer than {tested}, the version the plugin was tested on. "
+                           "Whatever the result below, please send this whole results folder to the project: the address is on the "
+                           "repository's front page.")
+          lines += [message, f"Revision `{os.environ['GITHUB_SHA']}` on {os.environ['RUNNER_OS']} ({os.environ['RUNNER_ARCH']})."]
+          lines.append(f"Claude Code {used} was used." if used else "No Claude Code was downloaded.")
           if outcome not in ("skipped", ""):
               lines.append(guide[suite] + " An interrupted run may have only partial files.")
           def read_report(name):
@@ -205,7 +240,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ runner.os }}-${{ inputs.suite }}-attempt-${{ github.run_attempt }}
+          name: ${{ runner.os }}-${{ inputs.suite }}-${{ inputs.claude }}-claude-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fm-results/
           include-hidden-files: true
           if-no-files-found: error

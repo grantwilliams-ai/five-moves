@@ -566,7 +566,7 @@ class Case:
         # red run on a computer nobody can sit at can be read afterwards. Only for a failed case, only the
         # screens this case's terminal wrote (kit/tui.py, Tui.close), into <case>_screens/ beside its JSON.
         if not rec["passed"] and not limit:
-            screens = sorted(n for n in os.listdir(self.dir) if n.startswith("screen_") and n.endswith(".txt")) if os.path.isdir(self.dir) else []
+            screens = sorted(n for n in os.listdir(self.dir) if n.startswith(("screen_", "drawn_")) and n.endswith(".txt")) if os.path.isdir(self.dir) else []
             if screens:
                 folder = f"{self.name}_screens"
                 note_kit_file(folder)

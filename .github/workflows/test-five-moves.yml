@@ -4,7 +4,7 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: '23 7 * * 1' # Mondays, 07:23 UTC, on the default branch
+    - cron: '23 7 * * 1' # Mondays, 07:23 UTC, on the default branch, on the newest Claude Code
   workflow_dispatch:
     inputs:
       check:
@@ -16,6 +16,8 @@ on:
           - Windows full check
           - macOS release trial
           - Linux dry run only
+          - Linux full check on the newest Claude Code
+          - Windows full check on the newest Claude Code
 
 permissions:
   contents: read
@@ -25,24 +27,29 @@ concurrency:
   group: five-moves-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || 'changes' }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
+# Pushes and pull requests use the Claude Code the plugin was tested on; the Monday run and the two
+# "newest" choices use Anthropic's newest release (the rehearsal stays on the tested one: the runner checks
+# that version's own file). A red Monday run with a green main then points at a change in Claude Code.
 jobs:
   offline:
     if: inputs.check != 'Linux dry run only'
     name: Plugin, reading page and installation files
     uses: ./.github/workflows/run-one-check.yml
     with:
-      system: ${{ inputs.check == 'Windows full check' && 'windows-2022' || inputs.check == 'macOS release trial' && 'macos-15' || 'ubuntu-22.04' }}
+      system: ${{ (inputs.check == 'Windows full check' || inputs.check == 'Windows full check on the newest Claude Code') && 'windows-2022' || inputs.check == 'macOS release trial' && 'macos-15' || 'ubuntu-22.04' }}
       suite: offline
       minutes: 15
+      claude: ${{ (github.event_name == 'schedule' || endsWith(inputs.check, 'on the newest Claude Code')) && 'newest' || 'tested' }}
 
   cases:
-    if: github.event_name == 'schedule' || inputs.check == 'Linux full check' || inputs.check == 'Windows full check'
+    if: github.event_name == 'schedule' || inputs.check == 'Linux full check' || inputs.check == 'Windows full check' || endsWith(inputs.check, 'on the newest Claude Code')
     name: All cases in the test kit
     uses: ./.github/workflows/run-one-check.yml
     with:
-      system: ${{ inputs.check == 'Windows full check' && 'windows-2022' || 'ubuntu-22.04' }}
+      system: ${{ (inputs.check == 'Windows full check' || inputs.check == 'Windows full check on the newest Claude Code') && 'windows-2022' || 'ubuntu-22.04' }}
       suite: cases
       minutes: 125
+      claude: ${{ (github.event_name == 'schedule' || endsWith(inputs.check, 'on the newest Claude Code')) && 'newest' || 'tested' }}
 
   release:
     if: inputs.check == 'macOS release trial'
@@ -52,6 +59,7 @@ jobs:
       system: macos-15
       suite: release
       minutes: 20
+      claude: tested
 
   dry:
     if: github.event_name == 'schedule' || inputs.check == 'Linux full check' || inputs.check == 'Linux dry run only'
@@ -61,3 +69,4 @@ jobs:
       system: ubuntu-22.04
       suite: dry
       minutes: 25
+      claude: tested

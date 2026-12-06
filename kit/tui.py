@@ -9,6 +9,10 @@ not whose hands were on the keyboard.
 """
 import json, os, re, signal, threading, time
 from harness import base_env, claude_cmd, start_standin
+import drawn
+from drawn import Drawn, Shown
+
+drawn.WORD_LOG = os.environ.get("FM_WORD_LOG") or None
 
 # Two ways to give the app a terminal. On Linux and macOS: Python's own pty module. On Windows:
 # the pywinpty package (ConPTY), which is not part of Python and must be installed first
@@ -191,6 +195,10 @@ class Tui:
             raise
         self.pid = self.term.pid if os.name != "nt" else None
         self.screen = []
+        # Fifteenth pass (A3): the stream is also played onto a terminal of the app's size, so that words are
+        # read as they were drawn (Claude Code 2.1.337 sends only the letters that changed). drawn_at[i] is
+        # how many lines had been drawn before the stream's piece screen[i].
+        self.drawn, self.drawn_at = Drawn(), []
         self.read_for(7)
 
     def read_for(self, secs):
@@ -200,7 +208,12 @@ class Tui:
             if data is None:
                 return
             if data:
+                self.drawn_at.append(len(self.drawn.lines))
                 self.screen.append(data)
+                try:
+                    self.drawn.feed(data)
+                except Exception as e:  # the kit's own terminal must never stop a case; the stream is still read
+                    self.drawn.lines.append(f"(the kit could not play this piece onto its terminal: {e!r})")
 
     def wait_for(self, done, secs, settle=0.5):
         """Read until done() is true (then a moment more for the screen to settle), or until
@@ -244,9 +257,19 @@ class Tui:
         return [r for r in (json.loads(line) for line in open(self.mlog, encoding="utf-8"))
                 if r.get("kind") in ("messages", "count_tokens", "POST-other", "GET", "HEAD")]
 
-    def text(self):
+    def stream(self):
         """Everything the app sent to the terminal, in the order it was sent (not the screen)."""
         return "".join(self.screen)
+
+    def text(self, mark=0, end=None):
+        """Fifteenth pass (A3): what the app sent from the piece numbered mark on (up to the piece numbered end), and
+        after it, past a NUL that no word spans, every line it drew meanwhile as it stood on the screen. A word
+        looked for is then found when it was sent whole or drawn whole; a word that must not be there must be in
+        neither."""
+        def at(i):
+            return self.drawn_at[i] if i is not None and i < len(self.drawn_at) else len(self.drawn.lines)
+        sent = "".join(self.screen[mark:end])
+        return Shown(sent + "\x00" + "\n".join(self.drawn.lines[at(mark):at(end)]), sent, self.case.name)
 
     def close(self, how="kill"):
         """End the app. Returns True when it is gone."""
@@ -268,7 +291,8 @@ class Tui:
             self.srv.wait(5)
         except Exception:
             pass
-        open(os.path.join(self.case.dir, f"screen_{self.label}.txt"), "w", encoding="utf-8").write(self.text())
+        open(os.path.join(self.case.dir, f"screen_{self.label}.txt"), "w", encoding="utf-8").write(self.stream())
+        open(os.path.join(self.case.dir, f"drawn_{self.label}.txt"), "w", encoding="utf-8").write(self.drawn.text())
         self.closed = True
         return gone
 

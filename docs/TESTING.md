@@ -12,6 +12,7 @@ your own Claude Code is read or changed.
 |---|---|
 | `five-moves/hooks/register.test.ts` | The offline tests of the main part: `claude plugin test five-moves` (no session, no model). |
 | `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22). |
+| `kit/drawn.py` | Plays what the app sends onto a terminal of its size, so that the cases read words as they were drawn, not only as sent (Claude Code 2.1.337 sends only the letters that changed; v1.22's fifteenth pass). A failed case keeps `drawn_<name>.txt` beside `screen_<name>.txt`. |
 | `kit/reading/` | The reading page's own tests (`test_reading.py`, Python alone) and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs them. |
 | `kit/offline.py` | Runs the offline tests (the main part's and the reading page's), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
 | `kit/try_it.py` | A launcher for trying the install by hand: a shell of its own with an empty Claude Code, the stand-in, and a local copy of this repository behind the front page's install lines. |
@@ -64,16 +65,36 @@ On Windows: `WINDOWS.md`.
 - Mondays at 07:23 UTC, on the default branch, and by hand as "Linux full check": that, the whole kit,
   and the runner's dry run, on Linux.
 - By hand only: "Windows full check" (the offline part and the whole kit on Windows), "macOS release
-  trial" (the offline part and group R on a Mac), and "Linux dry run only".
-- Every run downloads Claude Code 2.1.336 from Anthropic's release site and checks it against the
-  release's own list (its size and SHA-256) before using it. No account, key or real model is used.
+  trial" (the offline part and group R on a Mac), "Linux dry run only", and "Linux full check on the
+  newest Claude Code" and "Windows full check on the newest Claude Code" (the offline part and the whole
+  kit, without the dry run).
+- **Which Claude Code.** Pushes, pull requests and the other choices use 2.1.336, the version the plugin was
+  tested on. The Monday run and the two "newest" choices use Anthropic's newest release, read at the run's
+  start, for the offline part and the cases; the dry run stays on 2.1.336, because the runner checks that
+  version's own file. So a red Monday run while the latest push is green points at a change in Claude Code,
+  and "Start here.txt" then says first that a newer Claude Code was used.
+- Every run downloads its Claude Code from Anthropic's release site and checks it against that release's
+  own list (its version, size and SHA-256) before using it. No account, key or real model is used.
 - The reports of each run can be downloaded from the run's page for 7 days. A case that fails in the
   real app keeps that case's screens (`<case>_screens/`, named in its `<case>.json`), so that a run on a
   machine nobody sat at can be read afterwards.
 
 Both files have run there (private repository, 2026-12-05).
 
-**What the runs on this build showed (2026-12-05, v1.22 after its fourteenth pass):**
+**What the runs on this build showed (2026-12-06, v1.22 after its fifteenth pass; the plugin as in the
+fourteenth):**
+
+- Linux full check on the newest Claude Code (Ubuntu 22.04, Claude Code 2.1.337): 208 cases, 189 passed,
+  18 known limits, 1 not run (U18, Windows only), 0 failed; 1546 of 1546 checks held; offline tests passed.
+- Windows full check on the newest Claude Code (Windows Server 2022, Claude Code 2.1.337): 208 cases, 187
+  passed, 16 known limits, 5 not run there (A16, G31, G38, T27b, U8), 0 failed; 1476 of 1476 checks held;
+  offline tests passed.
+- Linux full check (Ubuntu 22.04, Claude Code 2.1.336): 208 cases, 189 passed, 18 known limits, U18 not
+  run, 0 failed; 1546 of 1546 checks held; offline tests passed; the dry run to its end.
+- "Start here.txt" of the two runs on the newest Claude Code opened by saying that it was newer than the
+  tested one; that of the run on 2.1.336 did not.
+
+**What the runs on the fourteenth pass's build showed (2026-12-05):**
 
 - On every push (Ubuntu 22.04): the offline tests 581 of 581, the reading tests, and both validations.
 - Linux full check (Ubuntu 22.04, Python 3.10.12, 58 minutes): 207 cases, 188 passed, 18 known limits,
@@ -101,8 +122,20 @@ Both files have run there (private repository, 2026-12-05).
 
 ## Last full run (v1.22)
 
-2026-12-05, 19:32 to 20:33 EST, Linux, Claude Code 2.1.336, after the last change to the plugin
-(v1.22's fourteenth pass):
+2026-12-06, 01:44 to 02:42 EST, Linux, Claude Code 2.1.337, by the project manager on a frozen copy of the
+build of v1.22's fifteenth pass (the plugin as after its fourteenth; the kit reads the screen as drawn, see
+`kit/drawn.py`):
+
+- Kit: 208 cases, 189 passed, 18 known limits, 1 not run (U18, Windows only), 0 failed; 1546 of 1546
+  checks held. Offline tests, the reading page's own tests and both validations passed on 2.1.337.
+- The same build on GitHub: see "On GitHub" above (Linux and Windows on 2.1.337, Linux on 2.1.336 with
+  the dry run; none failed).
+- On 2.1.337 a typed prompt also goes out in a side request for the session's title; a prompt the plugin
+  drops does not (T33). An earlier run on 2.1.337 (00:36 to 01:35) missed one check of T21 by a fault of
+  the kit's new screen reading (a line counted twice); fixed before the runs above.
+
+The run before it, 2026-12-05, 19:32 to 20:33 EST, Linux, Claude Code 2.1.336, after the last change to the
+plugin (v1.22's fourteenth pass; the kit then had 207 cases):
 
 - Kit: 207 cases (171 in the real app, 36 of the helper alone). 188 passed, 18 confirmed a known limit
   (all older ones; no v1.22 case is a limit), 0 failed, 1 not run (U18, Windows only). 1541 of 1541 checks held.
