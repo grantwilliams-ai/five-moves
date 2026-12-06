@@ -24,11 +24,14 @@ PLUGIN = os.path.abspath(os.environ.get("FM_PLUGIN", os.path.join(KIT, "..", "fi
 # long paths longer. Elsewhere: the system's temporary folder (v1.22: no path of the builder's own
 # machine is written here any more).
 def _scratch():
-    if os.environ.get("FM_SCRATCH"):
-        return os.environ["FM_SCRATCH"]
     if os.name == "nt":
-        return os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "fm122")
-    return os.path.join(tempfile.gettempdir(), "fm-kit-v1.22", "runs")
+        return os.environ.get("FM_SCRATCH") or os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "fm122")
+    # Thirteenth pass (A7): spelled as the system resolves it, links taken out. On a Mac the temporary
+    # folder is under /var/folders, and /var is a link to /private/var: Claude Code names the workspace by
+    # its real path, so the folder the kit marks as trusted must be spelled that way too.
+    base = os.environ.get("FM_SCRATCH") or os.path.join(tempfile.gettempdir(), "fm-kit-v1.22", "runs")
+    os.makedirs(base, exist_ok=True)
+    return os.path.realpath(base)
 
 
 SCRATCH = _scratch()
@@ -291,13 +294,16 @@ def start_standin(script_path, log_path, extra=()):
                 srv.wait(10)
             except Exception:
                 pass
-            tries.append(f"try {n}: running, never reached at /ready in {STANDIN_WAIT} s (last: {last[:200]})")
+        try:
+            with open(err_path, "rb") as f:
+                said = f.read().decode("utf-8", "replace").strip()[-400:]
+        except OSError:
+            said = "(its error stream could not be read)"
+        # Thirteenth pass (A6): what it wrote is kept in both cases (the stand-in says when it is bound and
+        # when it listens, with the time), and the time this try began, to read those against.
+        if code is None:
+            tries.append(f"try {n}: running, never reached at /ready in {STANDIN_WAIT} s (last: {last[:200]}); began at {time.time() - (time.monotonic() - began):.3f}; it wrote: {said or '(nothing)'}")
         else:
-            try:
-                with open(err_path, "rb") as f:
-                    said = f.read().decode("utf-8", "replace").strip()[-400:]
-            except OSError:
-                said = "(its error stream could not be read)"
             tries.append(f"try {n}: ended with code {code}; it wrote: {said or '(nothing)'}")
     raise StandinDidNotStart("the stand-in did not start. " + " | ".join(tries))
 
@@ -360,9 +366,11 @@ def clear_folder(path):
 class Case:
     latest = None
 
-    def __init__(self, name, plugin=PLUGIN):
+    def __init__(self, name, plugin=PLUGIN, folder=None):
         self.name, self.plugin = name, plugin
-        self.dir = case_folder(name)
+        # Thirteenth pass (A3): a case may name its own folder (one with a space in it, say), in place of
+        # the one made from its name.
+        self.dir = os.path.join(SCRATCH, folder) if folder else case_folder(name)
         if os.path.exists(self.dir):
             clear_folder(self.dir)
         for d in ("cfg", "home", "ws"):

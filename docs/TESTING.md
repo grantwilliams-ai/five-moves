@@ -86,16 +86,15 @@ On Windows: `WINDOWS.md`.
 
 ## Last full run (v1.22)
 
-2026-12-05, 17:18 to 18:16 EST, Linux, Claude Code 2.1.336, after the last change to the plugin's code
-(v1.22's twelfth pass):
+2026-12-05, 19:32 to 20:33 EST, Linux, Claude Code 2.1.336, after the last change to the plugin
+(v1.22's fourteenth pass):
 
-- Kit: 205 cases (169 in the real app, 36 of the helper alone). 186 passed, 18 confirmed a known limit
-  (all older ones; no v1.22 case is a limit), 0 failed, 1 not run (U18, Windows only). 1523 of 1523 checks held.
+- Kit: 207 cases (171 in the real app, 36 of the helper alone). 188 passed, 18 confirmed a known limit
+  (all older ones; no v1.22 case is a limit), 0 failed, 1 not run (U18, Windows only). 1541 of 1541 checks held.
   The first start after an install (T29), 40 times in all on this plugin: every round passed (see
   `CHANGES_v1.22.md` for the orders seen). (An offline test also runs every order of the two loads' steps.)
-- Offline tests: 575 of 575, and the reading page's own tests 25 of 25. Validation of the plugin and of
-  the marketplace: passed, no warning. The offline tests also pass as on computers set to UTC, UTC−11,
-  UTC+14, UTC+5:45, London and New York.
+- Offline tests: 581 of 581, and the reading page's own tests 25 of 25. Validation of the plugin and of
+  the marketplace: passed, no warning.
 - On Windows (one laptop, by the project manager, 2026-12-05, 15:03 to 17:13 EST), the whole kit with
   the eleventh pass's build (not yet this one), on Python 3.13 and on 3.10: 205 cases, 183 passed, 16
   known limits, 5 not run there, 1 failed (I5, see `WINDOWS.md`); offline tests 572 of 572.

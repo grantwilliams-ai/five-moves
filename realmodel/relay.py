@@ -471,6 +471,12 @@ class H(BaseHTTPRequestHandler):
 class Tcp(ThreadingHTTPServer):
     daemon_threads = True
 
+    def server_bind(self):
+        # Thirteenth pass: bound and named without http.server's lookup of this computer's full name
+        # (socket.getfqdn), which can take a very long time on some Macs (as the kit's stand-in).
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
 
 class Door(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True

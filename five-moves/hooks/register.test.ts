@@ -557,16 +557,28 @@ function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unread
 let activity = 0 // every file or helper call the world answers counts one
 // (Read through globalThis: the tests declare no Node or DOM types, as with `process` above.)
 const tick = () => new Promise<void>(r => (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => unknown }).setTimeout(() => r(), 0))
+// Fourteenth pass (A1 from GitHub's Windows machine): six quiet turns of the event loop were not always enough
+// on a slow or busy machine. Work the plugin awaits that is not the world's (its SHA-256 by crypto.subtle,
+// answered off the event loop) could then still be under way, so a test read the files too early (seen on
+// GitHub's Windows machine once, and here on one busy CPU). Quiet now also means a stretch of real time with
+// nothing new: SETTLE_QUIET_MS. The plugin itself keeps time only by Claude Code's clock (the tests' made-up one).
+const SETTLE_QUIET_MS = 50
 const settle = async () => {
+  const entered = activity
   let last = -1
   let still = 0
-  for (let i = 0; i < 5000 && still < 6; i += 1) {
+  let quietSince = Date.now()
+  for (let i = 0; i < 5000; i += 1) { // (a world that never goes quiet is left after 5000 turns, as before)
     await tick()
     if (activity === last) still += 1
     else {
       still = 0
       last = activity
+      quietSince = Date.now()
     }
+    // Nothing at all happened since this wait began: six quiet turns, as before (a test that waits on a
+    // held-back answer loops over this). Something happened: also the stretch of real quiet after it.
+    if (still >= 6 && (activity === entered || Date.now() - quietSince >= SETTLE_QUIET_MS)) break
   }
 }
 const started = async ($: { session: { start: (e: never) => Promise<unknown> } }) => {
@@ -2708,10 +2720,16 @@ test('Astra: with very many status files and slow reads, a run still tries copie
   on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
   setVersion('2.1.334')
   for (const id of ids) disk.set(`/cfg/projects/p/${id}.jsonl`, text + '{"type":"user","text":"later"}\n')
-  await started($)
   const done = () => ids.filter(id => read(disk, `${DIR}/copies/${id}.json`).good.dest !== `${DIR}/archives/${id}/old`)
+  // Fourteenth pass (A1): the run's upkeep is waited for until its copies are there (at most 50 waits for
+  // quiet), then the count must be exactly that: a slow machine only takes longer to get there.
+  await started($)
+  for (let i = 0; i < 50 && done().length < 5; i += 1) await settle()
+  await settle()
   expect(done().length).toBe(5)
   await started($)
+  for (let i = 0; i < 50 && done().length < 10; i += 1) await settle()
+  await settle()
   expect(done().length).toBe(10)
 })
 
@@ -4483,8 +4501,15 @@ test('v1.21 item 4: the start does not wait for another session\'s owed Archive 
   let letGo: () => void = () => undefined
   const gate = new Promise<void>(resolve => (letGo = resolve))
   faults.slowCopy = () => gate
-  const first = await Promise.race([$.session.start({ cwd: '/ws' } as never).then(() => 'the start returned'), settle().then(() => 'the start is still waiting')])
-  expect(first).toBe('the start returned')
+  // Fourteenth pass (A1): not a race against one wait, which a busy machine could lose: the copy is held back
+  // for as long as the test runs, and the start must return meanwhile (within 200 waits for quiet).
+  let returned = false
+  const start = $.session.start({ cwd: '/ws' } as never).then(() => {
+    returned = true
+  })
+  for (let i = 0; i < 200 && !returned; i += 1) await settle()
+  expect(returned ? 'the start returned' : 'the start is still waiting').toBe('the start returned')
+  await start
   expect(waits()).toBe(1) // handed to Claude Code, so that a run with no terminal waits for it at its exit
   expect(read(disk, `${DIR}/copies/${OTHER_ID}.json`).status).toBe('owed')
   letGo()
@@ -5304,6 +5329,17 @@ plainTest122('v1.22 twelfth pass A3: on Windows a set Python that is gone; one i
   // command, quoted the same way for that path (configLine, as the plugin prints it).
   expect(text).toContain(`setting to ${pf} (for a copy loaded with --plugin-dir`)
   expect(configLine('five-moves@grantwilliams-ai', pf, true)).toBe(`claude plugin install five-moves@grantwilliams-ai --config "python=${pf}"`)
+})
+// Thirteenth pass (A4): a set value that fails and another Python found by the search: /fm-status details says
+// which one the search found first and how it asked (on Windows the py launcher, before the PATH).
+plainTest122('v1.22 thirteenth pass A4: details names the Python the search found first, and the py launcher that named it', { options: { python: '/opt/gone/python3' } }, async ($, on) => {
+  world122(on, { [STATE]: held('ACTIVE') }, [], {
+    env: { ...WIN_ENV, PATH: 'C:\\Windows;C:\\Program Files\\Python313' },
+    pythons: { 'C:\\Windows\\py.exe': { base: WIN_PY }, [WIN_PY]: { base: WIN_PY }, 'C:\\Program Files\\Python313\\python.exe': { base: 'C:\\Program Files\\Python313\\python.exe' } },
+  })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  const shown = await details($)
+  expect(shown).toContain(`The search for another Python found ${WIN_PY} (asked as C:\\Windows\\py.exe -3) first, in the plugin's order`)
 })
 const STORE_ALIAS = 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe'
 const STORE_BASE = 'C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_3.12.2032.0_x64__qbz5n2kfra8p0\\python.exe'
@@ -6664,4 +6700,60 @@ test('v1.22 eleventh pass A6: a page that is gone, with no usable Python, is not
   world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: JSON.stringify(good), [`${DIR}/pages/${SID}.json`]: JSON.stringify({ v: 1, session: SID, pages: { [dest]: { state: 'missing', at: 't' } } }) }, [], { noHelper: true })
   const shown = await status($)
   expect(shown).toContain("Reading page: it was made, and is no longer there; it is made again once the plugin's Python is put right.")
+})
+
+// ---------------------------------------------------------------- v1.22 fourteenth pass
+// On Windows every place the plugin says to a person is spelled with backslashes throughout (Grant's word:
+// "Yes, tidy them"). The made-up Windows computer here: the helper says it runs on Windows (its launch answer),
+// the plugin's own folder is /cfg/five-moves (formed with "/"), and the copy's folder on file is in the mixed form the two parts made on a real Windows computer
+// (C:\cfg/five-moves/archives/...\...). Every sentence the scenarios make is walked: no word in it may hold
+// both kinds of slash, and none of the plugin's own places may hold a forward one. Only what is shown changes.
+const WIN_CFG_ENV = { ...WIN_ENV }
+const WIN_DEST = `C:\\cfg/five-moves/archives/${SID}/2027-01-15T08-00-00-000Z_after-turn_abcdef`
+const words = (text: string) => text.split(/\s+/)
+const mixedWords = (texts: string[]) => texts.flatMap(words).filter(w => w.includes('/') && w.includes('\\'))
+const ownPlaces = (texts: string[]) => texts.flatMap(words).filter(w => /(?:^|[\\/])cfg[\\/]five-moves/.test(w))
+const winCopy = (extra: object = {}) =>
+  JSON.stringify({ v: 4, session: SID, status: 'saved', owed: [], tries: 1, laterFailures: 0, lastTry: '2027-01-15T08:00:00.000Z', good: { dest: WIN_DEST, digest: 'd1', bytes: 100, files: 1, holds: ['toolu_a1'], checkedAt: '2027-01-15T08:00:00.000Z', rev: 1 }, ...extra })
+test('v1.22 fourteenth pass: on Windows no sentence the plugin says holds a place with both kinds of slash (status, details, refusals, report)', { options: { python: WIN_PY } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: winCopy() }, [], { env: WIN_CFG_ENV, proof: 'windows', pythons: { [WIN_PY]: { base: WIN_PY } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  const texts = [
+    await status($),
+    await details($),
+    String((await $.tool.call(BASH)).deny),
+    await report($),
+    ...logs.map(l => String(JSON.parse(l).text)),
+  ]
+  const own = ownPlaces(texts)
+  expect(own.length).toBeGreaterThan(2) // the scenarios do say the plugin's own places
+  expect(mixedWords(texts)).toEqual([])
+  expect(own.filter(w => w.includes('/'))).toEqual([])
+})
+test('v1.22 fourteenth pass: on Windows the copy sentence, the record folder and the saved report are said with backslashes, and are the same places', { options: { python: WIN_PY } }, async ($, on) => {
+  world122(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: winCopy() }, [], { env: WIN_CFG_ENV, proof: 'windows', pythons: { [WIN_PY]: { base: WIN_PY } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  const shown = await details($)
+  expect(shown).toContain(`, in ${WIN_DEST.replace(/\//g, '\\')}.`)
+  expect(shown).toContain('Record folder: \\cfg\\five-moves\\record\\.')
+  const r = await report($)
+  expect(r).toMatch(/Saved as \\cfg\\five-moves\\reports\\report-[0-9T-]+Z\.txt\./)
+})
+test('v1.22 fourteenth pass: with no Python, on Windows the last saved copy is said with backslashes', { options: { python: WIN_PY } }, async ($, on) => {
+  world122(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: winCopy() }, [], { noHelper: true, env: WIN_CFG_ENV, proof: 'windows', pythons: { [WIN_PY]: { base: WIN_PY } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  const texts = [await status($), await details($), String((await $.tool.call(BASH)).deny)]
+  expect(texts.join('\n')).toContain(WIN_DEST.replace(/\//g, '\\'))
+  expect(mixedWords(texts)).toEqual([])
+})
+test('v1.22 fourteenth pass: elsewhere than Windows a place is said as it is (the copy sentence names the folder on file, byte for byte)', async ($, on) => {
+  world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: copyOnFile(['toolu_a1']) })
+  const shown = await details($)
+  expect(shown).toContain(`, in ${SP_DEST}.`)
+  expect(shown).toContain(`Record folder: ${DIR}/record/.`)
+})
+plainTest('v1.22 fourteenth pass: the report\'s own check finds a place in either spelling', async () => {
+  const facts = { madeAt: '2027-01-15T08:00:00.000Z', plugin: '1.22.0', claude: '2.1.336', claudeBase: '2.1.336', system: 'Windows', loadedFrom: 'C:\\cfg\\five-moves', state: 'ACTIVE', setupKind: '', python: 'x', proof: 'x', namedRows: 'x', offer: true, commands: 'x', moves: 'made', copy: 'none on file', copyOwed: 0, trouble: [], events: 0, lastEvents: [], recordMisses: 0, bornAsCopy: false } as unknown as ReportFacts
+  expect(reportBlock(facts, ['C:\\cfg/five-moves']).withheld).toBe(1)
+  expect(reportBlock(facts, ['C:/cfg/five-moves']).withheld).toBe(1)
 })

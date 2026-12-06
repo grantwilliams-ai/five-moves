@@ -24,6 +24,11 @@ hold in any time zone and on any drive, a `.gitattributes` so that a clone on Wi
 a `.gitignore` for what a test run leaves, the kit's stand-in asked without a proxy (it did not answer on
 the Mac) and saying why when it does not start, and a real Python in I5's folder with a space on Windows.
 
+**Thirteenth and fourteenth passes (2026-12-05):** real-app cases for a Python setting whose path has a space
+(I6) and a user folder whose name has a space (I7); the kit's stand-in started on a Mac for the first time,
+where group R then passed; `/fm-status details` says which Python a search found first; and, at Grant's
+word, every place the plugin says on Windows is spelled with backslashes throughout.
+
 Made installable: a repository with its own marketplace file, an icon, and the plugin finding Python 3
 by itself.
 

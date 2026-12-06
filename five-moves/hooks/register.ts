@@ -370,6 +370,17 @@ async function firstRun($: Engine): Promise<boolean> {
 // at a move or a release: the local time and its zone where the module knows the zone, else UTC
 // and said so. The exact stamp stays in details, in the files, and in every text stored in a
 // conversation (the release line).
+// Fourteenth pass (Grant's word, 2026-12-05: "Yes, tidy them"): a place on this computer as it is said to a
+// person. On Windows the plugin's own folders are formed with "/" after Claude Code's config folder, and the
+// helper's with "\\", so one place could be said with both kinds of slash; there it is said with backslashes
+// throughout (a network place keeps its two leading ones). Only what is shown changes: the paths used for
+// file calls, compared, saved, recorded or passed to the helper stay exactly as they are. Elsewhere the
+// place is said as it is, byte for byte.
+// A place is taken for a Windows one when this is Windows, or when it is shaped as one itself (a drive letter
+// or two backslashes in front): a place never starts so elsewhere, and a sentence made before the system is
+// decided says it the same way.
+const WIN_PLACE = /^(?:[A-Za-z]:[\\/]|\\\\)/
+const shownPlace = (p: string | undefined): string => (typeof p === 'string' && (isWin === true || WIN_PLACE.test(p)) ? p.replace(/\//g, '\\') : String(p))
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 function plainTime(at: string | undefined): string {
   if (!at) return 'an unknown time'
@@ -553,6 +564,9 @@ let pythonFoundAt: string | undefined // when this plugin found and saved it
 let pythonIssue: string | undefined // why this launch has no Python it can use, in the plugin's own words; undefined: it has one
 let pythonHandedOver = false // this module saved a found setting (Claude Code then loads the module again)
 let pythonTried: string[] = [] // what the last search tried, for /fm-status details
+// Thirteenth pass (A4): where a set value failed and the search found another, which one it found first and
+// how it was asked (on Windows the py launcher comes first), for /fm-status details.
+let pythonFoundFirst = ''
 const pyVersions = new Map<string, string>() // tenth pass (R): the version each checked program gave
 let pluginRoot = ''
 // Eighth pass (A): whether this is Windows, by one decision used everywhere. Up to the seventh pass it was
@@ -796,7 +810,7 @@ async function onPath($: Engine, ctx: PyCtx, name: string, tried: string[], insi
   }
   return out
 }
-type PyLook = { found?: string; tried: string[]; fails: PyFail[]; inside: string[] }
+type PyLook = { found?: string; by?: string; tried: string[]; fails: PyFail[]; inside: string[] }
 async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
   const win = ctx.win
   // Fourth pass (small items): where the session's folder cannot be found, no candidate could be
@@ -886,7 +900,7 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
       if (seenNames.has(key)) continue
       seenNames.add(key)
       const fail = await pythonFails($, name, ctx)
-      if (!fail) return { found: name, tried, fails, inside }
+      if (!fail) return { found: name, by: starter.join(' '), tried, fails, inside }
       tried.push(`${name}: ${fail.why}`)
       fails.push(fail)
       if (fail.kind === 'inside') inside.push(name)
@@ -1050,6 +1064,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   runPython = ''
   pythonIssue = undefined // fifth pass (A2): whatever a guard before the start found, this check decides
   pythonTried = []
+  pythonFoundFirst = ''
   const ctx = await pyContext($, cwd)
   const win = ctx.win
   let note = await readFoundNote($)
@@ -1087,6 +1102,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
         const look = await lookForPython($, ctx)
         pythonTried = [...pythonTried, ...look.tried]
         other = look.found
+        if (look.found) pythonFoundFirst = `${look.found} (asked as ${look.by ?? look.found})`
         late = !other && look.fails.some(f => f.kind === 'time')
       }
       // Fifth pass (B4): the search for another ran out of time: said as that, not "install".
@@ -1578,7 +1594,7 @@ async function update($: Engine, path: string, lock: string, decide: (raw: strin
       }
       return { isWritten: true, isKept: keep ? r.aside === true : undefined }
     }
-    if (r.why !== 'changed') throw new Error(r.why === 'busy' ? 'another writer holds the lock' : `the file ${path} could not be written (${r.detail ?? r.why ?? 'unknown'})`)
+    if (r.why !== 'changed') throw new Error(r.why === 'busy' ? 'another writer holds the lock' : `the file ${shownPlace(path)} could not be written (${r.detail ?? r.why ?? 'unknown'})`)
   }
   throw new Error('the file kept changing while this writer tried to replace it')
 }
@@ -2438,14 +2454,14 @@ function copyKind(st: CopyStatus | 'none' | 'unreadable' | undefined, inForce?: 
 // with when and where, not as kept or failed because it cannot be checked now (the same in fm.py).
 const NO_PY_CHECK = "It can be checked again once the plugin's Python is put right."
 function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | undefined, canStatus: boolean, noPython = false): string {
-  if (noPython && (kind === 'saved' || kind === 'kept') && typeof st === 'object' && st.good) return `Its Archive copy was last saved and checked at ${st.good.checkedAt}, in ${st.good.dest}${kind === 'kept' ? ', and is not known to match the conversation now' : ''}. ${NO_PY_CHECK}`
+  if (noPython && (kind === 'saved' || kind === 'kept') && typeof st === 'object' && st.good) return `Its Archive copy was last saved and checked at ${st.good.checkedAt}, in ${shownPlace(st.good.dest)}${kind === 'kept' ? ', and is not known to match the conversation now' : ''}. ${NO_PY_CHECK}`
   const why = canStatus ? ` (/${CMD_STATUS} shows why)` : ''
   const more = canStatus ? ` (/${CMD_STATUS} shows more)` : ''
   const r = typeof st === 'object' ? readableOf(st) : undefined
   switch (kind) {
     case 'saved':
       // Ninth pass (A13): with its folder, as the notice after the turn says it.
-      return `Its Archive copy is saved and checked${typeof st === 'object' && st.good ? `, in ${st.good.dest}` : ''}.`
+      return `Its Archive copy is saved and checked${typeof st === 'object' && st.good ? `, in ${shownPlace(st.good.dest)}` : ''}.`
     case 'kept':
       return `Its Archive copy is kept and was checked, but is not known to match the conversation now${why}.`
     case 'unverified':
@@ -2645,7 +2661,9 @@ const minute = (at: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? `${at.sl
 // The private values the block must not hold: shorter than 3 characters they match as a whole word only.
 function holds(line: string, value: string): boolean {
   if (!value) return false
-  if (value.length >= 3) return line.includes(value) || line.toLowerCase().includes(value.toLowerCase())
+  // Fourteenth pass: a place is found in either spelling (either kind of slash), as it may be said either way.
+  const slashes = (x: string) => x.replace(/\\/g, '/').toLowerCase()
+  if (value.length >= 3) return line.includes(value) || line.toLowerCase().includes(value.toLowerCase()) || slashes(line).includes(slashes(value))
   return new RegExp(`(^|[^A-Za-z0-9])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9]|$)`, 'i').test(line)
 }
 export function reportBlock(f: ReportFacts, privates: string[]): { text: string; withheld: number } {
@@ -2780,10 +2798,10 @@ async function pageOf($: Engine, session: string, dest: string): Promise<PageSta
   }
 }
 function pageLine(p: PageState | undefined, dest: string, now: number): string {
-  const there = `Reading page: "${PAGE_FILE}", in ${dest}, beside the saved conversation file.`
+  const there = `Reading page: "${PAGE_FILE}", in ${shownPlace(dest)}, beside the saved conversation file.`
   if (!p) return 'Reading page: not made yet.'
   if (p.state === 'there') return there
-  if (p.state === 'changed') return `Reading page: "${PAGE_FILE}" in ${dest} is not the one Five Moves made (changed, or put there by hand); it is left as it is.`
+  if (p.state === 'changed') return `Reading page: "${PAGE_FILE}" in ${shownPlace(dest)} is not the one Five Moves made (changed, or put there by hand); it is left as it is.`
   if (p.state === 'missing')
     return runPython
       ? 'Reading page: it was made, and is no longer there; /fm-status makes it again.'
@@ -3263,7 +3281,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     // Archive is owed: the status goes on saying what happened, not only the try that saw it.
     const dropped = [...(cur?.dropped ?? []).filter(d => !gone.some(x => x.archive === d.archive && samePath(x.dest, d.dest, osSaysWindows))), ...gone.map(x => ({ archive: x.archive, session: x.session, dest: x.dest, at: now }))].filter(d => !isKept(d.archive))
     const lost = dropped.find(d => d.archive === inForce)
-    const notHere = NOT_MADE_HERE + (lost ? ` (the checked copy kept for session ${lost.session} that held them, ${lost.dest}, was read again at ${lost.at} and was gone, changed, or could not be read)` : '')
+    const notHere = NOT_MADE_HERE + (lost ? ` (the checked copy kept for session ${lost.session} that held them, ${shownPlace(lost.dest)}, was read again at ${lost.at} and was gone, changed, or could not be read)` : '')
     const failed = result.ok ? (left.length ? (isCarried && left.some(o => o.archive === inForce) ? notHere : NO_RECEIPT_YET) : undefined) : result.why
     const isSaved = left.length === 0 && !stale && good !== undefined
     // The session's own tries (turn end, prompt, status, close) are never held back. Later runs
@@ -3331,19 +3349,19 @@ function copyShort(st: CopyStatus, inForce?: string): string {
       // Ninth pass (A4): where the Archive's own call and receipt are in a copy kept for another
       // session (this session carries a helper's Archive), that folder is named too: both are needed.
       const other = (st.elsewhere ?? []).filter(x => inForce === undefined || inForce === '' || x.archive === inForce)
-      const both = other.length ? ` This conversation is there; the Archive's own call and receipt are in the copy kept for session ${other.map(x => `${x.session}, in ${x.dest}`).join('; and for session ')}. Keep both folders.` : ''
-      return `Archive copy: saved and checked, in ${g?.dest}.${both}${st.unwritten ? ' The plugin could NOT write this down in its copy status file; it tries again.' : ''}`
+      const both = other.length ? ` This conversation is there; the Archive's own call and receipt are in the copy kept for session ${other.map(x => `${x.session}, in ${shownPlace(x.dest)}`).join('; and for session ')}. Keep both folders.` : ''
+      return `Archive copy: saved and checked, in ${shownPlace(g?.dest)}.${both}${st.unwritten ? ' The plugin could NOT write this down in its copy status file; it tries again.' : ''}`
     }
     case 'failed':
-      return `Archive copy: the last check of the copy in ${g?.dest} failed (at ${plainTime(r?.at)}); it was last checked whole at ${plainTime(g?.checkedAt)}.`
+      return `Archive copy: the last check of the copy in ${shownPlace(g?.dest)} failed (at ${plainTime(r?.at)}); it was last checked whole at ${plainTime(g?.checkedAt)}.`
     case 'kept':
-      return `Archive copy: a checked copy is kept in ${g?.dest}; it last matched the conversation at ${plainTime(g?.checkedAt)} and is not known to match it now.`
+      return `Archive copy: a checked copy is kept in ${shownPlace(g?.dest)}; it last matched the conversation at ${plainTime(g?.checkedAt)} and is not known to match it now.`
     case 'unverified':
-      return `Archive copy: the conversation was copied, in ${g?.dest}, but Five Moves could not verify the Archive that holds this session.`
+      return `Archive copy: the conversation was copied, in ${shownPlace(g?.dest)}, but Five Moves could not verify the Archive that holds this session.`
     case 'pending':
       return 'Archive copy: being made and checked.'
     default:
-      return `Archive copy: NOT saved and checked yet (${st.lastTryFailed ?? st.owed[0]?.why ?? st.stale?.why ?? 'unknown'}).${g ? ` The checked copy on file, in ${g.dest}, does not hold it.` : ''}`
+      return `Archive copy: NOT saved and checked yet (${st.lastTryFailed ?? st.owed[0]?.why ?? st.stale?.why ?? 'unknown'}).${g ? ` The checked copy on file, in ${shownPlace(g.dest)}, does not hold it.` : ''}`
   }
 }
 
@@ -3351,17 +3369,17 @@ function copyLine(st: CopyStatus | undefined, inForce?: string): string {
   const later = 'It is tried again when this turn ends, at the next prompt or status command, when the session closes, and by later runs of the plugin.'
   if (!st) return 'Archive copy: none on record.'
   const g = st.good
-  const where = g ? `${g.checkedAt}, ${g.bytes} bytes in ${g.files} file(s), in ${g.dest}` : ''
+  const where = g ? `${g.checkedAt}, ${g.bytes} bytes in ${g.files} file(s), in ${shownPlace(g.dest)}` : ''
   const held = g && g.holds.length ? ` It holds, each with its receipt, the Archive call(s): ${g.holds.join(', ')}.` : ''
   // An Archive this session carries and did not make: where its own call and receipt are kept.
   const carried = (st.elsewhere ?? [])
     .map(
       x =>
-        ` That is this session's own conversation. This session did not make the Archive ${x.archive}: the hold came with its conversation when the session was copied, and that Archive's own call and receipt are not in this session's files or in its copy. They are in the checked copy kept for session ${x.session}: ${x.dest} (checked against its original at ${x.checkedAt}; read again and found whole at ${x.seenAt}). That copy is read again at every check except the short one made as a session closes, and if it is then gone or changed this line stops saying "saved".`,
+        ` That is this session's own conversation. This session did not make the Archive ${x.archive}: the hold came with its conversation when the session was copied, and that Archive's own call and receipt are not in this session's files or in its copy. They are in the checked copy kept for session ${x.session}: ${shownPlace(x.dest)} (checked against its original at ${x.checkedAt}; read again and found whole at ${x.seenAt}). That copy is read again at every check except the short one made as a session closes, and if it is then gone or changed this line stops saying "saved".`,
     )
     .join('')
   const unwritten = st.unwritten ? ` The plugin could NOT write this down in its copy status file (${st.unwritten}); it tries again, and until then a later run checks the copy anew.` : ''
-  if (shownKind(st, inForce) === 'saved' && g) return `Archive copy: saved and checked against the original at ${g.checkedAt} (${g.bytes} bytes in ${g.files} file(s)), in ${g.dest}.${held}${carried}${unwritten}`
+  if (shownKind(st, inForce) === 'saved' && g) return `Archive copy: saved and checked against the original at ${g.checkedAt} (${g.bytes} bytes in ${g.files} file(s)), in ${shownPlace(g.dest)}.${held}${carried}${unwritten}`
   const why = st.lastTryFailed ?? st.owed[0]?.why ?? st.stale?.why ?? 'unknown'
   // Fifth pass (B1): a failed re-read of the copy on file is said beside a debt too, not hidden by it.
   if (copyKind(st, inForce) === 'unverified' && g) return `Archive copy: the conversation was copied and checked against the original at ${where}. Five Moves could not verify the Archive that holds this session: its saved state names no Archive call, so nothing shows that this Archive is in the copy.${unwritten}`
@@ -3375,9 +3393,9 @@ function copyLine(st: CopyStatus | undefined, inForce?: string): string {
     // v1.21 (Astra): two questions, answered apart. Second pass: a copy that failed its last
     // re-read is not called "kept"; a re-read made for another copy is not shown.
     const r = readableOf(st)
-    if (r && !r.intact) return `Archive copy: the last check of the copy in ${g.dest} failed (at ${r.at}${r.why ? `: ${r.why}` : ''}). It was last checked whole at ${g.checkedAt}.${held} ${later}${unwritten}`
+    if (r && !r.intact) return `Archive copy: the last check of the copy in ${shownPlace(g.dest)} failed (at ${r.at}${r.why ? `: ${r.why}` : ''}). It was last checked whole at ${g.checkedAt}.${held} ${later}${unwritten}`
     const canRead = r ? ` The copy can still be read: it was read again at ${r.at} and is whole.` : ''
-    return `Archive copy: kept, ${g.bytes} bytes in ${g.files} file(s), in ${g.dest}.${held}${canRead} It last matched the conversation at ${g.checkedAt}; it is not known to match it now (${why}). ${later}${unwritten}`
+    return `Archive copy: kept, ${g.bytes} bytes in ${g.files} file(s), in ${shownPlace(g.dest)}.${held}${canRead} It last matched the conversation at ${g.checkedAt}; it is not known to match it now (${why}). ${later}${unwritten}`
   }
   return `Archive copy: NOT saved (${why}). ${later} The conversation itself stays where Claude Code keeps it${st.source ? `: ${st.source}` : ''}.${unwritten}`
 }
@@ -3925,8 +3943,8 @@ export const register: Register = (on, options) => {
         const lastGood = !runPython && known?.good && (fileKind === 'saved' || fileKind === 'kept') ? known.good : undefined
         if (lastGood) {
           const notNow = fileKind === 'kept' ? ', and is not known to match the conversation now' : ''
-          copy = `Archive copy: last saved and checked at ${plainTime(lastGood.checkedAt)}, in ${lastGood.dest}${notNow}. ${NO_PY_CHECK}`
-          copyLong = `Archive copy: last saved and checked at ${lastGood.checkedAt}, ${lastGood.bytes} bytes in ${lastGood.files} file(s), in ${lastGood.dest}${notNow}. ${NO_PY_CHECK}`
+          copy = `Archive copy: last saved and checked at ${plainTime(lastGood.checkedAt)}, in ${shownPlace(lastGood.dest)}${notNow}. ${NO_PY_CHECK}`
+          copyLong = `Archive copy: last saved and checked at ${lastGood.checkedAt}, ${lastGood.bytes} bytes in ${lastGood.files} file(s), in ${shownPlace(lastGood.dest)}${notNow}. ${NO_PY_CHECK}`
           checked = lastGood
         } else if (!runPython && known) {
           copy = `${copyShort(known, archiveId(s))} ${NO_PY_CHECK}`
@@ -3950,7 +3968,7 @@ export const register: Register = (on, options) => {
         // A session the person has reopened: what is on file is history, not a check made now.
         const g = known.good
         copy = g
-          ? `Archive copy: last checked at ${plainTime(g.checkedAt)}, in ${g.dest}; not followed since the session was reopened.`
+          ? `Archive copy: last checked at ${plainTime(g.checkedAt)}, in ${shownPlace(g.dest)}; not followed since the session was reopened.`
           : 'Archive copy: none was saved before the session was reopened; not followed since.'
         copyLong = `${copyLine(known)} (Made for an Archive the person has since reopened; not followed since, and not checked now.)`
         checked = g
@@ -3963,7 +3981,7 @@ export const register: Register = (on, options) => {
         if (!runPython && !(await pageOf($, s.session, checked.dest))) pageSaid = `Reading page: not made yet; it is made once the plugin's Python is put right.`
       }
       others = await otherCopies($, s.session, checked)
-      if (others) copyLong += ` The checked copy is ${checked?.dest}; ${others} other finished copy folder(s) of this session lie beside it, kept and not checked now.`
+      if (others) copyLong += ` The checked copy is ${shownPlace(checked?.dest)}; ${others} other finished copy folder(s) of this session lie beside it, kept and not checked now.`
       const source = transcripts.get(s.session)
       // Writing this very event shows whether the record can be written right now.
       const canRecord = await record($, 'status-shown', s.session, { state: s.state, details })
@@ -4041,15 +4059,15 @@ export const register: Register = (on, options) => {
           }. Python setting: ${python || 'not set'}${pythonFrom === 'found' ? ` (found and saved by the plugin itself${pythonFoundAt ? `, ${pythonFoundAt}` : ''})` : pythonFrom === 'set' ? ' (set by the person, or by an earlier version)' : ''}${realPython && realPython !== python ? `; the program that runs is ${realPython}` : ''}.${
             // Fourth pass (items 5 and 7): what the last search tried and why each failed, and a note
             // that could not be written.
-            pythonTried.length
-              ? ` What the last search for Python tried: ${pythonTried.join('; ')}.`
+            pythonTried.length || pythonFoundFirst
+              ? `${pythonTried.length ? ` What the last search for Python tried: ${pythonTried.join('; ')}.` : ''}${pythonFoundFirst ? ` The search for another Python found ${pythonFoundFirst} first, in the plugin's order (on Windows the py launcher's newest Python 3 comes first).` : ''}`
               : pythonFrom === 'found'
                 ? ' The search that found it is in the record (its "python-found" entry), written by the start that saved it.' // fifth pass (B4)
                 : ''
           }${pythonNoteFailed ? ` The plugin's note that it found this value itself could NOT be written (${pythonNoteFailed}), so from the next start the value counts as one you set.` : ''}`,
           `The offer of the five moves to the agent: ${offerShown ? 'on' : 'off (the plugin option "offer")'}.`,
           ...(s.born ? [`This session began as a copy of another (found on ${s.born.at}); ${s.born.releases.length} release(s) made before it was copied came with it.`] : []),
-          `Record folder: ${where}/record/.${source ? ` Conversation file: ${source}.` : ''} Session id: ${s.session}.`,
+          `Record folder: ${shownPlace(`${where}/record/`)}.${source ? ` Conversation file: ${shownPlace(source)}.` : ''} Session id: ${s.session}.`,
         )
       } else lines.push(`(/${CMD_STATUS} details shows the technical part.)`) // v1.22 (item 20): anything else after /fm-status is answered above
       if (details) lines.push(`The state's name in the plugin's files and record: ${s.state}.`)
@@ -4164,7 +4182,7 @@ export const register: Register = (on, options) => {
       let saved = ''
       try {
         await $.fs.write(file, block.text + '\n')
-        saved = `Saved as ${file}.`
+        saved = `Saved as ${shownPlace(file)}.`
       } catch (err) {
         saved = `It could NOT be saved as a file (${short(err)}); copy it from the screen.`
       }
@@ -4243,7 +4261,7 @@ export const register: Register = (on, options) => {
         return ''
       } catch (err) {
         await record($, 'release-file-not-withdrawn', s.session, { id, path, why: short(err) })
-        return ` (The release file this try wrote could NOT be withdrawn: ${path}. By itself it ends nothing: nothing names it. It can be deleted.)`
+        return ` (The release file this try wrote could NOT be withdrawn: ${shownPlace(path)}. By itself it ends nothing: nothing names it. It can be deleted.)`
       }
     }
     // v1.18 (Gemini): only a file that was written is withdrawn. v1.17 "withdrew" one that
@@ -4252,7 +4270,7 @@ export const register: Register = (on, options) => {
     const failed = async (why: string, hasFile: boolean) => {
       const left = hasFile ? await withdraw(`not saved: ${why}`) : ''
       await record($, 'release-failed', s.session, { id, from: s.state, origin, why })
-      return { text: `the release could not be saved to disk (${why}), so the session's state did not change. This session ${isStillState(s.state)}. Check that ${await dir($)} can be written, then type /${CMD_RELEASE} again. To leave instead: /exit.${left}`, isTextDisplayOnly: true as const }
+      return { text: `the release could not be saved to disk (${why}), so the session's state did not change. This session ${isStillState(s.state)}. Check that ${shownPlace(await dir($))} can be written, then type /${CMD_RELEASE} again. To leave instead: /exit.${left}`, isTextDisplayOnly: true as const }
     }
     // The release file is written before the state changes, so a copied session can check it.
     try {
@@ -4411,7 +4429,7 @@ export const register: Register = (on, options) => {
         const inForce = await archiveForWords($, session)
         uiLog($, 
           copyKind(st, inForce) === 'saved' && st.good
-            ? `Five Moves: the Archive copy is saved and checked, in ${st.good.dest}.`
+            ? `Five Moves: the Archive copy is saved and checked, in ${shownPlace(st.good.dest)}.`
             : copyKind(st, inForce) === 'pending'
               ? `Five Moves: the Archive copy is still being made: Claude Code has not finished writing the conversation yet. It is tried again${canStatus() ? `; /${CMD_STATUS} shows when it is saved` : ''}.`
               : `Five Moves: Archive copy: ${copyShort(st, inForce).replace(/^Archive copy: /, '')} It is tried again.${canStatus() ? ` /${CMD_STATUS} shows more.` : ''}`,

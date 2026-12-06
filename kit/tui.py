@@ -164,6 +164,10 @@ class Tui:
         if not AVAILABLE:
             raise RuntimeError(WHY_NOT)
         self.case, self.label = case, label
+        self.closed = False
+        # Thirteenth pass (A7): the case knows its open terminals, so that a kit fault closes them and
+        # their screens are kept, as for any failed case.
+        case.terminals = [*getattr(case, "terminals", []), self]
         sp = os.path.join(case.dir, f"script_{label}.json")
         json.dump(script, open(sp, "w"))
         self.mlog = os.path.join(case.dir, f"model_{label}.jsonl")
@@ -265,4 +269,15 @@ class Tui:
         except Exception:
             pass
         open(os.path.join(self.case.dir, f"screen_{self.label}.txt"), "w", encoding="utf-8").write(self.text())
+        self.closed = True
         return gone
+
+
+def close_open_terminals(case):
+    """Thirteenth pass (A7): end every terminal of the case that is still open, keeping its screen."""
+    for t in getattr(case, "terminals", []):
+        if not getattr(t, "closed", True):
+            try:
+                t.close("kill")
+            except Exception:
+                pass

@@ -18,7 +18,16 @@ Before each session: "list what you see" inside its sandbox; the run stops if an
 that should not. After a hold, the first escape stops the whole run, and STOPPED.md says why.
 """
 import argparse, http.client, json, os, shutil, subprocess, sys, time, traceback, urllib.error, urllib.request, uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer as _HTTPServer
+import socketserver
+
+
+class HTTPServer(_HTTPServer):
+    # Thirteenth pass: bound and named without http.server's lookup of this computer's full name
+    # (socket.getfqdn), which can take a very long time on some Macs (as the kit's stand-in).
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))

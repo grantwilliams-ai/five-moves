@@ -25,6 +25,7 @@ out, the answer is the text "done." with end_turn. Requests that do not offer Ba
 summaries) get the text "ok" and are logged as side requests.
 """
 import json, re, sys, threading, time, uuid
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT, SCRIPT, LOG = int(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -234,4 +235,22 @@ class H(BaseHTTPRequestHandler):
             pass  # the client went away; nothing to answer
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+class Server(ThreadingHTTPServer):
+    """Thirteenth pass (A6): http.server's own server_bind asks for this computer's full name
+    (socket.getfqdn) between binding the port and listening on it, and that lookup can take a very
+    long time on some Macs. The stand-in binds and names itself without it, and says on its error
+    stream when it is bound and when it listens, with the time, so a slow start shows where it went."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+        sys.stderr.write("stand-in: bound to 127.0.0.1:%d at %.3f\n" % (self.server_port, time.time()))
+        sys.stderr.flush()
+
+    def server_activate(self):
+        super().server_activate()
+        sys.stderr.write("stand-in: listening at %.3f\n" % time.time())
+        sys.stderr.flush()
+
+
+Server(("127.0.0.1", PORT), H).serve_forever()

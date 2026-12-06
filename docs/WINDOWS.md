@@ -995,6 +995,26 @@ nothing fetched. On GitHub two offline tests and two reading tests also failed (
 - **`.gitattributes`:** a clone on Windows has the same bytes as here (no CRLF); the reading tests'
   sample pages then match.
 
+### Changed in the thirteenth pass (on Linux), and what the next run must show
+
+- **I5:** on Windows the check is now that the printed command names, read whole, a Python that is there,
+  quoted if its path has a space (the py launcher's newest is named first, as the plugin's order says).
+- **I6 (new):** a Python setting whose path has a space (`py dir`, a junction, or `python.exe` alone where
+  none can be made), from the marketplace: work, a Pause, `/fm-status details` naming it, `/fm-release`,
+  the second gate alone refusing in its own words, and the printed command run as printed in Command
+  Prompt. After the case "py dir" must be gone and the Python it led to untouched.
+- **I7 (new):** home, config folder and workspace under `I7 Sam Lee`: install, first start, Pause,
+  `/fm-status`, `/fm-report`, `/fm-release`, an Archive with its copy and page, reopened and still held.
+- **`/fm-status details`** says which Python the search found first, and how it asked.
+- A kit fault keeps the case's screens.
+
+### Changed in the fourteenth pass (on Linux), and what the next run must show
+
+- **Places said with backslashes throughout.** Every place the plugin says (the Archive copy sentences, the
+  reading page's place, "Saved as" after `/fm-report`, the record folder and the conversation file in
+  `/fm-status details`) must read `C:\Users\…\.claude\five-moves\…`, with no "/" in it. I7 checks the
+  report's place, the copy sentence and the page's place that way. Look at one `/fm-status details` by eye.
+
 ### The checklist written before those runs (kept as it was; the runs above covered it)
 
 **Python is found by the plugin itself.** Nothing on this page changes for the kit: every case still

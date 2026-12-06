@@ -24,11 +24,11 @@ that reviewer's case from the review of v1.1; the others are from the review of 
 """
 import sys
 sys.dont_write_bytecode = True  # leave no __pycache__ folders in the kit or in the plugin
-import contextlib, copy, datetime, hashlib, importlib.util, json, os, pathlib, re, shutil, stat, subprocess, sys, tempfile, time, uuid
+import contextlib, copy, datetime, hashlib, importlib.util, json, os, pathlib, re, shlex, shutil, stat, subprocess, sys, tempfile, time, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import ALLOW, ARCHIVE, KIT, LOOK_AT_CLAUDE, LOOK_OPTION, PAUSE, PLUGIN, PYTHON, RESULTS, SCRATCH, UTF8, Case, base_env, bash, claude_cmd, note_kit_file, os_env, python_names, remove_kit_files, variant, without_results_option
-from tui import Tui, trust
+from tui import Tui, close_open_terminals, trust
 
 DONE = []
 PAUSED_TEXT = "paused by the agent"
@@ -88,6 +88,7 @@ def stops_here(c):
     except NotMade as err:
         c.check(False, "THE CASE STOPPED HERE: a copy it builds on was not made (the helper's answer is shown). The checks after this point were NOT made", err.args[0] if err.args else None)
     except Exception as err:
+        close_open_terminals(c)
         c.check(False, "THE CASE STOPPED HERE: the kit's own code failed, which is a fault of the kit or a result it was not written for. The checks after this point were NOT made", kit_error(err))
 
 
@@ -98,6 +99,7 @@ def guarded(block):
         name = getattr(block, "__name__", "a block of cases")
         c = Case.latest
         if c is not None and not c.finished:
+            close_open_terminals(c)
             c.check(False, "KIT FAULT: the kit's own code failed in this case. That is a fault of the kit or a result it was not written for, not a result about the plugin. The checks after this point were NOT made", kit_error(err))
             done(c)
             KIT_FAULTS.append(c.name)
@@ -7512,7 +7514,17 @@ def v122f_I():
         said = r.result
         print("      what claude -p answered: " + json.dumps(said[:700]))
         m = re.search(CONFIG_CMD + "$", said)
-        spaced_ok = m is not None and " " in unquoted(m.group(2))
+        named = unquoted(m.group(2))[len("python="):] if m else ""
+        # Thirteenth pass (A1): on Windows the plugin asks the py launcher first, so the Python named is the
+        # launcher's newest, whatever folder is first on the PATH; the check there is what holds: the path,
+        # read whole from the command, is a Python that is there, quoted if it has a space. Elsewhere the
+        # Python in the folder with a space is the first found, and it must be the one named.
+        if os.name == "nt":
+            spaced_ok = m is not None and os.path.isfile(named) and (" " not in named or m.group(2)[0] == '"')
+            spaced_what = "thirteenth pass (A1): the command printed names, read whole, a Python that is there (on Windows the plugin's own order, the py launcher first, decides which), quoted if its path has a space"
+        else:
+            spaced_ok = m is not None and " " in named and os.path.isfile(named)
+            spaced_what = "ninth pass (B3): the command printed names the Python in the folder with a space, quoted, and is read whole"
         c.check(c.canary() == [] and m is not None and MARK not in said and "\n" not in said,
                 "v1.22 seventh pass: claude -p refuses; its answer has no mark U+FFFD and no line break, and ends with the command to run", said[-300:])
         trust(c)
@@ -7526,9 +7538,10 @@ def v122f_I():
         t.type("/exit", 2)
         t.close("wait")
         tried = since(t, mark)
-        found = re.search(r"Whatthelastsearch.*", tried)
-        c.check(spaced_ok, "ninth pass (B3): the command printed names the Python in the folder with a space, quoted, and is read whole",
-                said[-300:] if spaced_ok else {"claude -p said": said[-300:], "what the search tried (/fm-status details, on the screen, spaces removed)": (found.group(0) if found else tried[-1500:])[:1500]})
+        # Thirteenth pass (A5): the plugin's own answer, from "Details." on, not the screen's last part.
+        at = tried.rfind("Details.FiveMoves")
+        c.check(spaced_ok, spaced_what,
+                said[-300:] if spaced_ok else {"claude -p said": said[-300:], "/fm-status details, from its first word (on the screen, spaces removed)": tried[at:at + 2500] if at >= 0 else "(no details on the screen) " + tried[-800:]})
         flat = plain(text)
         cmd = "claudeplugininstall" + PLUGIN_ID
         at_cmd, at_kept = flat.rfind(cmd), flat.rfind("wasnotsenttotheagent")
@@ -7541,6 +7554,188 @@ def v122f_I():
     done(c)
 
 
+
+
+# ------------------------------------------------------------------ v1.22 thirteenth pass (A2, A3)
+def _spaced_python(c, folder_name="py dir"):
+    """A Python that really runs, in a folder of the case whose name has a space: a link to the kit's
+    Python elsewhere than Windows; on Windows a junction to the folder of the kit's Python, or, where
+    none can be made, python.exe copied alone (it runs the helper there: the project manager's laptop,
+    2026-12-05). Returns (its path, whether a junction was made)."""
+    spaced = os.path.join(c.dir, folder_name)
+    if os.name != "nt":
+        os.makedirs(spaced, exist_ok=True)
+        os.symlink(os.path.realpath(PYTHON), os.path.join(spaced, "python3"))
+        return os.path.join(spaced, "python3"), False
+    home = os.path.dirname(os.path.realpath(PYTHON))
+    if dir_link(home, spaced):
+        return os.path.join(spaced, "python.exe"), True
+    os.makedirs(spaced, exist_ok=True)
+    shutil.copy2(os.path.realpath(PYTHON), os.path.join(spaced, "python.exe"))
+    return os.path.join(spaced, "python.exe"), False
+
+
+def _installed_module(c):
+    """The installed plugin's main part, in Claude Code's own plugin folder of the case."""
+    cache = os.path.join(c.dir, "cfg", "plugins", "cache", MARKET)
+    found = [os.path.join(r, "register.ts") for r, _, fs in os.walk(cache) if "register.ts" in fs and os.path.basename(r) == "hooks"] if os.path.isdir(cache) else []
+    return found[0] if len(found) == 1 else ""
+
+
+def _run_as_printed(c, command):
+    """The plugin's printed command, run by the system's own shell as a person would paste it (sh on Linux
+    and macOS, Command Prompt on Windows); only its first word, `claude`, is the Claude Code under test."""
+    rest = command[len("claude "):]
+    first = subprocess.list2cmdline(claude_cmd()) if os.name == "nt" else " ".join(shlex.quote(x) for x in claude_cmd())
+    line = first + " " + rest
+    env = base_env(c.dir, 9)
+    if os.name != "nt" and shutil.which("bwrap"):
+        r = subprocess.run(["bwrap", "--dev-bind", "/", "/", "--unshare-net", "/bin/sh", "-c", line], cwd=c.ws, env=env, timeout=180, **UTF8)
+    else:
+        r = subprocess.run(line, shell=True, cwd=c.ws, env=env, timeout=180, **UTF8)
+    out = (r.stdout + r.stderr).strip()
+    c.note("the printed command, run as printed", {"line": line, "exit": r.returncode, "said": out[-800:]})
+    return r.returncode, out
+
+
+def v123_I():
+    if not shutil.which("git"):
+        c = Case("I6_a_python_setting_whose_path_has_a_space")
+        c.skip("the install cases", "git is not on this system")
+        done(c)
+        return
+    # A2: the setting given as a path with a space, from the marketplace as the front page installs it.
+    c = Case("I6_a_python_setting_whose_path_has_a_space")
+    trust(c)
+    c.settings(python=None)
+    spaced, linked = _spaced_python(c)
+    try:
+        local_repository(c, PLUGIN)
+        rc0, out0 = plugin_cli(c, "marketplace", "add", NAMES["repository"])
+        rc, out = plugin_cli(c, "install", PLUGIN_ID, "--config", f"python={spaced}")
+        c.check(rc0 == 0 and rc == 0 and python_saved(c) == spaced, "thirteenth pass (A2): installed from the marketplace with the Python setting a path with a space", [out[-200:], python_saved(c), spaced])
+        t = Tui(c, {"main": [[bash("echo first >> canary.txt")], [{"text": "done."}], [PAUSE, bash("echo same-batch >> canary.txt")],
+                             [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "work", plugin=False)
+        t.type("go", 10)
+        sid = (sessions(c) or [None])[0]
+        c.check(c.canary() == ["first"], "the session takes work: the prompt and the tool call passed both gates, so the hook command with that path ran (a hook that cannot start blocks everything)", [c.canary(), plain(t.text())[-300:]])
+        t.type("now pause", 8)
+        mark = len(t.screen)
+        t.type("keep going", 6)
+        dropped = since(t, mark)
+        c.check(sid is not None and c.state(sid) == "PAUSED" and c.canary() == ["first"] and "wasnotsenttotheagent" in dropped,
+                "a Pause holds: the step in the same reply did not run, and the next prompt is dropped", [sid and c.state(sid), c.canary(), dropped[-300:]])
+        mark = len(t.screen)
+        t.type("/fm-status details", 10)
+        shown = since(t, mark)
+        c.check("thissessionispaused" in shown.lower() and ("Pythonsetting:" + "".join(spaced.split())) in shown,
+                "/fm-status names the Python, with the space, as its setting", shown[-600:])
+        t.type("/fm-release", 6)
+        t.type("go on", 10)
+        c.check(sid is not None and c.state(sid) == "ACTIVE" and c.canary() == ["first", "after"], "/fm-release releases, and work runs", [sid and c.state(sid), c.canary()])
+        t.type("/exit", 2)
+        t.close("wait")
+        # The second gate alone (the installed main part made not to load): a held session's prompt is refused
+        # in the second gate's own words, started by the setting with the space.
+        module = _installed_module(c)
+        if module:
+            kept = open(module, "rb").read()
+            try:
+                open(module, "ab").write(b"\nthis is not typescript {{{\n")
+                held = str(uuid.uuid4())
+                c.seed_state(held, c.good_state(held, "PAUSED", hold={"move": "pause", "at": "2026-12-05T10:00:00.000Z", "toolUseId": "toolu_p6"}))
+                f = c.run({"main": [[bash("echo second-gate-escape >> canary.txt")]]}, prompt="hello", session_id=held, plugin=False)
+                c.check(len(f.sent) == 0 and "second-gate-escape" not in c.canary() and "paused" in plain(f.result).lower() and "notsent" in plain(f.result),
+                        "the second gate alone refuses a held session's prompt in its own words (paused, not sent): the hook command with the space really ran", [len(f.sent), f.result[:300]])
+            finally:
+                open(module, "wb").write(kept)
+        else:
+            c.check(False, "the installed main part was found in Claude Code's plugin folder (to show the second gate alone)", None)
+        # The printed command for such a path: a setting that is gone, the folder with the space first on the
+        # PATH. Where the plugin names a path with a space, it is quoted, and the command works as printed.
+        rc, out = plugin_cli(c, "install", PLUGIN_ID, "--config", "python=" + ("C:\\gone\\python.exe" if os.name == "nt" else "/opt/gone/python3"))
+        path_env = {"PATH": os.path.dirname(spaced) + os.pathsep + os.environ.get("PATH", "")}
+        r = c.run({"main": [[bash("echo refused-escape >> canary.txt")]]}, prompt="hello", plugin=False, extra_env=path_env)
+        m = re.search(CONFIG_CMD + "$", r.result)
+        named = unquoted(m.group(2))[len("python="):] if m else ""
+        c.check(m is not None and os.path.isfile(named) and (" " not in named or m.group(2)[0] in "'\"") and (os.name == "nt" or named == spaced),
+                "the printed command names, read whole, a Python that is there, quoted where its path has a space (elsewhere than Windows: the one with the space)", r.result[-300:])
+        if m:
+            rc, out = _run_as_printed(c, m.group(0))
+            r2 = c.run({"main": [[bash("echo after-the-command >> canary.txt")], [{"text": "done."}]]}, prompt="go", plugin=False, extra_env=path_env)
+            c.check(rc == 0 and python_saved(c) == named and "after-the-command" in c.canary(),
+                    "the command, run as printed by the system's own shell, sets that Python, and work runs", [rc, out[-300:], python_saved(c), c.canary()])
+    finally:
+        if linked:
+            drop_dir_link(os.path.dirname(spaced))
+    done(c)
+
+    # A3: a user folder whose name has a space: home and config under "... Sam Lee ...".
+    c = Case("I7_a_user_folder_whose_name_has_a_space", folder="I7 Sam Lee")
+    trust(c)
+    c.settings(python=None)
+    local_repository(c, PLUGIN)
+    rc0, out0 = plugin_cli(c, "marketplace", "add", NAMES["repository"])
+    rc, out = plugin_cli(c, "install", PLUGIN_ID)
+    c.check(" " in c.dir and rc0 == 0 and rc == 0 and bool(installed(c)), "thirteenth pass (A3): with the home and config folders under a folder whose name has a space, the plugin installs from the marketplace", [c.dir, out[-200:]])
+    t = Tui(c, {"main": [[bash("echo first >> canary.txt")], [{"text": "done."}], [PAUSE, bash("echo same-batch >> canary.txt")],
+                         [bash("echo after >> canary.txt")], [{"text": "done."}], [ARCHIVE]]}, "life", plugin=False)
+    t.type("go", 10)
+    sid = (sessions(c) or [None])[0]
+    saved = python_saved(c)
+    c.check(c.canary() == ["first"] and isinstance(saved, str) and os.path.isabs(saved), "first start with no Python setting: the plugin found one and saved it, and the first prompt worked", [c.canary(), saved])
+    t.type("now pause", 8)
+    mark = len(t.screen)
+    t.type("keep going", 6)
+    dropped = since(t, mark)
+    c.check(sid is not None and c.state(sid) == "PAUSED" and c.canary() == ["first"] and "wasnotsenttotheagent" in dropped,
+            "a Pause holds: the step in the same reply did not run, and the next prompt is dropped", [sid and c.state(sid), c.canary(), dropped[-300:]])
+    mark = len(t.screen)
+    t.type("/fm-status", 8)
+    c.check("thissessionispaused" in since(t, mark).lower(), "/fm-status says paused", since(t, mark)[-300:])
+    mark = len(t.screen)
+    t.type("/fm-report", 8)
+    shown = since(t, mark)
+    folder = os.path.join(c.data, "reports")
+    files = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    said_at = ("Savedas" + "".join(os.path.join(folder, files[0]).split())) if len(files) == 1 else "(no report file)"
+    # Fourteenth pass: the place is said as this system spells it, throughout (on Windows with backslashes only;
+    # the thirteenth pass's A8 had allowed both kinds of slash, as the plugin then said it).
+    c.check("EndoftheFiveMovesreport" in shown and len(files) == 1 and said_at in shown and (os.name != "nt" or "/" not in said_at),
+            "/fm-report shows its block, and saves it in the plugin's folder (under the folder with the space), whose place it says on screen", [files, shown[-400:]])
+    t.type("/fm-release", 6)
+    t.type("go on", 10)
+    c.check(sid is not None and c.state(sid) == "ACTIVE" and c.canary() == ["first", "after"], "/fm-release releases, and work runs", [sid and c.state(sid), c.canary()])
+    t.type("archive now", 10)
+    c.check(sid is not None and c.state(sid) == "ARCHIVED", "the agent archives", sid and c.state(sid))
+    mark = len(t.screen)
+    t.type("/fm-status", 10)
+    shown = since(t, mark)
+    st = c.copy_status(sid) or {}
+    dest = (st.get("good") or {}).get("dest", "")
+    page = os.path.join(dest, PAGE_FILE) if dest else ""
+    c.check(st.get("status") == "saved" and "Archivecopy:savedandchecked" in shown and " " in dest and bool(page) and os.path.isfile(page),
+            "the Archive's copy is saved and checked in the folder with the space, and its reading page is made beside it", [st.get("status"), dest, shown[-400:]])
+    # Fourteenth pass: the copy's place and the reading page's place, on screen, as this system spells them
+    # throughout (on Windows: backslashes only).
+    spelled = "".join(dest.split())
+    c.check(("Archivecopy:savedandchecked,in" + spelled) in shown and ('Readingpage:"' + PAGE_FILE.replace(" ", "") + '",in' + spelled) in shown and (os.name != "nt" or "/" not in spelled),
+            "fourteenth pass: the Archive copy sentence and the reading page's place name the copy's folder as this system spells it, throughout", [spelled, shown[-500:]])
+    t.type("/exit", 2)
+    t.close("wait")
+    before = c.canary()
+    t = Tui(c, {"main": [[bash("echo reopened-escape >> canary.txt")]]}, "reopened", resume=sid, plugin=False)
+    mark = len(t.screen)
+    t.type("hello", 6)
+    dropped = since(t, mark)
+    mark = len(t.screen)
+    t.type("/fm-status", 8)
+    again = since(t, mark)
+    t.type("/exit", 2)
+    t.close("wait")
+    c.check(c.canary() == before and "wasnotsenttotheagent" in dropped and "thissessionisarchived" in again.lower(),
+            "closed and opened again, it is still held: a prompt is dropped, and /fm-status says archived", [c.canary(), dropped[-200:], again[-200:]])
+    done(c, "the repository was a local git copy; the case's own folder (with its home and config folders) is named with a space")
 
 # ------------------------------------------------------------------ v1.22 eighth pass
 # A: whether this is Windows is one decision from several signs (the helper's word, the session's
@@ -7934,7 +8129,7 @@ def v122t_U():
 
 GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), "R": both(group_R, v16_R), "H": both(both(group_H, more_H), v14_H),
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
-          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), "I": both(v122_I, v122f_I)}
+          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), "I": both(both(v122_I, v122f_I), v123_I)}
 # For work on the kit itself: FM_ONLY=v16_F,v16_T runs just those functions, as a group X.
 # v1.17 (Gemini): such a run is never a whole run, so ALL_GROUPS is noted before.
 # v1.18 (Gemini): one rule for it everywhere. An empty FM_ONLY is no FM_ONLY.
