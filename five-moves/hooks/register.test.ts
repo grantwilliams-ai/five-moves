@@ -1,6 +1,6 @@
 import { expect, mock, test as plainTest } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { answersForTest, configLine, reportFaultKind, handOver, oneLine, reportBlock, setupKind, setupWordsForTest, stampMs, systemFrom } from './register'
+import { answersForTest, configLine, reportFaultKind, handOver, oneLine, openLines, reportBlock, setupKind, setupWordsForTest, stampMs, systemFrom } from './register'
 import type { ReportFacts } from './register'
 import type { MarkIO, MarkSeen } from './register'
 import type { TestBody, TestOptions } from 'claude-code/testing'
@@ -61,6 +61,8 @@ type Faults = {
   noMove?: (to: string) => boolean // sixth pass: a file cannot be moved onto this path while this answers true (it can still be written)
   noCopy?: boolean // the Archive copy fails
   pageFails?: boolean // tenth pass (P): the page maker fails (as reading.py raising would)
+  opener?: string // sixteenth pass (A1): the program the helper names to open a page ("xdg-open", "open", "explorer", "")
+  indexFails?: string // sixteenth pass (A1): the list of saved conversations cannot be written, with this reason
   onLock?: (disk: Map<string, string>) => void // runs each time a writer gets the helper's lock, before the helper compares
   noLaunch?: boolean // this system gives no way to name a process
   noHelper?: boolean // the helper program cannot be started at all
@@ -431,7 +433,7 @@ function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unread
       // Fourth pass: the launch answer is silent only after the plugin's check of its Python (made from
       // the plugin's folder), so the program still passes, and the guards then get no word from it.
       if (faults.launchSilent && starts > 2) return done(1, '', 'no launch answer in this test')
-      return faults.noLaunch ? done(0, { proof: 'none', python: '/usr/bin/python3.12' }) : done(0, { ...LAUNCH, ...(faults.proof ? { proof: faults.proof } : {}), pid: LAUNCH.pid + (faults.starter && e.argv[0] !== '/usr/bin/python3.12' ? starts : 0), python: '/usr/bin/python3.12', where: 'here' })
+      return faults.noLaunch ? done(0, { proof: 'none', python: '/usr/bin/python3.12', ...(faults.opener !== undefined ? { opener: faults.opener } : {}) }) : done(0, { ...LAUNCH, ...(faults.proof ? { proof: faults.proof } : {}), ...(faults.opener !== undefined ? { opener: faults.opener } : {}), pid: LAUNCH.pid + (faults.starter && e.argv[0] !== '/usr/bin/python3.12' ? starts : 0), python: '/usr/bin/python3.12', where: 'here' })
     }
     if (op === 'put') {
       const prior = putTail
@@ -522,6 +524,15 @@ function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unread
       const html = `<html>${a.session} ${disk.get(`${a.dest}/${a.session}.jsonl`) ?? ''}</html>`
       disk.set(page, html)
       return settle('there', '', await sha(html))
+    }
+    if (op === 'index') {
+      // Sixteenth pass (A1): as the helper's op_index, on the made-up disk: one entry per session with a page.
+      const path = `${a.root}/five-moves/saved-conversations.html`
+      if (faults.indexFails) return done(0, { ok: false, path, count: 0, why: faults.indexFails })
+      const archives = `${a.root}/five-moves/archives/`
+      const sessions = new Set([...disk.keys()].filter(k => k.startsWith(archives) && k.endsWith('/Read the conversation.html')).map(k => k.slice(archives.length).split('/')[0]))
+      disk.set(path, `<html>${[...sessions].join(' ')}</html>`)
+      return done(0, { ok: true, path, count: sessions.size })
     }
     if (op === 'sweep') {
       if (a.drop) disk.delete(a.drop)
@@ -6756,4 +6767,111 @@ plainTest('v1.22 fourteenth pass: the report\'s own check finds a place in eithe
   const facts = { madeAt: '2027-01-15T08:00:00.000Z', plugin: '1.22.0', claude: '2.1.336', claudeBase: '2.1.336', system: 'Windows', loadedFrom: 'C:\\cfg\\five-moves', state: 'ACTIVE', setupKind: '', python: 'x', proof: 'x', namedRows: 'x', offer: true, commands: 'x', moves: 'made', copy: 'none on file', copyOwed: 0, trouble: [], events: 0, lastEvents: [], recordMisses: 0, bornAsCopy: false } as unknown as ReportFacts
   expect(reportBlock(facts, ['C:\\cfg/five-moves']).withheld).toBe(1)
   expect(reportBlock(facts, ['C:/cfg/five-moves']).withheld).toBe(1)
+})
+
+// ---- Sixteenth pass (A1, Grant's try on the HP): one short line that opens the list of saved conversations.
+// The plugin only says the line; the person runs it in another window. Claude Code breaks a line longer than
+// its window into rows of its own, so the line is kept short: the list page in the plugin's folder.
+plainTest('v1.22 sixteenth pass: the opening line on Linux and on a Mac, short under the home folder, quoted otherwise', () => {
+  const home = '/home/grant'
+  expect(openLines(`${home}/.claude/five-moves/saved-conversations.html`, 'xdg-open', home)).toEqual([
+    'To read it in your browser, paste this line into another terminal window and press Enter:',
+    'xdg-open ~/.claude/five-moves/saved-conversations.html',
+  ])
+  expect(openLines(`${home}/.claude/five-moves/saved-conversations.html`, 'open', home)[1]).toBe('open ~/.claude/five-moves/saved-conversations.html')
+  // a config folder elsewhere, with a space, a non-English letter, a $ and a quote: whole, in single quotes
+  expect(openLines("/srv/Sam Lee/Grüße $x/it's/five-moves/saved-conversations.html", 'xdg-open', home)[1]).toBe("xdg-open '/srv/Sam Lee/Grüße $x/it'\\''s/five-moves/saved-conversations.html'")
+  // under the home folder, with a space after it: the home as ~, the rest quoted
+  expect(openLines(`${home}/my cfg/five-moves/saved-conversations.html`, 'xdg-open', home)[1]).toBe("xdg-open ~/'my cfg/five-moves/saved-conversations.html'")
+  // the home itself with a space: ~ stays outside the quotes, so the shell's own home is used
+  expect(openLines('/home/Sam Lee/.claude/five-moves/saved-conversations.html', 'xdg-open', '/home/Sam Lee')[1]).toBe('xdg-open ~/.claude/five-moves/saved-conversations.html')
+  // no home known: the whole place
+  expect(openLines('/home/grant/.claude/five-moves/saved-conversations.html', 'xdg-open')[1]).toBe("xdg-open '/home/grant/.claude/five-moves/saved-conversations.html'")
+  // a Linux with no desktop: no line to paste, the plain sentence; no opener known: nothing at all
+  const none = openLines('/home/grant/.claude/five-moves/saved-conversations.html', '', home)
+  expect(none.length).toBe(1)
+  expect(none[0]).toMatch(/^There is no program on this computer to open a page in a browser \(no xdg-open\)\. The page is \/home\/grant\/\.claude\/five-moves\/saved-conversations\.html;/)
+  expect(openLines('/x/saved-conversations.html', undefined, home)).toEqual([])
+})
+plainTest('v1.22 sixteenth pass: the opening line on Windows: explorer in double quotes; a line for each window where a $, `, % or comma is in the place', () => {
+  expect(openLines('C:\\Users\\Sam Lee\\.claude/five-moves/saved-conversations.html', 'explorer')).toEqual([
+    'To read it in your browser, paste this line into another PowerShell or Command Prompt window and press Enter:',
+    'explorer "C:\\Users\\Sam Lee\\.claude\\five-moves\\saved-conversations.html"',
+  ])
+  for (const odd of ['C:\\Users\\$am\\.claude\\five-moves\\saved-conversations.html', 'C:\\Users\\a`b\\x.html', 'C:\\Users\\100%\\x.html', "C:\\Users\\Lee, Sam's\\x.html"]) {
+    const lines = openLines(odd, 'explorer')
+    expect(lines.length).toBe(4)
+    expect(lines[1]).toBe(`Invoke-Item -LiteralPath '${odd.replace(/'/g, "''")}'`)
+    expect(lines[2]).toBe('In Command Prompt:')
+    expect(lines[3]).toBe(`start "" "${odd}"`)
+    for (const line of [lines[1], lines[3]]) expect(line).not.toMatch(/^In /)
+  }
+})
+test('v1.22 sixteenth pass: /fm-status names the list of saved conversations and the one line that opens it, in any state', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { opener: 'xdg-open', env: { HOME: '/cfg' } })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  // before anything is saved: no list is named
+  expect(await status($)).not.toMatch(/Saved conversations/)
+  await archivedWithCopy($, disk)
+  const shown = (await status($)).split('\n')
+  const at = shown.findIndex(l => l.startsWith('Saved conversations: '))
+  expect(shown[at]).toBe('Saved conversations: one on this computer, listed on one page, newest first.')
+  expect(shown[at + 1]).toBe('To read it in your browser, paste this line into another terminal window and press Enter:')
+  expect(shown[at + 2]).toBe('xdg-open ~/five-moves/saved-conversations.html')
+  expect(shown.some(l => /That line is long/.test(l))).toBe(false)
+  expect(disk.has('/cfg/five-moves/saved-conversations.html')).toBe(true)
+  // the same in /fm-status details
+  expect(await details($)).toContain('xdg-open ~/five-moves/saved-conversations.html')
+})
+test('v1.22 sixteenth pass: after a release the list is still named (the same status line, in any state)', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { opener: 'xdg-open' })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedWithCopy($, disk)
+  await status($)
+  disk.set(STATE, held('ACTIVE'))
+  expect(await status($)).toContain("xdg-open '/cfg/five-moves/saved-conversations.html'")
+})
+test('v1.22 sixteenth pass: where the list cannot be written, /fm-status says why and everything else stands', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { opener: 'xdg-open', indexFails: "it could not be written in the plugin's folder" })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  const dest = await archivedWithCopy($, disk)
+  const shown = await status($)
+  expect(shown).toMatch(/Archive copy: saved and checked/)
+  expect(shown).toContain(`Reading page: "${PAGE}", in ${dest}, beside the saved conversation file.`)
+  expect(shown).toContain("Saved conversations: the page that lists them could NOT be made (it could not be written in the plugin's folder). Each copy's reading page is in its own folder.")
+  expect(shown).not.toMatch(/xdg-open/)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+})
+test('v1.22 sixteenth pass: a Linux with no desktop gets the plain sentence and no line', async ($, on) => {
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { opener: '' })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedWithCopy($, disk)
+  const shown = await status($)
+  expect(shown).toContain('There is no program on this computer to open a page in a browser (no xdg-open). The page is /cfg/five-moves/saved-conversations.html;')
+  expect(shown).not.toMatch(/paste this line/)
+})
+test('v1.22 sixteenth pass: a short line is not called long; a config folder deep enough makes a line over the limit', async ($, on) => {
+  const deep = '/cfg'
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], { opener: 'xdg-open', env: { HOME: '/home/someone-with-a-rather-long-name/and/more' } })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedWithCopy($, disk)
+  const shown = await status($)
+  expect(shown).toContain(`xdg-open '${deep}/five-moves/saved-conversations.html'`)
+  expect(shown).not.toMatch(/That line is long/)
+  expect(openLines(`/var/lib/a-very-long-folder-name-for-claude-code-settings/five-moves/saved-conversations.html`, 'xdg-open')[1]!.length).toBeGreaterThan(72)
+})
+test('v1.22 sixteenth pass: on Windows the line names the list with backslashes, for explorer', { options: { python: WIN_PY } }, async ($, on) => {
+  world122(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_a1')), [COPY_STATUS]: winCopy(), [`/cfg/five-moves/archives/${SID}/x/Read the conversation.html`]: '<html>' }, [], { env: WIN_CFG_ENV, proof: 'windows', opener: 'explorer', pythons: { [WIN_PY]: { base: WIN_PY } } })
+  await begin($, true, 'C:\\Users\\u\\proj')
+  const shown = await status($)
+  expect(shown).toContain('To read it in your browser, paste this line into another PowerShell or Command Prompt window and press Enter:\nexplorer "\\cfg\\five-moves\\saved-conversations.html"')
+  expect(mixedWords([shown])).toEqual([])
+})
+test('v1.22 sixteenth pass: the notice that the Archive copy is saved points to /fm-status for opening it', async ($, on) => {
+  const { disk, logs } = world(on, { [STATE]: held('ACTIVE') })
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  await archivedWithCopy($, disk)
+  const said = logs.map(l => String(JSON.parse(l).text ?? '')).filter(t => t.startsWith('the Archive copy is saved and checked, in '))
+  expect(said.length).toBeGreaterThanOrEqual(1)
+  expect(said[said.length - 1]).toMatch(/\. Type \/fm-status to see how to open the saved conversation\.$/)
 })

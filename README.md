@@ -37,7 +37,10 @@ original, in `~/.claude/five-moves/archives/` by default. It does not copy your 
 `/fm-status` to check the copy and see its folder; if Claude Code is still writing the conversation, it
 says the copy is being made: wait a moment and type it again. In the copy's folder, beside the raw files,
 `Read the conversation.html` shows the conversation as a page to open in your browser. Each try can save a newer checked copy; the
-older copies stay. If it says NOT saved, `/fm-status` gives the reason. Copies stay until you delete them;
+older copies stay. On Linux and on a Mac the `.claude` folder is hidden in the file manager, so you need not look
+for it: `/fm-status` gives one short line to paste into another terminal window, and that line opens a page
+listing every saved conversation, newest first, each a link to its reading page. The plugin never opens it by
+itself. If it says NOT saved, `/fm-status` gives the reason. Copies stay until you delete them;
 nothing deletes them for you, not even an uninstall.
 
 ## What you see when the agent pauses
@@ -88,6 +91,29 @@ Claude Code 2.1.336 or later (older versions are not supported), and was tested 
 Python 3.10 or later. v1.22 was run in full on Linux and on Windows (one Windows 11 laptop and one of
 GitHub's Windows machines), and in part on one of GitHub's Macs, each time with a scripted stand-in for the
 model ("What was tested" below has the rest).
+
+**Windows: "claude is not recognized".** Claude Code's own installer puts `claude.exe` in
+`%USERPROFILE%\.local\bin` and does not add that folder to your PATH (it says so once, under "Setup notes").
+If this line prints `True` in PowerShell, Claude Code is installed and only its folder is missing from the PATH:
+
+```powershell
+Test-Path "$env:USERPROFILE\.local\bin\claude.exe"
+```
+
+This line makes the window you are in find it at once:
+
+```powershell
+$env:Path += ";$env:USERPROFILE\.local\bin"
+```
+
+For every later window, run these two lines once (from Anthropic's page
+[Verify your PATH](https://code.claude.com/docs/en/troubleshoot-install#verify-your-path)), then close every
+terminal window, all of Windows Terminal and not just a tab, and open a new one:
+
+```powershell
+$currentPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+[Environment]::SetEnvironmentVariable('PATH', "$currentPath;$env:USERPROFILE\.local\bin", 'User')
+```
 
 If Claude Code is open, type `/exit` first. Run these two lines in your usual terminal, one at a time, and
 wait for each to finish:
@@ -141,7 +167,7 @@ git as well as Python): `python3 kit/try_it.py`. It opens a shell of its own, wi
 | Type | What it does |
 |---|---|
 | `/fm-release` | Ends a pause, or reopens an archived session. It counts only typed by itself in the message box. Wait for ACTIVE, then send your message again if you still want it. |
-| `/fm-status` | Shows whether this conversation can take work. When it is held: since when, the agent's note and the next step; after an Archive, the copy and its folder. |
+| `/fm-status` | Shows whether this conversation can take work. When it is held: since when, the agent's note and the next step; after an Archive, the copy and its folder. Once any conversation is saved: one line to paste into another terminal window, which opens the list of saved conversations in your browser. |
 | `/fm-status details` | Adds the technical part: versions, the Python in use, where the files are. |
 | `/fm-report` | A short block to paste into a bug report, with nothing private in it (see Help). |
 
@@ -170,7 +196,7 @@ claude plugin marketplace remove grantwilliams-ai
 What stays on your computer: the plugin's own folder, by default `~/.claude/five-moves/` (on Windows
 `%USERPROFILE%\.claude\five-moves\`), with the sessions' states (`sessions/`), a record of every move and
 release (`record/`), the saved reports of `/fm-report` (`reports/`), the **Archive copies** with their
-reading pages (`archives/`, and what is known of the pages in `pages/`). Claude Code also keeps its own copy of the downloaded plugin in its plugin cache
+reading pages (`archives/`, and what is known of the pages in `pages/`), and the page that lists them (`saved-conversations.html`, which shows each conversation's first words). Claude Code also keeps its own copy of the downloaded plugin in its plugin cache
 (`~/.claude/plugins/`). An uninstall deletes none of it.
 
 To delete the plugin's files as well: close every Claude Code first, then delete that folder (move
@@ -218,7 +244,7 @@ into a new issue at [github.com/grantwilliams-ai/five-moves/issues](https://gith
 The block gives what usually settles it: the versions, your system, the session's state and the plugin's
 own findings, and nothing private (no word of the conversation, no paths, no ids;
 [what is in it](docs/REPORTING.md)). The form then asks what you were doing, what you expected and what
-happened. Never send an Archive copy or a conversation: they hold your work.
+happened. Never send an Archive copy, a conversation or `saved-conversations.html`: they hold your work.
 
 If you take the time to try Five Moves, I'll take the time to help you make it work. I'm committed to
 making this work for anyone who wants to try it. — Grant Williams

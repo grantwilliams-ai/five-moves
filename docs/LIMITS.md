@@ -143,6 +143,19 @@ Everything known that the plugin does not do, or does only in part. The front pa
   says why. On Windows the page maker reads the copy by its paths (no folder held open), and it has not
   run on Windows. A page the person opened while it is replaced: not tested.
 
+- **The list of saved conversations and its line** (v1.22, sixteenth pass). `saved-conversations.html` in the
+  plugin's folder lists every copy that has a reading page, with the first words of the person's first
+  message, so it is as private as the copies. It is made again from what is on disk after each new page and
+  at each `/fm-status`; a list that cannot be written changes nothing else, and `/fm-status` says why. The
+  line under it is only said: the person runs it. It is short where the plugin's folder lies under the home
+  folder; elsewhere it names the whole place, and where that line is longer than 72 characters, Claude Code
+  may break it into rows when the window is narrow, and the plugin says to put it back on one line. On
+  Windows a `$`, backtick, `%` or comma in the place gives one line for PowerShell and one for Command
+  Prompt. A Linux without `xdg-open` gets a sentence and no line. The line has run, as printed, in bash and
+  sh (kit T34, with a stand-in for xdg-open). On Windows T34 runs it in Command Prompt and in PowerShell with a
+  stand-in for explorer; that has not run on Windows yet. The two-line form (`Invoke-Item` and `start ""`) has not run at all: both
+  hand the page to Windows' own choice of program, which the kit does not start.
+
 - **`/fm-report` checks itself against what the plugin knows.** It withholds a line that holds one of this
   session's folders, files, ids, the note, the home folder or the user name in it. A private word the
   plugin does not know of (a name that is in none of those) is not looked for; the block's lines are

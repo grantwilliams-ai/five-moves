@@ -7504,6 +7504,75 @@ def v124_T():
     done(c, "on Claude Code 2.1.337 a typed prompt can also go out in a title request; a prompt the plugin drops did not, in a paused session and in an archived one")
 
 
+def v125_T():
+    # Sixteenth pass (A1, Grant's try on the HP: ".claude" is hidden in a file manager). /fm-status names the
+    # list of saved conversations and one line to paste into another window that opens it. Taken from the screen
+    # as a person would take it: one row as Claude Code drew it, never rows joined by the kit (Claude Code breaks
+    # a line longer than its window into rows of its own, so a line that broke would fail here). Run as printed,
+    # with a stand-in for the opener first on the PATH, so that no browser starts; the stand-in writes down the
+    # file it was given.
+    c = Case("T34_open_line_works_as_printed")  # a short name: on Windows the line names the case's own deep folder
+    trust(c)
+    tools = os.path.join(c.dir, "opener")
+    os.makedirs(tools, exist_ok=True)
+    handed = os.path.join(c.dir, "opener_was_given.txt")
+    if os.name == "nt":
+        name, opener = "explorer.bat", "explorer"
+        with open(os.path.join(tools, name), "w", encoding="utf-8") as f:
+            f.write('@echo off\r\n>"%FM_OPENER_OUT%" echo(%~1\r\n')
+    else:
+        name, opener = "xdg-open", "xdg-open"
+        script = os.path.join(tools, name)
+        with open(script, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\nprintf "%s\\n" "$1" > "$FM_OPENER_OUT"\n')
+        os.chmod(script, 0o755)
+    path = tools + os.pathsep + os.environ.get("PATH", "")
+    # Off Windows the case's own config folder is made to lie under its home, as ~/.claude does for a person, so
+    # that the line is the short form a person gets.
+    more = {"PATH": path} if os.name == "nt" else {"PATH": path, "HOME": c.dir}
+    t = Tui(c, {"main": [[ARCHIVE]]}, "open", env=more)
+    t.type("please archive this session", 12)
+    sid = sessions(c)
+    c.check(len(sid) == 1 and c.state(sid[0]) == "ARCHIVED", "archived", [c.state(x) for x in sid])
+    rows, line, raw = [], "", ""
+    for _ in range(4):
+        t.type("/fm-status", 8)
+        rows = ["".join(r).rstrip() for r in t.drawn.grid]
+        at = [i for i, r in enumerate(rows) if "paste this line" in r]
+        if at and at[-1] + 1 < len(rows):
+            raw = rows[at[-1] + 1]
+            line = raw.strip()
+            break
+    index = os.path.join(c.dir, "cfg", "five-moves", "saved-conversations.html")
+    c.check(bool(line) and line.startswith(opener + " ") and "Savedconversations:oneonthiscomputer" in plain(t.text()),
+            "/fm-status names the list of saved conversations, and under it one row that begins with the opener", rows[-14:])
+    c.check(os.name == "nt" or (line == "xdg-open ~/cfg/five-moves/saved-conversations.html" and len(raw) <= 80),
+            "off Windows the row is the short form, under the home folder, and fits a window of 80 columns as drawn", line)
+    page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
+    copies = [d for d in os.listdir(os.path.join(c.dir, "cfg", "five-moves", "archives", sid[0]))] if sid else []
+    c.check("Saved conversations" in page and any(("archives/" + sid[0] + "/" + d + "/Read%20the%20conversation.html") in page for d in copies),
+            "the list page is there, in the plugin's folder, and links to this session's reading page", copies)
+    env = dict(os.environ, PATH=path, FM_OPENER_OUT=handed)
+    if os.name != "nt":
+        env["HOME"] = c.dir
+    # Sixteenth pass, after GitHub's Windows run: Command Prompt is given the row as one command line, as a paste
+    # gives it. Handed as a list, Python's own quoting for Windows wraps the row in quotes and writes each " of it
+    # as \", which Command Prompt does not read as a person's quote (the stand-in was then given \"C:\...\"). PowerShell
+    # reads such quoting back as the row itself, so it keeps the list.
+    shells = [["cmd", "/d", "/c " + line], ["powershell", "-NoProfile", "-NonInteractive", "-Command", line]] if os.name == "nt" else [["bash", "-c", line], ["sh", "-c", line]]
+    for shell in shells:
+        if os.path.exists(handed):
+            os.remove(handed)
+        how = " ".join(shell) if shell[0] == "cmd" else shell  # cmd: one command line, untouched by Python's quoting
+        r = subprocess.run(how, env=env, timeout=30, **UTF8) if line else None
+        got = open(handed, encoding="utf-8").read().strip() if os.path.exists(handed) else ""
+        c.check(bool(got) and os.path.exists(got) and os.path.samefile(got, index),
+                f"the row, run as printed in {shell[0]}, handed the opener the list page itself", {"given": got, "said": (r.stdout + r.stderr)[-300:] if r else None})
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c, "the plugin starts nothing: the line is the person's to run; here a stand-in took the place of the opener")
+
+
 def v122f_T():
     c = Case("T30_no_replacement_mark_on_screen_pause_archive_and_commands")
     trust(c)
@@ -8219,7 +8288,7 @@ def v122t_U():
 
 GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), "R": both(group_R, v16_R), "H": both(both(group_H, more_H), v14_H),
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
-          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), "I": both(both(v122_I, v122f_I), v123_I)}
+          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), "I": both(both(v122_I, v122f_I), v123_I)}
 # For work on the kit itself: FM_ONLY=v16_F,v16_T runs just those functions, as a group X.
 # v1.17 (Gemini): such a run is never a whole run, so ALL_GROUPS is noted before.
 # v1.18 (Gemini): one rule for it everywhere. An empty FM_ONLY is no FM_ONLY.

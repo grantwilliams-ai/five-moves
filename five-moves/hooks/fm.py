@@ -208,14 +208,25 @@ def real_python():
     return getattr(sys, "_base_executable", None) or sys.executable or ""
 
 
+def opener():
+    """Sixteenth pass (A1): the program a person on this computer can give a page to, to open it in the browser:
+    explorer on Windows, open on a Mac, xdg-open on Linux where there is one (a Linux with no desktop often has
+    none: then ""). Only named, never started: the person runs it."""
+    if os.name == "nt":
+        return "explorer"
+    if sys.platform == "darwin":
+        return "open"
+    return "xdg-open" if shutil.which("xdg-open") else ""
+
+
 def op_launch(_):
     """For the mod: the process that started this program (its parent, nothing stepped over),
-    as the hook will later find it."""
+    as the hook will later find it; and (sixteenth pass) the program that opens a page here."""
     kind = proof_kind()
     # Both names Python has for itself. They differ behind a virtual environment's starter
     # (base is the real program) and for a Python from the Microsoft Store (base lies in a
     # folder that may not allow a direct start, executable is the name that does start).
-    names = {"python": real_python(), "executable": sys.executable or "", "base": getattr(sys, "_base_executable", None) or ""}
+    names = {"python": real_python(), "executable": sys.executable or "", "base": getattr(sys, "_base_executable", None) or "", "opener": opener()}
     if kind == "none":
         return dict({"proof": "none"}, **names)
     parent = os.getppid()
@@ -2915,7 +2926,183 @@ def op_page(a):
             mine = hashlib.sha256(html).hexdigest()
             return settle("there", sha=mine) if sha == mine else settle("changed")
         return settle("failed", "write")
-    return settle("there", sha=hashlib.sha256(html).hexdigest())
+    out = settle("there", sha=hashlib.sha256(html).hexdigest())
+    try:
+        write_index(root)  # sixteenth pass (A1): the list of saved conversations, with this one in it; its own failure changes nothing here
+    except Exception:
+        pass
+    return out
+
+
+# Sixteenth pass (A1): one page in the plugin's own folder that lists every saved conversation, newest first, each
+# a link to its copy's reading page, so that a person needs only one short line to open them all. Made again
+# from what is on disk each time (a copy the person deleted leaves no link), written whole, then put in place.
+INDEX_FILE = "saved-conversations.html"
+COPY_NAME = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_[A-Za-z0-9-]*_[0-9a-f]{6}")
+FIRST_WORDS_MAX = 90
+FIRST_WORDS_READ = 4 << 20  # bytes of a conversation file read, at most, to find its first words
+
+
+def first_words(path):
+    """The opening words of the person's first message in a saved conversation file, or ""."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(FIRST_WORDS_READ)
+    except OSError:
+        return ""
+    for raw in data.split(b"\n"):
+        try:
+            row = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(row, dict) or row.get("type") != "user" or row.get("isMeta"):
+            continue
+        msg = row.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):
+            content = " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        if not isinstance(content, str):
+            continue
+        text = " ".join(content.split())
+        if not text or text.startswith(("<", "Caveat:", "[Request interrupted")):
+            continue
+        return text if len(text) <= FIRST_WORDS_MAX else text[:FIRST_WORDS_MAX - 1].rstrip() + "…"
+    return ""
+
+
+def _html(x):
+    return str(x).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def index_entries(root):
+    """Every finished copy with its reading page under the plugin's archives folder, grouped by session:
+    [(newest time, session, [(time, copy folder name, first words), ...newest first]), ...newest first]."""
+    home = os.path.join(root, "five-moves", "archives")
+    groups = []
+    try:
+        sessions = os.listdir(home)
+    except FileNotFoundError:
+        return []
+    for session_id in sessions:
+        folder = os.path.join(home, session_id)
+        if not SESSION_ID.fullmatch(session_id) or is_link(folder) or not os.path.isdir(folder):
+            continue
+        copies = []
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            m = COPY_NAME.fullmatch(name)
+            dest = os.path.join(folder, name)
+            if not m or is_link(dest) or not os.path.isdir(dest) or not plain_file(os.path.join(dest, PAGE_FILE)):
+                continue
+            y, mo, d, h, mi, se, ms = (int(x) for x in m.groups())
+            try:
+                at = datetime.datetime(y, mo, d, h, mi, se, ms * 1000, tzinfo=datetime.timezone.utc)
+            except ValueError:
+                continue
+            copies.append((at, name, first_words(os.path.join(dest, session_id + ".jsonl"))))
+        if copies:
+            copies.sort(reverse=True)
+            groups.append((copies[0][0], session_id, copies))
+    groups.sort(reverse=True)
+    return groups
+
+
+def index_html(groups):
+    from urllib.parse import quote
+    zone = datetime.datetime.now().astimezone().tzname() or "this computer's time"
+
+    def when(at):
+        t = at.astimezone()
+        return f"{t.day} {t:%b %Y}, {t:%H:%M}"
+
+    def href(session_id, name):
+        return "archives/" + "/".join(quote(part, safe="") for part in (session_id, name, PAGE_FILE))
+    items = []
+    for _, session_id, copies in groups:
+        at, name, words = copies[0]
+        shown = _html(words) if words else "<span class=\"muted\">(no words of the person's at its start)</span>"
+        earlier = ""
+        if len(copies) > 1:
+            links = ", ".join(f'<a href="{href(session_id, n)}">{_html(when(t))}</a>' for t, n, _ in copies[1:])
+            earlier = f'<p class="earlier">Earlier copies of the same conversation: {links}</p>'
+        items.append(f'<li><p class="when"><a href="{href(session_id, name)}">{_html(when(at))}</a></p>'
+                     f'<p class="words">{shown}</p>{earlier}</li>')
+    body = "<ol>" + "".join(items) + "</ol>" if items else "<p>No conversation has been saved yet.</p>"
+    style = """
+:root { color-scheme: light dark; --page: #f4f5f2; --surface: #fff; --ink: #182825; --muted: #505f5b; --line: #cbd3cd; --accent: #166353;
+  font-family: system-ui, sans-serif; font-size: 100%; }
+@media (prefers-color-scheme: dark) { :root { --page: #151d1b; --surface: #1e2926; --ink: #e8eee9; --muted: #b9c8bf; --line: #45584e; --accent: #9adcc7; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); line-height: 1.6; }
+main { max-inline-size: 57rem; margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1 { font-size: clamp(1.85rem, 4.5vw, 2.8rem); letter-spacing: -.045em; line-height: 1.2; margin: 0 0 .4rem; }
+p { margin: 0; }
+.intro { color: var(--muted); margin-block-end: 1.2rem; }
+a { color: var(--accent); text-underline-offset: .18em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+ol { list-style: none; padding: 0; margin: 0; display: grid; gap: .65rem; }
+li { border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); padding: .68rem 1rem .8rem; overflow-wrap: anywhere; }
+.when { font-weight: 680; font-variant-numeric: tabular-nums; }
+.words { unicode-bidi: plaintext; }
+.earlier, .muted { color: var(--muted); font-size: .9rem; }
+"""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Saved conversations</title>
+<style>{style}</style>
+</head>
+<body>
+<main>
+<h1>Saved conversations</h1>
+<p class="intro">The conversations Five Moves saved when an agent chose Archive, newest first. Each opens its reading page. Everything here is on this computer only; this page is made again at each Archive and each time you type /fm-status. Times are this computer's own ({_html(zone)}).</p>
+{body}
+</main>
+</body>
+</html>
+""".encode("utf-8")
+
+
+def write_index(root):
+    """Makes the list page again from what is on disk. Returns (path, number of conversations, why it failed or "")."""
+    path = os.path.join(root, "five-moves", INDEX_FILE)
+    try:
+        groups = index_entries(root)
+        data = index_html(groups)
+    except OSError:
+        return path, 0, "the saved copies could not be read"
+    if is_link(path) or (os.path.lexists(path) and not plain_file(path)):
+        return path, 0, "something that is not a plain file is there under its name"
+    tmp = path + ".%d.%s.new" % (os.getpid(), os.urandom(3).hex())
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | _NOFOLLOW, 0o600), "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return path, 0, "it could not be written in the plugin's folder"
+    return path, len(groups), ""
+
+
+def op_index(a):
+    """in: root   out: ok, path, count (conversations listed), why (when it could not be written)"""
+    root = a.get("root")
+    if not isinstance(root, str) or not root:
+        raise ValueError("bad input")
+    path, count, why = write_index(root)
+    return {"ok": not why, "path": path, "count": count, **({"why": why} if why else {})}
 
 
 def read_stdin():
@@ -2923,7 +3110,7 @@ def read_stdin():
     return sys.stdin.buffer.read().decode("utf-8")
 
 
-OPS = {"launch": op_launch, "check": op_check, "put": op_put, "id": op_id, "copy": op_copy, "peek": op_peek, "kept": op_kept, "sweep": op_sweep, "page": op_page}
+OPS = {"launch": op_launch, "check": op_check, "put": op_put, "id": op_id, "copy": op_copy, "peek": op_peek, "kept": op_kept, "sweep": op_sweep, "page": op_page, "index": op_index}
 
 if __name__ == "__main__":
     try:

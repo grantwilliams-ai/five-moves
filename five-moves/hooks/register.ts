@@ -435,7 +435,7 @@ async function sha256(text: string): Promise<string> {
 // folder and within what is left of the search's one time limit.
 let lastLaunchPython = '' // the program the last launch answer named (fourth pass, item 5: a starter's real program)
 async function whoAmI($: Engine, program = runPython, quiet = false, ctx?: PyCtx): Promise<Launch | NoLaunch> {
-  type Answer = { proof?: unknown; pid?: unknown; start?: unknown; exe?: unknown; python?: unknown; executable?: unknown; where?: unknown }
+  type Answer = { proof?: unknown; pid?: unknown; start?: unknown; exe?: unknown; python?: unknown; executable?: unknown; where?: unknown; opener?: unknown }
   const bound = async () => {
     if (!ctx) return 5000
     const left = ctx.deadline - (await $.clock.now())
@@ -448,6 +448,7 @@ async function whoAmI($: Engine, program = runPython, quiet = false, ctx?: PyCtx
     if (!quiet) {
       if (typeof j.python === 'string') realPython = j.python
       if (typeof j.proof === 'string') helperSystem = j.proof === 'windows' ? 'windows' : 'other'
+      if (typeof j.opener === 'string') pageOpener = j.opener // sixteenth pass (A1)
       otherPython = typeof j.executable === 'string' && j.executable !== '' && j.executable !== realPython ? j.executable : ''
     }
     if (j.proof === 'none') return 'none'
@@ -2797,6 +2798,58 @@ async function pageOf($: Engine, session: string, dest: string): Promise<PageSta
     return undefined
   }
 }
+// Sixteenth pass (A1): the line a person pastes into another terminal window to open a page in the browser. The
+// plugin starts nothing: it only says the line. The opener is the helper's word (explorer on Windows, open on a
+// Mac, xdg-open on Linux, "" where Linux has none); undefined: not known in this launch, and nothing is said.
+// Unix shells (bash, zsh, fish): the place in single quotes, a ' in it as '\''; a place under the home folder
+// as ~/ and the rest, so that the line stays short. Windows: explorer "…", which PowerShell and Command Prompt
+// read alike; where the place holds $ or ` (PowerShell would change them), % (Command Prompt would) or a comma
+// (explorer would split there), one line for each of the two windows instead.
+let pageOpener: string | undefined
+export function openLines(page: string, opener: string | undefined, home?: string): string[] {
+  if (opener === undefined) return []
+  if (opener === '') return [`There is no program on this computer to open a page in a browser (no xdg-open). The page is ${shownPlace(page)}; to read it, copy the whole five-moves folder to a computer with a browser and open it there.`]
+  if (opener === 'explorer') {
+    const p = page.replace(/\//g, '\\')
+    if (/[$`%,]/.test(p))
+      return [
+        'To read it in your browser, paste one of these two lines into another window and press Enter. In PowerShell:',
+        `Invoke-Item -LiteralPath '${p.replace(/'/g, "''")}'`,
+        'In Command Prompt:',
+        `start "" "${p}"`,
+      ]
+    return ['To read it in your browser, paste this line into another PowerShell or Command Prompt window and press Enter:', `explorer "${p}"`]
+  }
+  const quote = (x: string) => `'${x.replace(/'/g, "'\\''")}'`
+  const h = home && home !== '/' ? home.replace(/\/+$/, '') : ''
+  const rest = h && page.startsWith(`${h}/`) ? page.slice(h.length + 1) : undefined
+  const where = rest === undefined ? quote(page) : /^[A-Za-z0-9._\/-]+$/.test(rest) ? `~/${rest}` : `~/${quote(rest)}`
+  return ['To read it in your browser, paste this line into another terminal window and press Enter:', `${opener} ${where}`]
+}
+// Sixteenth pass (A1): the list of every saved conversation (the helper's saved-conversations.html, made again
+// from what is on disk), and the one short line that opens it. Said in /fm-status in any state, once there is a
+// conversation to list. Its own failure changes nothing else: the copy's place stays named as before.
+const LONG_LINE = 72 // characters; Claude Code breaks a longer line into rows of its own in an 80-column window
+async function savedList($: Engine): Promise<string[]> {
+  if (!runPython) return []
+  let r: { ok?: boolean; path?: string; count?: number; why?: string }
+  try {
+    r = await helper($, 'index', { root: await configDir($) }, 5000)
+  } catch (err) {
+    return [`Saved conversations: the page that lists them could NOT be made (${short(err)}). Each copy's reading page is in its own folder.`]
+  }
+  if (!r.ok || typeof r.path !== 'string') return [`Saved conversations: the page that lists them could NOT be made (${r.why ?? 'unknown'}). Each copy's reading page is in its own folder.`]
+  if (!r.count) return []
+  const win = isWin === true
+  const home = win ? undefined : await $.env.get('HOME').catch(() => undefined)
+  const open = openLines(r.path, pageOpener, home)
+  const longest = Math.max(0, ...open.slice(1).map(x => x.length))
+  return [
+    `Saved conversations: ${r.count === 1 ? 'one' : r.count} on this computer, listed on one page, newest first.`,
+    ...open,
+    ...(longest > LONG_LINE ? ['That line is long: if it comes out in pieces when you copy it, put it back together on one line before you press Enter.'] : []),
+  ]
+}
 function pageLine(p: PageState | undefined, dest: string, now: number): string {
   const there = `Reading page: "${PAGE_FILE}", in ${shownPlace(dest)}, beside the saved conversation file.`
   if (!p) return 'Reading page: not made yet.'
@@ -4009,6 +4062,7 @@ export const register: Register = (on, options) => {
       if (s.state !== 'ACTIVE' && elsewhereNote(s)) lines.push(elsewhereNote(s).trim())
       if (copy) lines.push(details ? copyLong : copy)
       if (pageSaid) lines.push(pageSaid)
+      lines.push(...(await savedList($))) // sixteenth pass (A1)
       const trouble = [
         unsaved ? 'This state could NOT be saved to disk; it is in force in this running program.' : '',
         s.hold?.rowMissing ? "This helper's move is NOT written into the main conversation: a copy (fork) of this session is held only while the plugin's side file for it exists, if that could be written. The plugin keeps trying to write the move into the conversation." : '',
@@ -4429,7 +4483,7 @@ export const register: Register = (on, options) => {
         const inForce = await archiveForWords($, session)
         uiLog($, 
           copyKind(st, inForce) === 'saved' && st.good
-            ? `Five Moves: the Archive copy is saved and checked, in ${shownPlace(st.good.dest)}.`
+            ? `Five Moves: the Archive copy is saved and checked, in ${shownPlace(st.good.dest)}.${canStatus() ? ` Type /${CMD_STATUS} to see how to open the saved conversation.` : ''}` // sixteenth pass (A1)
             : copyKind(st, inForce) === 'pending'
               ? `Five Moves: the Archive copy is still being made: Claude Code has not finished writing the conversation yet. It is tried again${canStatus() ? `; /${CMD_STATUS} shows when it is saved` : ''}.`
               : `Five Moves: Archive copy: ${copyShort(st, inForce).replace(/^Archive copy: /, '')} It is tried again.${canStatus() ? ` /${CMD_STATUS} shows more.` : ''}`,
