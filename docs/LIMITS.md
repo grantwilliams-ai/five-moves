@@ -587,7 +587,7 @@ there were 19, see the last two points):**
 - **Clarify, Dissent and Decline stay ordinary language.** The agent says them in words; the plugin offers
   only Pause and Archive as tools, and neither offers nor enforces the other three.
 - **Cost:** every tool call, prompt and batch starts one short Python program (the second gate): about
-  20 ms on this machine for the program alone (U3); Claude Code's own start of it adds to that. Each
+  20 ms on the project's own Linux computer for the program alone (U3); Claude Code's own start of it adds to that. Each
   launch starts the helper a few times more, each state change once, each copy try once.
 - **Needs Python 3** (3.10 and later were tried). The plugin finds it and saves its setting at the first
   start in the terminal (a `claude -p` run cannot save it, and names the one command that does). Without

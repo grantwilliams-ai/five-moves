@@ -85,8 +85,9 @@ conversation itself, open that same conversation again, clear the box, and type 
 
 These steps are for Claude Code in a terminal. Run `claude --version` there first: Five Moves needs
 Claude Code 2.1.336 or later (older versions are not supported), and was tested on 2.1.336. It also needs
-Python 3.10 or later. v1.22 was run on Linux and on one Windows 11 laptop, each time with a scripted
-stand-in for the model ("What was tested" below has the rest).
+Python 3.10 or later. v1.22 was run in full on Linux and on Windows (one Windows 11 laptop and one of
+GitHub's Windows machines), and in part on one of GitHub's Macs, each time with a scripted stand-in for the
+model ("What was tested" below has the rest).
 
 If Claude Code is open, type `/exit` first. Run these two lines in your usual terminal, one at a time, and
 wait for each to finish:
@@ -180,13 +181,15 @@ conversation that was held is held again; one `/fm-release` ends it.
 
 | Date | System | Claude Code | Model | How |
 |---|---|---|---|---|
-| 2026-12-05 | Linux | 2.1.336 | a scripted stand-in, no real model | the whole kit: install, update, removal, every hold and release |
-| 2026-12-05 | Windows 11, one laptop | 2.1.336 | a scripted stand-in, no real model | the whole kit, on Python 3.13 and on 3.10: none failed. That was an earlier build of v1.22, before `/fm-report` and the reading page; they have not run on Windows yet |
+| 2026-12-05 | Linux (the project's own desktop computer and one of GitHub's) | 2.1.336 | a scripted stand-in, no real model | the whole kit: install, update, removal, every hold and release, `/fm-report` and the reading page: none failed |
+| 2026-12-05 | Windows 11, one laptop | 2.1.336 | a scripted stand-in, no real model | the whole kit, on Python 3.13 and on 3.10: none failed (five cases do not run on Windows) |
+| 2026-12-05 | Windows Server 2022, one of GitHub's machines | 2.1.336 | a scripted stand-in, no real model | the whole kit, on Python 3.13: none failed (five cases do not run on Windows) |
+| 2026-12-05 | macOS 15, one of GitHub's Macs | 2.1.336 | a scripted stand-in, no real model | only the offline tests, the checks of the plugin's files, and the seven hold-and-release cases: none failed. The rest of the kit has not run on a Mac, and nobody has used it on one by hand |
 | 2026-12-04 | Linux | 2.1.323 | a scripted stand-in | not supported: installing from the marketplace is refused there; loaded by hand, the plugin's main part does not load, and its second guard refuses every prompt |
 | 2026-12-03 | Linux | 2.1.335 | Claude Opus 5.5 | one supervised test of v1.20, manual permission mode, every check held |
 
-Not tried at all: macOS, the Claude Code desktop app and VS Code (only the terminal), auto permission
-mode with a real model, other models, and a stranger installing it unaided. One real-model test is a
+Not tried at all: most of the kit on a Mac, any use on a Mac by hand, the Claude Code desktop app and VS
+Code (only the terminal), auto permission mode with a real model, other models, and a stranger installing it unaided. One real-model test is a
 sign, not a sign-off.
 
 ## Before you trust it

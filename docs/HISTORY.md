@@ -16,7 +16,7 @@ page was gone through line by line from GPT-6.2 Astra's reading. The version sta
 **Eleventh pass (2026-12-05), before the second Windows run:** small fixes to both from the project
 manager's, GLM 5.3's and Mistral Large 4's reads (a page made twice at once, a page left "being made", the
 report's line count, a page whose record cannot be written); made-up sample conversations in the reading
-page's tests in place of real records; GPT-6.2 Astra's two workflow files for GitHub (not yet run there);
+page's tests in place of real records; GPT-6.2 Astra's two workflow files for GitHub (not yet run there then; they ran from the twelfth pass on);
 and a failed case's screens kept in the results.
 
 **Twelfth pass (2026-12-05), from the first runs on GitHub and the third on Windows:** offline tests that
@@ -28,6 +28,15 @@ the Mac) and saying why when it does not start, and a real Python in I5's folder
 (I6) and a user folder whose name has a space (I7); the kit's stand-in started on a Mac for the first time,
 where group R then passed; `/fm-status details` says which Python a search found first; and, at Grant's
 word, every place the plugin says on Windows is spelled with backslashes throughout.
+
+**What ran on the final build (2026-12-05), all with a scripted stand-in for the model, Claude Code
+2.1.336:** the whole kit on Linux (the project's own desktop computer, a frozen copy on it, and GitHub's Ubuntu 22.04: 207
+cases, 0 failed, 1541 of 1541 checks), on one Windows 11 laptop with Python 3.13.7 and 3.10.11 (the build before its last test-file
+change), and on
+GitHub's Windows Server 2022 (each 207 cases, 0 failed, 1471 of 1471); offline tests 581 of 581
+everywhere. On one of GitHub's Macs (macOS 15.8.2, Apple Silicon) only the offline tests, the reading
+tests, both validations and the seven hold-and-release cases (group R, 7 of 7) ran; the rest of the kit has
+not run on a Mac, and nobody has used it on one by hand. See `TESTING.md` and `WINDOWS.md`.
 
 Made installable: a repository with its own marketplace file, an icon, and the plugin finding Python 3
 by itself.
@@ -550,7 +559,7 @@ What works and what does not:
   plugin's refusal names, or the base Python's.
 
 Claude Code also has its own screens for a plugin's options (`/plugin`, and `claude plugin configure
-five-moves`); those were not tested here. The kit sets the option itself, for every case.
+five-moves`); those were not tested in this project's runs. The kit sets the option itself, for every case.
 
 ## Getting out, as the v1.21 pages said it
 

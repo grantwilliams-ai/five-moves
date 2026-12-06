@@ -1,12 +1,14 @@
 # Running the kit on Windows
 
-**Both steps on this page have run on Windows, on one laptop.** The plugin and the kit were built and run
+**Both steps on this page have run on Windows, on one laptop; the whole kit has also run on one of
+GitHub's Windows machines.** The plugin and the kit were built and run
 on Linux. The project manager ran both steps on Grant's laptop (Windows 11, NTFS; Python 3.13 and 3.10
 from python.org; over a remote connection, not at the laptop's own screen):
 - **Step 1** (the helper alone) three times, with v1.9, v1.10 and v1.11. In the third run none failed.
 - **Step 2** (Claude Code itself, with the stand-in) nine times: three on 2026-12-01 under Claude
   Code 2.1.323, three on 2026-12-02 under 2.1.334 (v1.15, v1.16 and v1.17), one on 2026-12-02
-  under 2.1.335 (v1.18), and two on 2026-12-05 under 2.1.336 (v1.22, before and after its eighth pass). With v1.11: 6 of 158 cases
+  under 2.1.335 (v1.18), and four on 2026-12-05 under 2.1.336 (v1.22, before and after its eighth pass,
+  after its eleventh, and after its fourteenth). With v1.11: 6 of 158 cases
   failed. None was a fault of the plugin's gates: all six were the kit's or timing, and in three of
   them (A1, A7, T1) the text the kit tripped over was also the plugin's own output, a copy's folder
   named with `/` and `\` mixed. **With v1.12: none failed, on both Pythons.** 138 of 158 cases passed,
@@ -44,6 +46,13 @@ held, none missed, 27 skipped, 20 notes; offline tests 529 of 529; "Validation p
 of Claude Code 2.1.336 on Windows that ended with none failed. An earlier build of v1.22 ran there the
 same morning and showed one weakness of the plugin and several faults of the kit (see "New in v1.22"
 below: what that run showed, what was changed after it, and what the run after it showed).
+
+**With v1.22 after its fourteenth pass, under Claude Code 2.1.336 (2026-12-05): none failed, on both
+Pythons, and none on GitHub's Windows machine.** On the laptop (19:34 to 21:51 EST, Python 3.13.7 and
+3.10.11): each 207 cases, 186 passed, 16 known limits, 5 not run there; 1471 of 1471 checks held;
+offline tests 581 of 581 (and again with the final test file). On GitHub (Windows Server 2022, Python
+3.13.17): the same counts; offline tests 581 of 581; the reading tests. See "What the final build showed
+on Windows" below.
 v1.19 to v1.21 never ran on Windows on their own. v1.22 is
 tested on Claude Code 2.1.336 (box 3 of step 2 says how to fetch it into `fm-step2\bin336`). Since v1.22 the kit lies in the repository's own folder: copy the
 whole repository folder (it holds `five-moves`, `kit`, `docs` and the rest), and every path below starts
@@ -970,8 +979,8 @@ ninth pass changed corners of the plugin, the kit and the runner. What the next 
   must still pass, on both Pythons.
 - **Screens of a failed case** are kept in `<case>_screens\` in the results and named in its `<case>.json`.
   If any case fails, that folder must be there; for a passed case it must not.
-- The GitHub workflow files (`.github\workflows\`) are in the repository but have not run anywhere; this
-  run does not use them.
+- The GitHub workflow files (`.github\workflows\`): this run does not use them. (They have run since; see
+  `TESTING.md`, "On GitHub".)
 
 ### What the eleventh pass's build showed on Windows (2026-12-05)
 
@@ -981,7 +990,7 @@ T32, U37, U38, U39, A20 and A21 passed (on GitHub, T27 and U18 too). A report ma
 withheld nothing, and counted its 16 lines; a reading page made there read right, with no script and
 nothing fetched. On GitHub two offline tests and two reading tests also failed (A1, A4 and A5 below).
 
-### Changed in the twelfth pass (on Linux), and what the next run must show
+### Changed in the twelfth pass (on Linux); shown on Windows by the final build's runs (below)
 
 - **I5:** the Python in "py dir" is now a junction to the folder of the kit's own Python (a copied
   `python.exe` alone did not start, and the plugin rightly passed it over on the Lenovo). The command the
@@ -992,10 +1001,10 @@ nothing fetched. On GitHub two offline tests and two reading tests also failed (
   not start.
 - **The offline tests** hold in any time zone (three of them leaned on New York's) and on any drive
   (the test world knew only C: as the top of a drive); 574 on Linux (two new: a session opened at `D:\`).
-- **`.gitattributes`:** a clone on Windows has the same bytes as here (no CRLF); the reading tests'
+- **`.gitattributes`:** a clone on Windows has the same bytes as the tested build (no CRLF); the reading tests'
   sample pages then match.
 
-### Changed in the thirteenth pass (on Linux), and what the next run must show
+### Changed in the thirteenth pass (on Linux); shown on Windows by the final build's runs (below)
 
 - **I5:** on Windows the check is now that the printed command names, read whole, a Python that is there,
   quoted if its path has a space (the py launcher's newest is named first, as the plugin's order says).
@@ -1008,12 +1017,23 @@ nothing fetched. On GitHub two offline tests and two reading tests also failed (
 - **`/fm-status details`** says which Python the search found first, and how it asked.
 - A kit fault keeps the case's screens.
 
-### Changed in the fourteenth pass (on Linux), and what the next run must show
+### Changed in the fourteenth pass (on Linux)
 
 - **Places said with backslashes throughout.** Every place the plugin says (the Archive copy sentences, the
   reading page's place, "Saved as" after `/fm-report`, the record folder and the conversation file in
-  `/fm-status details`) must read `C:\Users\…\.claude\five-moves\…`, with no "/" in it. I7 checks the
-  report's place, the copy sentence and the page's place that way. Look at one `/fm-status details` by eye.
+  `/fm-status details`) reads `C:\Users\…\.claude\five-moves\…`, with no "/" in it. I7 checks the
+  report's place, the copy sentence and the page's place that way.
+
+### What the final build showed on Windows (2026-12-05)
+
+On the laptop (19:34 to 21:51 EST, Python 3.13.7 and 3.10.11; the build as it was at 19:33, which differs
+from the final one only in one offline test file and `TESTING.md`) and on GitHub's Windows Server 2022
+(Python 3.13.17, on the final build): each 207 cases, 186 passed, 16 known limits, 5 not run there, 0
+failed; 1471 of 1471 checks held; offline tests 581 of 581 (on the laptop, again with the final test file).
+So I5, I6 and I7 passed, and the offline and reading tests held there.
+
+**Still to look at, by eye:** one `/fm-status details` on Windows, for the places said with backslashes
+(the cases check the copy sentence, the page's place and the report's place, not the details screen).
 
 ### The checklist written before those runs (kept as it was; the runs above covered it)
 

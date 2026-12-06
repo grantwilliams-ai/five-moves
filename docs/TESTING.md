@@ -71,18 +71,33 @@ On Windows: `WINDOWS.md`.
   real app keeps that case's screens (`<case>_screens/`, named in its `<case>.json`), so that a run on a
   machine nobody sat at can be read afterwards.
 
-**What the first runs showed (2026-12-05, the build of v1.22's eleventh pass; private repository):**
+Both files have run there (private repository, 2026-12-05).
+
+**What the runs on this build showed (2026-12-05, v1.22 after its fourteenth pass):**
+
+- On every push (Ubuntu 22.04): the offline tests 581 of 581, the reading tests, and both validations.
+- Linux full check (Ubuntu 22.04, Python 3.10.12, 58 minutes): 207 cases, 188 passed, 18 known limits,
+  1 not run (U18, Windows only), 0 failed; 1541 of 1541 checks held; the dry run to its end; offline tests
+  581 of 581.
+- Windows full check (Windows Server 2022, Python 3.13.17, 71 minutes): 207 cases, 186 passed, 16 known
+  limits, 5 not run there, 0 failed; 1471 of 1471 checks held; offline tests 581 of 581; the reading tests.
+- macOS release trial (macOS 15.8.2, Apple Silicon, Python 3.13.17, 2 minutes): group R, 7 cases, 7
+  passed, 44 of 44 checks held; offline tests 581 of 581; the reading tests (one skipped by its own rule);
+  both validations. That is all that has run on a Mac: the rest of the kit has not, and nobody has used
+  the plugin on one by hand.
+
+**What the first runs showed (2026-12-05, the build of v1.22's eleventh pass; since fixed):**
 
 - Linux full check (Ubuntu 22.04, Python 3.10): 205 cases, 186 passed, 18 known limits, 1 not run (U18,
-  Windows only), 0 failed; 1523 of 1523 checks held. The dry run as on this computer, row for row.
+  Windows only), 0 failed; 1523 of 1523 checks held. The dry run as on the project's own computer, row for row.
 - Windows full check (Windows Server 2022, Python 3.13): 205 cases, 183 passed, 16 known limits, 5 not
   run there, 1 failed (I5: the case's own Python in "py dir" was a lone copy; the kit now makes a real one).
 - macOS (15, Apple Silicon, Python 3.13): the offline tests, the reading tests and both validations ran;
   group R did not, as the kit's own stand-in did not answer there (the kit now asks it without a proxy,
-  waits longer, and says why if it does not start). Not yet run again.
+  waits longer, and says why if it does not start). It started there in the later runs (above).
 - Offline: one test held only on a computer set to New York's time (two more leaned on it far from
   there), and on Windows a Git checkout changed the line ends of the reading tests' sample pages, and one
-  test's made-up computer knew only drive C. All three fixed in the twelfth pass; not yet run there again.
+  test's made-up computer knew only drive C. All three fixed in the twelfth pass, and held in the later runs.
 
 ## Last full run (v1.22)
 
@@ -95,9 +110,12 @@ On Windows: `WINDOWS.md`.
   `CHANGES_v1.22.md` for the orders seen). (An offline test also runs every order of the two loads' steps.)
 - Offline tests: 581 of 581, and the reading page's own tests 25 of 25. Validation of the plugin and of
   the marketplace: passed, no warning.
-- On Windows (one laptop, by the project manager, 2026-12-05, 15:03 to 17:13 EST), the whole kit with
-  the eleventh pass's build (not yet this one), on Python 3.13 and on 3.10: 205 cases, 183 passed, 16
-  known limits, 5 not run there, 1 failed (I5, see `WINDOWS.md`); offline tests 572 of 572.
+- The same build, checked again on a frozen copy on Linux by the project manager (21:23 to 22:24): the
+  same numbers; the files the same before and after.
+- On Windows (one Windows 11 laptop, by the project manager, 2026-12-05, 19:34 to 21:51 EST), the whole
+  kit on Python 3.13.7 and on 3.10.11, with this build less its last test-file change: each 207 cases, 186
+  passed, 16 known limits, 5 not run there, 0 failed; 1471 of 1471 checks held; offline tests 581 of 581,
+  and 581 of 581 again with the final test file. On GitHub: see "On GitHub" above.
 - The runner's dry run on the stand-in: 11 rows, 91 of 91 checks held (and 19 of 19 hard-stop checks).
 - Claude Code 2.1.323 (a copy): the main part does not load there; see `LIMITS.md`. Not supported.
 
