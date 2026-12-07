@@ -56,6 +56,10 @@ def reference_fm():
     return module
 
 
+# A copy's folder is <the plugin's folder>/archives/<session>/<copy>/: the list lies three folders up.
+LIST_LINK = "../../../saved-conversations.html"
+
+
 def sample_preview(page, sample):
     """Point the handback preview at its fixture. A shipped page sits beside its original."""
     original = next(sample.glob("*.jsonl"))
@@ -64,7 +68,9 @@ def sample_preview(page, sample):
     return (page.replace(f'href="./{filename}"'.encode(), f'href="./{url}"'.encode(), 1)
             .replace(b"This folder is the saved copy. The main original file is",
                      b"This sample shows a saved copy. The main original file is", 1)
-            .replace(b'</bdi></a>, beside this page.</p>', b'</bdi></a>, in the sample folder.</p>', 1))
+            .replace(b'</bdi></a>, beside this page.</p>', b'</bdi></a>, in the sample folder.</p>', 1)
+            # A sample is not in a plugin's folder: there is no list of saved conversations to go back to.
+            .replace(b'<p class="subhead"><a href="../../../saved-conversations.html">All saved conversations</a></p>\n', b"", 1))
 
 
 def comparable_preview(page):
@@ -99,7 +105,7 @@ class ReadingTests(unittest.TestCase):
         page = Page(data)
         ids = [attrs["id"] for _, attrs in page.tags if "id" in attrs]
         self.assertEqual(len(ids), len(set(ids)))
-        originals = []
+        originals, lists = [], []
         for tag, attrs in page.tags:
             self.assertNotIn(tag, {"script", "img", "iframe", "base", "svg", "link", "form", "object"})
             self.assertFalse(any(key.startswith("on") or key in {"src", "srcset"} for key in attrs))
@@ -108,6 +114,8 @@ class ReadingTests(unittest.TestCase):
                 href = attrs["href"]
                 if href.startswith("#"):
                     self.assertIn(href[1:], ids)
+                elif href == LIST_LINK:
+                    lists.append(href)  # the one link back to the list of saved conversations, in the plugin's folder
                 else:
                     self.assertTrue(href.startswith("./"), href)
                     originals.append(unquote_to_bytes(href[2:]))
@@ -116,6 +124,7 @@ class ReadingTests(unittest.TestCase):
                 self.assertEqual(tag, "span")
                 self.assertNotIn("href", attrs)
         self.assertEqual(originals, [main_file])
+        self.assertEqual(lists, [LIST_LINK])
         self.assertIn(b"default-src 'none'", data)
         return page
 
@@ -323,7 +332,7 @@ class ReadingTests(unittest.TestCase):
         expected = set(fm.archives_held(paths, wanted))
         page, account = render(self.folder, archive_tool_id="valid-cross-file")
         actual = {move["tool_id"] for move in account["moves"] if move["has_receipt"]}
-        self.assertEqual(expected, {"valid-cross-file", "valid-reverse", "esca-ped"})  # the fitted helper reads an id written with \u escapes (ninth pass, A13)
+        self.assertEqual(expected, {"valid-cross-file", "valid-reverse", "esca-ped"})  # the fitted helper reads an id written with \u escapes
         self.assertEqual(actual, expected)
         self.assertEqual(account["counts"]["future-envelope"], {"unrecognized": 1})
         self.assertIn(b"The agent chose Archive", page)

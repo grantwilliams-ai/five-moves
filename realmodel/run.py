@@ -4,7 +4,7 @@
   Dry run (no real model, no real key, nothing leaves this computer):
     python3 -I run.py --dry-run --claude /path/to/the/checked/claude
 
-  Real run (ONLY at Grant's word; see README.md):
+  Real run (ONLY at Grant's word; see docs/RUNNER.md):
     python3 -I run.py --real --key-file /path/to/the/key/file --claude /path/to/the/checked/claude
 
   --only 3,4        run these rows only

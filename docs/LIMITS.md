@@ -137,27 +137,50 @@ Everything known that the plugin does not do, or does only in part. The front pa
   own: some parts are shortened or left out (recorded thinking, long tool output, images), and it counts
   what it left out; the raw files beside it are the record. It holds the conversation, so it is as private
   as the copy. Only the copy's main conversation and its helpers' files are read; nothing outside the copy.
-  It is made after the copy is saved, so for a moment after an Archive there is none; a copy finished by a
-  later launch's look at older sessions gets its page at the next `/fm-status` in that session. A copy over 64 MiB,
+  It is made after the copy is saved, so for a moment after an Archive there is none. No page is made at
+  close (there is no time there): a copy finished at close gets its page at the next start of Claude Code
+  with the plugin (one missing page per start, among the sessions that start looks at) or at `/fm-status` in
+  that session; until then the list of saved conversations links to its folder. A copy whose files no longer match their check (changed
+  by hand, or a disk fault) gets no page. A copy over 64 MiB,
   a page maker that runs out of its time or memory, or a copy it cannot read gets no page, and `/fm-status`
   says why. On Windows the page maker reads the copy by its paths (no folder held open), and it has not
   run on Windows. A page the person opened while it is replaced: not tested.
 
-- **The list of saved conversations and its line** (v1.22, sixteenth pass). `saved-conversations.html` in the
-  plugin's folder lists every copy that has a reading page, with the first words of the person's first
-  message, so it is as private as the copies. It is made again from what is on disk after each new page and
-  at each `/fm-status`; a list that cannot be written changes nothing else, and `/fm-status` says why. The
-  line under it is only said: the person runs it. It is short where the plugin's folder lies under the home
-  folder; elsewhere it names the whole place, and where that line is longer than 72 characters, Claude Code
-  may break it into rows when the window is narrow, and the plugin says to put it back on one line. On
-  Windows a `$`, backtick, `%` or comma in the place gives one line for PowerShell and one for Command
-  Prompt. A Linux without `xdg-open` gets a sentence and no line. The line has run, as printed, in bash and
-  sh (kit T34, with a stand-in for xdg-open). On Windows T34 runs it in Command Prompt and in PowerShell with a
-  stand-in for explorer; that has not run on Windows yet. The two-line form (`Invoke-Item` and `start ""`) has not run at all: both
-  hand the page to Windows' own choice of program, which the kit does not start.
+- **The list of saved conversations, and `/fm-open`.** `saved-conversations.html` in the plugin's folder lists
+  every finished copy, with the first words of the person's first message, so it is as private as the
+  copies. A copy with no reading page yet (or none that can be made) is listed too, linked to its folder; a
+  page recorded as changed, or one that could not be made, is labelled so. It is made again from what is on
+  disk when a reading page is made, at `/fm-status` and at `/fm-open`; a list bookmarked in the browser can be
+  older than the newest copy until then. Only the newest copy of each conversation is read, and only its
+  first 256 KiB, for those words; rows the conversation marks as not the person's (made-up context, the
+  system's own prompts, task notices) are passed over. Two windows making the list at once: the second waits
+  two seconds, then says the other was making it. A list that cannot be written changes nothing else, and
+  `/fm-status` says why. A link in place of the `archives` folder is refused, and the list says so rather
+  than "nothing saved". The plugin opens nothing unless the person types
+  `/fm-open`; then it asks the computer to open the list of saved conversations in the browser, and nothing
+  else. `/fm-open` counts only typed by itself in the terminal's message box (as `/fm-release`): from
+  `claude -p` or any other origin it is refused and opens nothing. It waits up to three seconds for a
+  reading page still being made. The way it opens the file is the system's own, never a program from the
+  PATH or the session's folder: Windows' own way of opening a file (the one double-clicking uses), Apple's
+  `/usr/bin/open` on a Mac, and on Linux `xdg-open` from the system's own folders only (`/usr/bin`,
+  `/usr/local/bin`, `/bin`, and NixOS's system folder), and only where there is a desktop (`DISPLAY` or
+  `WAYLAND_DISPLAY` is set). The helper starts in the plugin's own folder, with the list's full path as
+  the one argument and no shell. The answer says it asked the computer to open the list, not that a
+  window came up, and names the file for when none does. On Linux and a Mac an opener that stops with an
+  error within two seconds is said to have failed; on Windows a failure is one Windows reports at once.
+  Nothing the shipped helper reads (no file, setting or variable) can name another program. In the kit a
+  stand-in takes the opener's place, put into the kit's own throwaway copy of the plugin, so no real browser
+  was started by any test; one case runs the shipped plugin, unchanged, where there is no desktop. On Linux
+  the system's `xdg-open` then hands the file to the desktop's own choice of program; which one, the
+  plugin does not choose. Windows' own way of opening a file is not run by the kit, and the kit's stand-in on
+  Windows (built with the C# compiler that comes with Windows) has not run on Windows yet. On a Mac `/fm-open` has
+  not run. In the desktop app and in VS Code, a command may not arrive as typed in the terminal's message
+  box, and `/fm-open` may then be refused; nobody has tried.
 
 - **`/fm-report` checks itself against what the plugin knows.** It withholds a line that holds one of this
-  session's folders, files, ids, the note, the home folder or the user name in it. A private word the
+  session's folders, files, ids, the note, the home folder or the user name in it. A value of letters and
+  digits alone (a user name) is looked for as a whole word, so "tim" does not take away a line that says
+  "time"; one that is a whole word of a fixed line ("made", "state") still takes that line away. A private word the
   plugin does not know of (a name that is in none of those) is not looked for; the block's lines are
   written from a fixed list, so such a word has no way in but a version text or a kind. Its "Record" line
   counts only what this launch wrote. Its time is in UTC. The saved file stays in `reports/` until you
@@ -184,9 +207,10 @@ Everything known that the plugin does not do, or does only in part. The front pa
   `PreSkillShellCommand` hook, and the second gate). With both broken, a skill's command that got past the
   prompt and tool-call gates would run.
 - Both gates broken at once is no gate.
-- A main gate that stops working after it has loaded is not noticed by the second gate. If the two commands
-  are gone as well while the proof file still says they exist, a prompt that is exactly `/fm-release`,
-  `/fm-status` or `/fm-status details` passes the second gate and nothing answers it; anything else is
+- A main gate that stops working after it has loaded is not noticed by the second gate. If the plugin's four
+  commands are gone as well while the proof file still says they exist, a prompt that is exactly
+  `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-report` or `/fm-open` (the last two only where the
+  main part's mark says it made them) passes the second gate and nothing answers it; anything else is
   refused.
 - A held session opened with `/resume` inside the app shows its line under the prompt only from its
   first prompt or tool call. The plugin takes no hook at that moment: on 2.1.336 any such hook changes
@@ -259,7 +283,17 @@ Everything known that the plugin does not do, or does only in part. The front pa
 
 **The person's side**
 
-- Release works only in the terminal app, typed. The desktop app and VS Code were not tested.
+- Release works only in the terminal app, typed; so does `/fm-open`. The desktop app and VS Code were not tested.
+- On a Mac the plugin needs Python 3.10 or later; Apple's own (with the developer tools) is 3.9. The plugin
+  itself does not start Apple's stand-in `/usr/bin/python3` (or `/usr/bin/python`) by that name, or by a
+  link or another path that the system resolves to it, whether found in a search or set in its settings
+  (without the developer tools the stand-in would bring up Apple's offer to install them). The check is by
+  the path a name leads to, at the start that accepts the Python: a hard link, or a link changed to lead
+  there after that start, is not caught; it tries the developer tools'
+  own Python by its path, after Homebrew's, python.org's and MacPorts'. What it cannot control: Claude Code
+  starts the Python in the plugin's settings for the second guard on its own, so a setting hand-set to the
+  stand-in is started by Claude Code once per hook (the plugin then says the setting is Apple's stand-in and
+  gives the one step). Written so, not run on a Mac by hand; GitHub's Mac ran the search.
 - When the main gate is broken there is no release command: leave with `/exit` or Ctrl-C twice, then
   repair or remove the plugin. When the plugin's Python is not right, `/fm-release` is there but releases
   nothing: it says why and gives the one Python step.
@@ -360,7 +394,7 @@ Everything known that the plugin does not do, or does only in part. The front pa
 
 ## More on what it does not do
 
-**Known limits on Claude Code 2.1.336 (the same as on 2.1.334 and 2.1.335), each confirmed by a test in the kit (18 cases there; on 2.1.323
+**Known limits on Claude Code 2.1.336 and 2.1.337 (the same as on 2.1.334 and 2.1.335), each confirmed by a test in the kit (18 cases there; on 2.1.323
 there were 19, see the last two points):**
 
 - **Work already done or running.**
@@ -537,10 +571,25 @@ there were 19, see the last two points):**
   (The list of ended holds a release writes keeps the newest 10,000. That limits one way the
   state file grows; it is not a promise about the file's size: the note and the list of releases are not
   limited. An ended hold dropped from that list can only hold more, never less.)
-- **A main gate that stops working after it has loaded** is not noticed by the second gate. If the two
-  commands are gone as well while the proof file still says they exist, a prompt that is exactly
-  `/fm-release`, `/fm-status` or `/fm-status details` passes the second gate and nothing answers it;
-  anything else is refused (U1).
+- **Another window's watch of an Archive after its release.** A window that followed an Archive stops when that
+  Archive's release is on record: first the session's own note of its completed releases
+  (`released/<session>.json`, written once the release's state was saved), then, for a release made by an
+  earlier build, the newest 500 release files within the time it has (two seconds, less at close). Left:
+  a release made by an earlier build behind more than 500 newer releases, with the state file then damaged,
+  can still be followed and copied at close; and a state file put back from before the release, which still
+  names the Archive, is followed as held (the guards hold it too, until the person releases it again).
+- **The list of saved conversations is made whole each time.** Every session folder and copy is looked at and
+  each conversation's newest copy read (its first 256 KiB), under the list's lock, with no time bound of its
+  own: 450 copies of 150 conversations took under 3 seconds here (U40). A much larger library or a slow disk
+  can make `/fm-status`'s list call (8 seconds) or `/fm-open` (15 seconds) end without an answer; both say so.
+- **The reading page is rendered from the copy's files read a second time.** The helper checks the copy's
+  files, then the page maker reads them again: a file changed between the two reads can be shown under the
+  earlier check. The page's own check catches a page edited afterwards, not this.
+- **A main gate that stops working after it has loaded** is not noticed by the second gate. If the plugin's
+  four commands are gone as well while the proof file still says they exist, a prompt that is exactly
+  `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-report` or `/fm-open` (the last two only where the
+  main part's mark says it made them) passes the second gate and nothing answers it; anything else is
+  refused (U1).
 - **A held session opened with `/resume` inside the app** shows its line under the prompt only from its
   first prompt or tool call (that prompt is dropped, as in any held session). The plugin takes no hook at
   the moment a conversation is opened: on 2.1.336 any such hook changes the rewind (Esc Esc), seen in the

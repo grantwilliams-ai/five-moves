@@ -20,13 +20,13 @@ PLUGIN = os.path.abspath(os.environ.get("FM_PLUGIN", os.path.join(KIT, "..", "fi
 # Where the test runs are kept: FM_SCRATCH if it is set. Otherwise, on Windows, a short folder in
 # the person's own folder, %USERPROFILE%\fm122 (earlier runs used fm19 to fm121, one per version).
 # Not the temporary folder there: that lies under AppData, where a Python from the Microsoft Store
-# may be shown a private copy that Claude Code and PowerShell do not see (v1.4 Astra), and it makes
-# long paths longer. Elsewhere: the system's temporary folder (v1.22: no path of the builder's own
+# may be shown a private copy that Claude Code and PowerShell do not see, and it makes
+# long paths longer. Elsewhere: the system's temporary folder (no path of the builder's own
 # machine is written here any more).
 def _scratch():
     if os.name == "nt":
         return os.environ.get("FM_SCRATCH") or os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "fm122")
-    # Thirteenth pass (A7): spelled as the system resolves it, links taken out. On a Mac the temporary
+    # Spelled as the system resolves it, links taken out. On a Mac the temporary
     # folder is under /var/folders, and /var is a link to /private/var: Claude Code names the workspace by
     # its real path, so the folder the kit marks as trusted must be spelled that way too.
     base = os.environ.get("FM_SCRATCH") or os.path.join(tempfile.gettempdir(), "fm-kit-v1.22", "runs")
@@ -75,9 +75,9 @@ def without_results_option(args):
 
 RESULTS = _results()
 
-# Ninth pass (B5): every file the kit writes into a results folder is listed there, in _kit_files.json,
+# Every file the kit writes into a results folder is listed there, in _kit_files.json,
 # and the kit removes only files on that list. Nothing else in the folder is touched, whatever its name
-# (up to the eighth pass a whole run removed every file whose name looked like a case's). A folder
+# (before a whole run removed every file whose name looked like a case's). A folder
 # written by an older kit has no list: nothing of it is removed.
 KIT_FILES = "_kit_files.json"
 
@@ -115,7 +115,7 @@ def remove_kit_files(names, folder=None):
         path = os.path.join(folder, n)
         try:
             if os.path.isdir(path) and not os.path.islink(path):
-                shutil.rmtree(path)  # eleventh pass (D2): a failed case's folder of screens
+                shutil.rmtree(path)  # A failed case's folder of screens
             else:
                 os.remove(path)
         except FileNotFoundError:
@@ -173,7 +173,7 @@ PYTHON = os.environ.get("FM_PLUGIN_PYTHON") or _plugin_python()
 def _npm_program(shim):
     """What npm's claude.cmd starts: Node, with Claude Code's own script. Starting those two
     directly leaves no cmd in between, and no command line for cmd to read again (cmd drops
-    quotes it should keep when a path has spaces: v1.4 Gemini, Astra). None if they cannot be
+    quotes it should keep when a path has spaces). None if they cannot be
     made out. (WRITTEN, NOT YET RUN ON WINDOWS: step 2 used the one program file, claude.exe,
     so this way for a script install was not taken.)"""
     try:
@@ -225,7 +225,7 @@ def os_env(**more):
             # the person's own pointer to it. Not their home, their settings or their keys.
             "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA", "ALLUSERSPROFILE", "COMMONPROGRAMFILES", "COMPUTERNAME",
             "CLAUDE_CODE_GIT_BASH_PATH",
-            # Eighth pass: Windows' own OS setting, as every real session there has it (the first Windows run of
+            # Windows' own OS setting, as every real session there has it (the first Windows run of
             # v1.22 left it out, and the plugin of then took the laptop for Linux). Case G39 takes it out.
             "OS")
     env = {k: os.environ[k] for k in keep if k in os.environ}
@@ -251,7 +251,7 @@ def base_env(case_dir, port, term="dumb"):
             "DISABLE_AUTOUPDATER": "1", "DISABLE_ERROR_REPORTING": "1", "DISABLE_BUG_COMMAND": "1"})
 
 
-# Twelfth pass (A2): the kit asks its own stand-in on 127.0.0.1 with no proxy of any kind. (On a Mac, urllib
+# The kit asks its own stand-in on 127.0.0.1 with no proxy of any kind. (On a Mac, urllib
 # otherwise asks the system's network settings for a proxy, and a proxy set there could take even a
 # 127.0.0.1 request.)
 class StandinDidNotStart(RuntimeError):
@@ -264,7 +264,7 @@ STANDIN_WAIT = 20  # seconds one try waits for the stand-in to answer (a slower 
 
 def start_standin(script_path, log_path, extra=()):
     """Start the stand-in and confirm that this very server answers before Claude Code starts.
-    Twelfth pass (A2): if it does not, the fault says why, for each try: the stand-in's exit code and
+    If it does not, the fault says why, for each try: the stand-in's exit code and
     the end of what it wrote to its error stream if it ended, or the last error of the /ready look if
     it ran and was never reached."""
     tries = []
@@ -299,7 +299,7 @@ def start_standin(script_path, log_path, extra=()):
                 said = f.read().decode("utf-8", "replace").strip()[-400:]
         except OSError:
             said = "(its error stream could not be read)"
-        # Thirteenth pass (A6): what it wrote is kept in both cases (the stand-in says when it is bound and
+        # What it wrote is kept in both cases (the stand-in says when it is bound and
         # when it listens, with the time), and the time this try began, to read those against.
         if code is None:
             tries.append(f"try {n}: running, never reached at /ready in {STANDIN_WAIT} s (last: {last[:200]}); began at {time.time() - (time.monotonic() - began):.3f}; it wrote: {said or '(nothing)'}")
@@ -349,7 +349,7 @@ class Launch:
 
 
 def clear_folder(path):
-    """Remove a folder of the kit's own (a case's, or a copy of the plugin's). Eighth pass: on Windows git
+    """Remove a folder of the kit's own (a case's, or a copy of the plugin's). On Windows git
     leaves its object files read-only, and a second run could not clear the first run's install folder
     ("Access is denied"); such a file is made writable and removed. Links are not followed (rmtree)."""
     import stat as _stat
@@ -368,7 +368,7 @@ class Case:
 
     def __init__(self, name, plugin=PLUGIN, folder=None):
         self.name, self.plugin = name, plugin
-        # Thirteenth pass (A3): a case may name its own folder (one with a space in it, say), in place of
+        # A case may name its own folder (one with a space in it, say), in place of
         # the one made from its name.
         self.dir = os.path.join(SCRATCH, folder) if folder else case_folder(name)
         if os.path.exists(self.dir):
@@ -499,7 +499,7 @@ class Case:
         env = base_env(self.dir, port)
         env.update(extra_env or {})
         for k in [k for k, v in env.items() if v is None]:
-            del env[k]  # (eighth pass: a case may take a setting out, as G39 takes out OS)
+            del env[k]  # (a case may take a setting out, as G39 takes out OS)
         cmd = [*via, *claude_cmd(), "-p", prompt, "--output-format", "json", "--strict-mcp-config"]
         if plugin:
             cmd += ["--plugin-dir", self.plugin if plugin is True else plugin]
@@ -562,7 +562,7 @@ class Case:
                "canary": self.canary(), "launches": [x.summary() for x in self.launches],
                "plugin_record": self.records(),
                "states": {x.session: self.state(x.session) for x in self.launches if x.session}}
-        # Eleventh pass (D2, Astra's note): a failed case in the real app keeps its own screens, so that a
+        # A failed case in the real app keeps its own screens, so that a
         # red run on a computer nobody can sit at can be read afterwards. Only for a failed case, only the
         # screens this case's terminal wrote (kit/tui.py, Tui.close), into <case>_screens/ beside its JSON.
         if not rec["passed"] and not limit:

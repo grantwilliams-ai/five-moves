@@ -225,7 +225,7 @@ try: fm._win_rename_info("x", None); say("9", False)
 except ValueError: say("9 a rename request with a bare name and no root folder (the one that lands in the working folder) cannot be built", True)
 try: real_child(1, "x", 0, 0, 1, 0x1); say("10", False)
 except ValueError: say("10 FILE_DIRECTORY_FILE with FILE_OPEN_REPARSE_POINT cannot be asked for", True)
-# 11-16: the rename, the other ways it can go (v1.10), and a copy that cannot be taken back (v1.11)
+# 11-16: the rename, the other ways it can go, and a copy that cannot be taken back
 def gone(name):
     del handles[session_root().pin][0].kids[name]
 def refused_build(n, name, text, good, error=OSError):
@@ -243,7 +243,7 @@ r = session_root(); r.sub("copy13", make=True).close()
 refused_build("13", "copy13", "13 the finished name is already taken: refused, the folder that has the name is left as it is, nothing else left",
               lambda e: RENAME["path calls"] == 0 and "archives/S/copy13/" in show() and not any("partial" in x for x in show()), fm.Refused)
 gone("copy13")
-# v1.11 (v1.10 Kimi, run; Grok): "the copy is taken back" can fail. Here nothing in the unfinished
+# "the copy is taken back" can fail. Here nothing in the unfinished
 # folder can be removed (as when another program holds its files).
 real_empty = fm.empty_held
 fm.empty_held = lambda folder: False

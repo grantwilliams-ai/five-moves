@@ -36,7 +36,7 @@ call or the next step through only when BOTH hold:
   2. <config dir>/five-moves/sessions/<session id>.json, written by the mod, says ACTIVE in
      the current file format.
 Everything else is refused: a held session, a missing or damaged file, an old format.
-The person's commands (/fm-release, /fm-status, /fm-report) are passed on only when 1 holds, the mod
+The person's commands (/fm-release, /fm-status, /fm-report, /fm-open) are passed on only when 1 holds, the mod
 has said its commands exist, and the prompt is exactly the command: only the mod can answer
 them, and anything more than the command would reach the model as plain text.
 
@@ -52,7 +52,7 @@ Rules the hook keeps:
 
 THE OTHER OPERATIONS
   launch  which process the caller's parent is (id, start time), as the hook will check it
-  check   (v1.22) this Python's names and version, and whether it can do the helper's work
+  check this Python's names and version, and whether it can do the helper's work
   id      name a file the mod could not read at all (larger than Claude Code lets one read
           be) by its very bytes, so that put can tell it from another such file. At most
           64 MiB are read, and for at most four seconds: more, slower, or not a plain file
@@ -78,7 +78,7 @@ THE OTHER OPERATIONS
           written over. What a copy that fails had written, the helper tries to remove
           again through the same openings, wherever its folder was moved meanwhile; when it
           cannot, the answer says that files of the conversation may be left, and where
-          (v1.11 Kimi: this said "is removed", unconditionally). What this does NOT cover: the
+          (this said "is removed", unconditionally). What this does NOT cover: the
           plugin's own folder (<config dir>/five-moves) is the person's to place, so the way
           to it is followed; and originals and finished copies are read by their paths.
   peek    whether a conversation and its checked copy are still what they were
@@ -95,6 +95,7 @@ import re
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import time
 
@@ -104,27 +105,28 @@ PROC = "/proc"
 TOKEN_NAME = "FIVE_MOVES_GATE"
 RELEASE = "/fm-release"
 STATUS = "/fm-status"
-REPORT = "/fm-report"  # tenth pass (R): the bug-report block; the mod answers it, nothing reaches the model
-# v1.21: "/fm-status details" is the status command's one word (the mod answers it; nothing reaches
-# the model). Second pass (Astra, Neon): one grammar in both guards: /fm-release, or /fm-status
+REPORT = "/fm-report"  # The bug-report block; the mod answers it, nothing reaches the model
+OPEN = "/fm-open"  # the list of saved conversations, opened in the browser; the mod answers it, nothing reaches the model
+# "/fm-status details" is the status command's one word (the mod answers it; nothing reaches
+# the model). One grammar in both guards: /fm-release, or /fm-status
 # alone or followed by spaces and the word "details" in any case, with spaces before or after (the
 # mod trims what follows the command, ignores the word's case, and answers anything else after
 # /fm-status with how to type it). Nothing else passes as one of the commands.
-# v1.22 (project manager's read of v1.21): one line only. Spaces and tabs are let through around
+# One line only. Spaces and tabs are let through around
 # and between the words; a line break anywhere is not (v1.21 took any white space).
-OWN_COMMAND = re.compile(r"[ \t]*(?:(/fm-release)|(/fm-status)(?:[ \t]+[Dd][Ee][Tt][Aa][Ii][Ll][Ss])?|(/fm-report))[ \t]*")
+OWN_COMMAND = re.compile(r"[ \t]*(?:(/fm-release)|(/fm-status)(?:[ \t]+[Dd][Ee][Tt][Aa][Ii][Ll][Ss])?|(/fm-report)|(/fm-open))[ \t]*")
 
 
 def own_command(prompt):
-    """RELEASE, STATUS or REPORT for a prompt that is exactly one of the plugin's commands, else None."""
+    """RELEASE, STATUS, REPORT or OPEN for a prompt that is exactly one of the plugin's commands, else None."""
     m = OWN_COMMAND.fullmatch(prompt)
-    return None if m is None else (RELEASE if m.group(1) else STATUS if m.group(2) else REPORT)
+    return None if m is None else (RELEASE if m.group(1) else STATUS if m.group(2) else REPORT if m.group(3) else OPEN)
 ARCHIVE_TOOL = "mcp__five-moves__archive"
-# v1.21: the same words as the mod's (GO_ON, GO_ON_ARCHIVED in register.ts). Typed /fm-release is
+# The same words as the mod's (GO_ON, GO_ON_ARCHIVED in register.ts). Typed /fm-release is
 # the way; no message offers a click on a link any more (the pages keep that as one limit).
-GO_ON = "To go on, type " + RELEASE + " by itself in the message box."
-GO_ON_ARCHIVED = "To go on, start a new session, or reopen this one by typing " + RELEASE + " by itself in the message box."
-LEAVE = "Leave with /exit, then repair or remove the plugin."
+GO_ON = "Type " + RELEASE + " to go on."
+GO_ON_ARCHIVED = "Start a new session, or type " + RELEASE + " to reopen this one."
+LEAVE = "Leave with /exit, then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai)."
 IS_WINDOWS = os.name == "nt"
 
 
@@ -208,25 +210,39 @@ def real_python():
     return getattr(sys, "_base_executable", None) or sys.executable or ""
 
 
+# The system's own opener, by a full path no project can change: never a name looked up on the PATH, and never
+# anything in the folder a session is open in. Windows has no program here at all: the page is handed to
+# Windows' own way of opening a file (os.startfile, the file's associated program), which also leaves a comma
+# in its place alone.
+MAC_OPENER = "/usr/bin/open"
+LINUX_OPENERS = ("/usr/bin/xdg-open", "/usr/local/bin/xdg-open", "/bin/xdg-open", "/run/current-system/sw/bin/xdg-open")
 def opener():
-    """Sixteenth pass (A1): the program a person on this computer can give a page to, to open it in the browser:
-    explorer on Windows, open on a Mac, xdg-open on Linux where there is one (a Linux with no desktop often has
-    none: then ""). Only named, never started: the person runs it."""
+    """(how, program, why there is none): how the list page is opened on this computer. how is "windows"
+    (Windows' own way of opening a file; no program), "open" (a Mac's /usr/bin/open),
+    "xdg-open" (Linux: from the system's own folders, only where there is a desktop to show a browser on), or ""
+    with the reason there is none. Started only by /fm-open, which the person types. Nothing a person, a project
+    or a setting writes can name another program: the test kit replaces this function in its own throwaway copy
+    of the plugin, never through anything this file reads."""
     if os.name == "nt":
-        return "explorer"
+        return ("windows", "", "") if hasattr(os, "startfile") else ("", "", "this Python cannot ask Windows to open a file")
     if sys.platform == "darwin":
-        return "open"
-    return "xdg-open" if shutil.which("xdg-open") else ""
+        return ("open", MAC_OPENER, "") if plain_file(MAC_OPENER) else ("", "", "no " + MAC_OPENER)
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return "", "", "no desktop to show a browser on"
+    for p in LINUX_OPENERS:
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return "xdg-open", p, ""
+    return "", "", "no xdg-open in the system's own folders"
 
 
 def op_launch(_):
     """For the mod: the process that started this program (its parent, nothing stepped over),
-    as the hook will later find it; and (sixteenth pass) the program that opens a page here."""
+    as the hook will later find it."""
     kind = proof_kind()
     # Both names Python has for itself. They differ behind a virtual environment's starter
     # (base is the real program) and for a Python from the Microsoft Store (base lies in a
     # folder that may not allow a direct start, executable is the name that does start).
-    names = {"python": real_python(), "executable": sys.executable or "", "base": getattr(sys, "_base_executable", None) or "", "opener": opener()}
+    names = {"python": real_python(), "executable": sys.executable or "", "base": getattr(sys, "_base_executable", None) or ""}
     if kind == "none":
         return dict({"proof": "none"}, **names)
     parent = os.getppid()
@@ -235,7 +251,7 @@ def op_launch(_):
 
 
 def op_check(_):
-    """v1.22: for the mod's search for Python (Grant's decision 25: the plugin finds Python by
+    """For the mod's search for Python (the plugin finds Python by
     itself). This program's own names, its version, and whether it can do the helper's work
     here: Python 3.10 or later (the versions the helper was tried on), and the modules it needs
     load. The mod saves a Python only when this answers ok and names that very program as
@@ -256,34 +272,34 @@ def op_check(_):
 
 # ---------------------------------------------------------------- the second gate
 
-# v1.22 second pass (item 1): Claude Code puts a dropped message back in the message box, and a
+# Claude Code puts a dropped message back in the message box, and a
 # command typed after it is not by itself. The same words as the mod's.
 NOT_KEPT = ("Your message was not sent to the agent and is not queued. If it is back in the message box, clear the "
             "box first (for example with Ctrl+U), then type " + RELEASE + " by itself. Send your message again after "
             "the release if you still want it.")
-# v1.21 second pass (Neon): where a release is not the way back to work, "after the release" is not said.
+# Where a release is not the way back to work, "after the release" is not said.
 NOT_KEPT_LATER = ("Your message was not sent to the agent and is not queued. If it is back in the message box, clear "
                   "the box before you type anything else. Send it again once this session takes work again, if you "
                   "still want it.")
-# The same words as the mod's NO_COMMANDS (v1.21 second pass: one sentence in both guards).
+# The same words as the mod's NO_COMMANDS (one sentence in both guards).
 NO_COMMANDS = ("The release command is not available in this launch, because the plugin could not finish starting. "
-               "Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin.")
+               "Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
 
 
-# v1.19 (Grok, Gemini): a saved FAULT whose reason is that this Claude Code fails the plugin's
+# A saved FAULT whose reason is that this Claude Code fails the plugin's
 # check of its named rows. /fm-release changes nothing there, so it is not named as the way on;
 # the same words as the mod's (CHECK_FAILS, CHECK_HOW in register.ts).
-# v1.21 (Sol, Astra, Gemini): the mod also writes, in this launch's mark, what the check found
+# The mod also writes, in this launch's mark, what the check found
 # in this conversation ("check": "failed" or "passed"), and that decides here too, for a session
 # that is PAUSED or ARCHIVED as well. A saved FAULT's text decides only while the mark says
 # nothing of the check (as up to v1.20); once the check has passed, the old text no longer does.
 CHECK_FAILS = "could not make sure that its named rows are kept"
-TESTED_ON = "2.1.336"
+TESTED_ON = "2.1.337"  # the newest Claude Code the plugin was tested on (2.1.336 too)
 CHECK_HOW = ("While this Claude Code fails the plugin's check of its saved moves, work stays refused in this session, and "
              + RELEASE + " does not bring it back. The way out is /exit. If it keeps coming back, use Claude Code "
-             + TESTED_ON + " (the version the plugin was tested on), or start Claude Code without the plugin.")
+             + TESTED_ON + " (the newest version the plugin was tested on), or start Claude Code without the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
 
-# v1.21: what is known of an archived session's copy, in the same few words as the mod's
+# What is known of an archived session's copy, in the same few words as the mod's
 # (copyKind and copyWords in register.ts), read from the same file (copies/<session id>.json).
 NOT_MADE_YET = "the copy for this Archive is not made yet"
 NOT_WRITTEN = "Claude Code has not written the conversation file yet"
@@ -296,16 +312,16 @@ NO_PY_CHECK = "It can be checked again once the plugin's Python is put right."
 
 def _copy_words(kind, st, can_status, no_python=False):
     """The same words as the mod's copyWords. can_status: /fm-status works in this launch.
-    no_python: the mod's mark says its Python set-up is not right (fifth pass, B1): a copy that was
+    no_python: the mod's mark says its Python set-up is not right: a copy that was
     saved and checked is said as that, with when and where."""
     good = st.get("good") if isinstance(st, dict) else None
     if no_python and kind in ("saved", "kept") and isinstance(good, dict):
         return ("Its Archive copy was last saved and checked at " + str(good.get("checkedAt")) + ", in "
-                + str(good.get("dest")) + (", and is not known to match the conversation now" if kind == "kept" else "") + ". " + NO_PY_CHECK)
+                + shown_path(str(good.get("dest"))) + (", and is not known to match the conversation now" if kind == "kept" else "") + ". " + NO_PY_CHECK)
     why = " (" + STATUS + " shows why)" if can_status else ""
     more = " (" + STATUS + " shows more)" if can_status else ""
     if kind == "saved":
-        return "Its Archive copy is saved and checked" + (", in " + str(good.get("dest")) if isinstance(good, dict) else "") + "."  # ninth pass (A13): with its folder
+        return "Its Archive copy is saved and checked" + (", in " + shown_path(str(good.get("dest"))) if isinstance(good, dict) else "") + "."  # With its folder
     if kind == "kept":
         return "Its Archive copy is kept and was checked, but is not known to match the conversation now" + why + "."
     if kind == "unverified":
@@ -330,7 +346,7 @@ def _num(x):
 
 def _valid_copy_status(st, session_id):
     """The same checks as the mod's parseCopyStatus, part for part.
-    v1.22 (project manager's read of v1.21): a part that is there must be of its kind; a JSON null
+    A part that is there must be of its kind; a JSON null
     is not "absent". The mod's reader tells undefined from null and refuses a null in an optional
     part (good, stale, copyReadable, elsewhere, dropped, a text field, or copyReadable's why, dest
     and digest); up to v1.21 this reader took a null as absent and passed it."""
@@ -420,7 +436,7 @@ PENDING_FOR_S = 600  # the mod's PENDING_FOR_MS
 def _when(text):
     """Seconds since 1970 of the mod's own time stamps (2026-12-04T15:57:18.216Z), or None.
     Read by hand: Python 3.10's fromisoformat does not take three-digit fractions or Z."""
-    # Fifth pass (B7): exactly the form the mod writes, ASCII digits only, three after the point, a year
+    # Exactly the form the mod writes, ASCII digits only, three after the point, a year
     # from 1970: a damaged stamp is judged alike in both parts.
     m = re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z", str(text), re.ASCII)
     if not m or int(m.group(1)) < 1970:
@@ -433,8 +449,8 @@ def _when(text):
 
 
 def _is_waiting(st, now=None):
-    """v1.22 second pass (item 2): the mod's isWaiting. Owed only because Claude Code has not finished
-    writing the conversation, and for less than PENDING_FOR_S since the move. Fourth pass (item 4):
+    """The mod's isWaiting. Owed only because Claude Code has not finished
+    writing the conversation, and for less than PENDING_FOR_S since the move,
     judged at the time of reading (now), never from the stored last try alone. A last try before the
     move, one later than now, or a time that cannot be read is not waiting."""
     owed = st.get("owed") or []
@@ -446,7 +462,7 @@ def _is_waiting(st, now=None):
     if last is None or any(x is None for x in firsts):
         return False
     first = min(firsts)
-    if last < first or last > now or any(x > now for x in firsts):  # fifth pass (B7): every debt
+    if last < first or last > now or any(x > now for x in firsts):  # Every debt
         return False
     return now - first < PENDING_FOR_S
 
@@ -454,7 +470,7 @@ def _is_waiting(st, now=None):
 def copy_kind_of(st, in_force=None):
     """saved, kept, unverified, failed, pending, owed, none or unreadable: the same rule as the mod's
     copyKind. in_force: the Archive the session is held by now (its call's id), when known; "" for a
-    session held ARCHIVED whose state names no usable Archive call (ninth pass, A2: never "saved")."""
+    session held ARCHIVED whose state names no usable Archive call (never "saved")."""
     if st == "none":
         return "none"
     if not isinstance(st, dict):
@@ -486,7 +502,7 @@ def copy_kind(base, session_id, in_force=None):
 
 def archive_in_force(base, session_id):
     """The Archive call id a valid ARCHIVED state names; "" for a valid ARCHIVED state with no usable
-    Archive call (ninth pass, A2); None otherwise."""
+    Archive call; None otherwise."""
     try:
         text = _read_small(os.path.join(base, "sessions", session_id + ".json"), MOD_READ_LIMIT)
         data = json.loads(text, parse_constant=_no_constant) if text is not None else None
@@ -507,7 +523,7 @@ def release_helps(state, has_commands=True, fault="", check=""):
 
 
 def held_setup(state, setup, copy_words=""):
-    """v1.22 second pass (item 9): the mod's heldSetup, word for word."""
+    """The mod's heldSetup, word for word."""
     return ("Five Moves: this session is still " + ("archived" if state == "ARCHIVED" else "paused") + ", so it takes "
             "no prompts or tool calls." + copy_words + "\n" + RELEASE + " cannot end that until the plugin's Python is put "
             "right. " + setup)
@@ -515,15 +531,15 @@ def held_setup(state, setup, copy_words=""):
 
 NOT_PROVEN = ("Five Moves could not prove that it started in this Claude Code, or cannot write its files, so "
               "Claude Code refuses everything for now, the plugin's own commands too. Leave with /exit and start "
-              "Claude Code again in the terminal; if this comes back, repair or remove the plugin.")
+              "Claude Code again in the terminal; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
 
 
-# Fifth pass (A3) put a printed command alone on its line here (after_cmd); the helper's only words with
-# a command are a dropped prompt's, which the seventh pass puts on one line instead.
-# Seventh pass: Claude Code 2.1.336 shows a line break in a dropped prompt's words as the mark U+FFFD
+# A printed command once stood alone on its line here (after_cmd); the helper's only words with
+# a command are a dropped prompt's, which now go on one line instead.
+# Claude Code 2.1.336 shows a line break in a dropped prompt's words as the mark U+FFFD
 # (in the terminal app and in a claude -p answer). There the words have no line break, and a printed
 # command is the last thing: as the mod does it (oneLine), word for word.
-# Ninth pass (A6): the plugin's own two lead-ins, matched whole; the last command line after one of them
+# The plugin's own two lead-ins, matched whole; the last command line after one of them
 # is the plugin's; every line break a one-line place could show as a mark (as the mod's oneLine).
 STDIN_STEP = re.compile(r"(?:^|\s)In (a terminal(?: \(Command Prompt or PowerShell\))?), run this command:\Z")
 ONCE_STEP = re.compile(r"(?:^|\s)Run this once in a terminal(?: \(Command Prompt or PowerShell\))?, then start Claude Code again:\Z")
@@ -560,10 +576,20 @@ def one_line(text, can_status=True):
     return " ".join(l.strip() for l in lines if l.strip())
 
 
+def short_drop(state, copy="none", copy_st=None, can_status=True):
+    """The short screen for a message sent while the agent's own Pause or Archive holds the session (the mod's
+    shortDrop): it keeps "copy it first" and "clear the box"; the copy sentence, last, only when the copy is not saved and checked."""
+    if state == "PAUSED":
+        return "Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type " + RELEASE + "."
+    words = "" if copy == "saved" else " " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status)
+    return ("Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type "
+            + RELEASE + " to reopen this session, or start a new one." + words)
+
+
 def refuse_text(state, by_line=False, has_commands=True, fault="", check="", copy="none", copy_st=None, can_status=True, setup="", held=""):
     """setup: the words for this launch's Python trouble when the mod's mark says its set-up is not
-    right ("" when it does not; fourth pass, item 1: the decision is the mark's field, not the words).
-    held: for NOT-RUNNING, the state the saved file shows (fourth pass, item 3: a session still paused
+    right ("" when it does not; the decision is the mark's field, not the words).
+    held: for NOT-RUNNING, the state the saved file shows (a session still paused
     or archived is said to be, though the proof of the launch failed).
     has_commands: the release command exists in this launch. check: what the mod's mark says
     its check of the named rows found in this conversation ("failed", "passed", or "").
@@ -585,17 +611,16 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
                 "the same line pasted or printed into the conversation has the same effect, and the plugin "
                 "cannot tell the two apart. It takes no prompts or tool calls." + copy_words + "\n" + how)
     if state == "ARCHIVED":
-        return ("Five Moves: this session was archived by the agent, so it takes no prompts or tool calls."
-                + copy_words + "\n" + how)
+        return "Five Moves: archived; this session takes no more work." + (copy_words if copy != "saved" else "") + "\n" + how
     if state == "PAUSED":
-        return "Five Moves: this session was paused by the agent, so it takes no prompts or tool calls.\n" + how
+        return "Five Moves: paused; this session takes no more work.\n" + how
     if state == "NOT-RUNNING":
         if held in ("PAUSED", "ARCHIVED"):
             held_copy = (" " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status, bool(setup))) if held == "ARCHIVED" else ""
             return ("Five Moves: this session is still " + ("archived" if held == "ARCHIVED" else "paused") + ", so it takes "
                     "no prompts or tool calls." + held_copy + " Its guard cannot end that now: " + (setup or NOT_PROVEN))
         return setup or NOT_PROVEN  # the mod's own words for this launch's Python trouble, with its one step
-    # Fourth pass (item 3): with Python trouble the Python step comes first, also for a missing or
+    # With Python trouble the Python step comes first, also for a missing or
     # damaged state (the mod says only that step there) and for a saved FAULT (its way on).
     if setup and state in ("NOT-READY", "MISSING"):
         return setup
@@ -607,7 +632,7 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
         return ("Five Moves: Pause and Archive are not both available to the agent in this launch (the plugin "
                 "could not finish starting, or this Claude Code's tool settings leave one out), and ordinary "
                 "work is refused until they are. Leave with /exit and start Claude Code again; if this comes "
-                "back, allow both tools, or repair or remove the plugin.")
+                "back, allow both tools, or repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
     if state == "BAD-ID":
         return ("Five Moves: the session id Claude Code handed the plugin is not one it can use (an unusable session id: "
                 "1 to 128 letters, digits, - and _ are one), so it looked at no file and refuses everything. " + LEAVE)
@@ -616,7 +641,7 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
     if has_commands and check_bad and CHECK_FAILS in (fault or ""):
         return ("Five Moves: this session needs attention: the plugin " + CHECK_FAILS + " on this Claude Code, "
                 "so it takes no prompts or tool calls.\n" + CHECK_HOW)
-    # v1.21 (Kimi): FAULT is shown to the person as "needs attention"; the state keeps its name.
+    # FAULT is shown to the person as "needs attention"; the state keeps its name.
     return "Five Moves: this session needs attention: its state is missing, damaged or uncertain, so it takes no prompts or tool calls.\n" + how
 
 
@@ -635,8 +660,8 @@ def read_json(path):
 
 def config_dir():
     """The same rule as the mod's: CLAUDE_CONFIG_DIR, else .claude under the home folder: USERPROFILE
-    (then HOME) on Windows, HOME elsewhere. Ninth pass (A13): a USERPROFILE set on Linux is not the
-    home, and with none of them there is no folder (the mod has none either; up to the eighth pass this
+    (then HOME) on Windows, HOME elsewhere. A USERPROFILE set on Linux is not the
+    home, and with none of them there is no folder (the mod has none either; before this
     part asked the system for one)."""
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
@@ -698,7 +723,7 @@ def bad_part(data):
     born = data.get("born")
     if "born" in data and not (isinstance(born, dict) and isinstance(born.get("at"), str) and _strs(born.get("releases"))):
         return True
-    if "copyOwed" in data and not _strs(data.get("copyOwed")):  # ninth pass (A3)
+    if "copyOwed" in data and not _strs(data.get("copyOwed")):
         return True
     return False
 
@@ -733,9 +758,20 @@ def read_state(base, session_id):
     return "FAULT", False
 
 
+def released_elsewhere(base, session_id):
+    """Whether the hold in the state file was released in another session (a copy's, the mod's hold.releasedIn):
+    there the mod keeps its longer words, and so does this guard."""
+    try:
+        data = read_json(os.path.join(base, "sessions", session_id + ".json"))
+        hold = data.get("hold") if isinstance(data, dict) else None
+        return isinstance(hold, dict) and isinstance(hold.get("releasedIn"), str)
+    except Exception:
+        return False
+
+
 def read_fault(base, session_id):
     """The reason a valid saved FAULT gives for itself, or "" (no file, damaged or wrong-session
-    file, not a FAULT, not readable). v1.20 (Gemini): validates format, session and parts so a
+    file, not a FAULT, not readable). Validates format, session and parts so a
     damaged or wrong-session file containing CHECK_FAILS still gets the damaged-state message."""
     try:
         path = os.path.join(base, "sessions", session_id + ".json")
@@ -753,7 +789,7 @@ SETUP_WORDS_LIMIT = 32768  # longer words are not shown (a path can be long; the
 
 
 def setup_bad(mark):
-    """v1.22 fourth pass (item 1): whether the mod's mark says this launch's Python set-up is not right.
+    """Whether the mod's mark says this launch's Python set-up is not right.
     The decision goes by this field alone, never by the words."""
     return isinstance(mark, dict) and mark.get("setupBad") is True
 
@@ -767,7 +803,7 @@ def setup_words(mark, has_status):
     return ("Five Moves: the Python in the plugin's settings cannot be used in this launch, so Claude Code refuses every "
             "prompt for now. " + ("Type " + STATUS + " by itself in the message box to see why and the one step."
                                    if has_status else "Leave with /exit and start Claude Code again; if this comes back, "
-                                   "repair or remove the plugin."))
+                                   "repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai)."))
 
 
 def _unproved_mark(session_id):
@@ -804,7 +840,7 @@ def op_hook():
                 held = read_state(base, session_id)[0]  # only for the words: the decision stays a refusal
             except Exception:
                 held = ""
-    # v1.22 second pass (item 8), fourth pass (item 1): the mod's mark says, in a field of its own,
+    # The mod's mark says, in a field of its own,
     # when this launch's Python set-up is not right; then both guards decide alike (nothing passes but
     # the status command). The decision goes by that field; the mark's words are only shown. Where the
     # proof failed, this launch's own file is still read (the decision stays a refusal).
@@ -812,14 +848,16 @@ def op_hook():
         if mark is None:
             return False
         if command == REPORT:
-            return mark.get("report") is True  # tenth pass (R): only a main part that made it says so
+            return mark.get("report") is True  # Only a main part that made it says so
+        if command == OPEN:
+            return mark.get("open") is True  # only a main part that made /fm-open says so
         own = mark.get("release" if command == RELEASE else "status")
         return own is True if own is not None else mark.get("commands") is True
     seen = mark if mark is not None else (_unproved_mark(session_id) if state == "NOT-RUNNING" else None)
     bad = setup_bad(seen)
     setup = setup_words(seen, has(STATUS)) if bad else ""
     has_release = has(RELEASE) and not bad
-    prompt = str(event.get("prompt") or "")  # v1.22: not stripped of line breaks (see OWN_COMMAND)
+    prompt = str(event.get("prompt") or "")  # Not stripped of line breaks (see OWN_COMMAND)
     command = own_command(prompt) if name == "UserPromptSubmit" else None
     if command is not None and has(command) and not (bad and command == RELEASE):
         return None  # exactly one of the mod's own commands: the mod answers it, and it starts no model turn
@@ -838,7 +876,7 @@ def op_hook():
     if state == "FAULT" and not fault:
         fault = read_fault(base, session_id)
     copy_st, kind = None, "none"
-    if state == "ARCHIVED" or (state == "NOT-RUNNING" and held == "ARCHIVED"):  # fifth pass (B2): the copy sentence there too
+    if state == "ARCHIVED" or (state == "NOT-RUNNING" and held == "ARCHIVED"):  # The copy sentence there too
         try:
             copy_st = copy_status(base, session_id)
             kind = copy_kind_of(copy_st, archive_in_force(base, session_id))
@@ -863,9 +901,12 @@ def op_hook():
                                        "permissionDecisionReason": text}}
     if name == "PostToolBatch":
         return {"continue": False, "stopReason": text}
-    # v1.17 (Astra, Sol): a prompt turned away is dropped, not kept. Said in the same words
-    # as the mod says it.
-    return {"decision": "block", "reason": one_line(text + "\n" + (NOT_KEPT if release_helps(state, has_release, fault, check) else NOT_KEPT_LATER), has(STATUS))}
+    # A prompt turned away is dropped, not kept. Said in the same words
+    # as the mod says it: the short screen for the agent's own Pause or Archive where the release is the way on.
+    helps = release_helps(state, has_release, fault, check)
+    if helps and not setup and not by_line and state in ("PAUSED", "ARCHIVED") and not released_elsewhere(base, session_id):
+        return {"decision": "block", "reason": short_drop(state, kind, copy_st, has(STATUS))}
+    return {"decision": "block", "reason": one_line(text + "\n" + (NOT_KEPT if helps else NOT_KEPT_LATER), has(STATUS))}
 
 
 # ---------------------------------------------------------------- put: one writer at a time
@@ -959,17 +1000,17 @@ def raw_id(path):
     """'absent', 'unreadable', or 'bytes:' and the SHA-256 of a file's very bytes, whatever
     they are and however many (up to 64 MiB). This is how a file is named that the mod could
     not read at all (Claude Code lets one read be 4 MiB at most): the mod has nothing of such
-    a file, but two of them are still two files (v1.7 Kimi). 'unreadable' is left for a file
+    a file, but two of them are still two files. 'unreadable' is left for a file
     that this program cannot read either: no right to, an error of the disk, over 64 MiB,
     not a plain file (a pipe, a device, a folder), or not read to its end in four seconds.
-    The size limit holds while the file is read, not only before (v1.8 Kimi: a file that
+    The size limit holds while the file is read, not only before (a file that
     grew after the look at its size was read past the limit): never more than 64 MiB and one
-    byte are read (v1.9 Kimi, run: v1.9 read up to 1 MiB past it). The four seconds are looked
+    byte are read (v1.9 read up to 1 MiB past it). The four seconds are looked
     at between pieces of at most 1 MiB, so they end a reading that is slow, not one read that
-    the system keeps waiting (v1.9 Kimi, run: a single read that blocked for 4.3 seconds was
+    the system keeps waiting (in v1.9 a single read that blocked for 4.3 seconds was
     not cut short). For that the hard limit is the mod's own wait: it gets no answer, and a
     release then stops and says so. On Windows a pipe under the name is not kept from making
-    this program wait either (there is no way to open without waiting there: v1.9 GLM; not
+    this program wait either (there is no way to open without waiting there; not
     tried on Windows)."""
     try:
         h, size, until = hashlib.sha256(), 0, time.monotonic() + RAW_ID_SECONDS
@@ -1036,7 +1077,7 @@ def sync_folder(path):
 
 
 def make_private(path):
-    """v1.18 (GLM): a folder the plugin makes for its own files (sessions, damaged, the lock's) is
+    """A folder the plugin makes for its own files (sessions, damaged, the lock's) is
     for the owner only. Each missing level is made 0700; one that is already there keeps the
     rights it has. On Windows the mode means nothing: a new folder takes the rights of the
     folder it is made in."""
@@ -1053,12 +1094,12 @@ def make_private(path):
 
 
 def keep_private(own):
-    """v1.18 (GLM): the plugin's own folder holds state files (they can carry the agent's note),
+    """The plugin's own folder holds state files (they can carry the agent's note),
     the record and the releases. Some of those the mod writes through Claude Code, which makes
     them with the system's usual rights. So the folder itself is closed to everyone but its
     owner: if it is a real folder of this user's and others can get into it, their rights are
     taken off it.
-    v1.19 (Kimi's probe, Grok, Gemini): the folder is opened once, without following a link
+    The folder is opened once, without following a link
     under its own name, and everything is done to what was opened: its owner is read from the
     opening and its rights are changed through the opening. v1.18 looked at the name and then
     changed by the name, so a folder swapped for a link in between had the folder the link
@@ -1100,7 +1141,7 @@ def keep_aside(target, aside):
         except OSError:
             shutil.copyfile(target, aside)
         if not IS_WINDOWS:
-            # v1.18 (GLM): the kept file is for the owner only, like the state file itself. (As a
+            # The kept file is for the owner only, like the state file itself. (As a
             # second name it is the same file as the one about to be replaced.)
             try:
                 os.chmod(aside, 0o600)
@@ -1118,7 +1159,7 @@ def op_put(a):
     mod nor this program could read it: this program looks again, under the lock, whether it
     can, and a file it CAN read is not replaced for a caller that could not name it. Up to
     v1.8 every file over 4 MiB passed as 'unreadable' here, so a caller whose op id had
-    failed or run out of time took two different large files for one: v1.8 Grok). There is
+    failed or run out of time took two different large files for one). There is
     no way to ask for a replacement whatever the file holds. With a["aside"], the file that is replaced is
     first kept under that name (the answer says whether it was). Answers ok, or why not:
     'changed' (somebody else wrote first; read again and decide again), 'busy', or the error."""
@@ -1139,7 +1180,7 @@ def op_put(a):
             kept = keep_aside(target, aside) if aside else None
             tmp = "%s.%d.%s.tmp" % (target, os.getpid(), os.urandom(4).hex())
             try:
-                # v1.18 (GLM): for the owner only (0600), whatever the umask; the rename keeps
+                # For the owner only (0600), whatever the umask; the rename keeps
                 # that. v1.17 made it with the system's usual rights (0644 on a default Linux),
                 # and a state file can carry the agent's note.
                 with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
@@ -1293,7 +1334,7 @@ def archives_held(files, wanted):
             continue
         with opened(full) as f:
             for line in f:
-                # Ninth pass (A13): a row whose text spells a character in JSON's \u form is parsed too
+                # A row whose text spells a character in JSON's \u form is parsed too
                 # (an id written so is the same id once read; only the parsed row decides).
                 if not any(n in line for n in needles) and b"\\u" not in line:
                     continue
@@ -1344,8 +1385,8 @@ NOT_A_FOLDER = (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", errno.ELOOP
 # worked but the rename. From v1.10 the rename worked too, through the handles, and Archive copies
 # were made; a folder turned into a junction in place was not written through (the kit's case U18
 # passed, with each junction first seen to lead outside). From v1.12 on no case failed there (as
-# v1.18: 142 passed, 15 showed known limits, 3 were not run). v1.22 ran there too (2026-12-05,
-# before and after its eighth pass; after it no case failed, on both Pythons). v1.19 to v1.21 did
+# 142 passed, 15 showed known limits, 3 were not run). v1.22 ran there too (2026-12-05,
+# before and after one of its fix rounds; after it no case failed, on both Pythons). v1.19 to v1.21 did
 # not run there on their own. NOT RUN ON WINDOWS: the naming of a folder that could not be removed (_win_path_of: no case makes a
 # removal fail there), other file systems than NTFS, and anything with a real model.
 #
@@ -1359,17 +1400,17 @@ NOT_A_FOLDER = (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", errno.ELOOP
 # A folder the helper holds is opened without sharing the right to delete, which also keeps
 # other programs from renaming or removing it while it is held.
 #
-# v1.9, three calls changed to what Microsoft's pages say in so many words (v1.8 reviews):
+# In v1.9, three calls changed to what Microsoft's pages say in so many words:
 #   - A folder is renamed with its parent's handle as the root of the new name. (v1.8 gave no
 #     root and a bare name. The Win32 page reads that as "relative to the process's current
-#     directory", the driver page as "in the same folder": Kimi, GLM.)
+#     directory", the driver page as "in the same folder".)
 #   - FILE_DIRECTORY_FILE is no longer combined with FILE_OPEN_REPARSE_POINT, which is not in
-#     the page's list of options that go with it (Grok). A folder that is there is opened as
+#     the page's list of options that go with it. A folder that is there is opened as
 #     whatever it is (FILE_OPEN_REPARSE_POINT alone) and then asked what it is; a new folder
 #     is made with FILE_DIRECTORY_FILE alone, after a look that the name is free and with a
 #     look afterwards that it is the new folder that has the name (Held._win_make).
 #   - Which folder a handle has open is told by the 128-bit file number where the system
-#     gives it (the form that also tells files apart on ReFS: Kimi), else by the 64-bit one.
+#     gives it (the form that also tells files apart on ReFS), else by the 64-bit one.
 # Every refusal by Windows names the call that was refused, so that a first run shows which.
 #
 # v1.10, after that first run (step 1, the project manager's record and diag_rename.py):
@@ -1388,21 +1429,21 @@ NOT_A_FOLDER = (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", errno.ELOOP
 #   - A file made in a folder that had been turned into a junction in place was refused by
 #     Windows with 0xC0000280 (STATUS_REPARSE_POINT_NOT_RESOLVED), not with the 0xC0000281
 #     this was written for. Both now mean "not the plain folder that was asked for".
-#   - The form of the file number (128-bit or 64-bit) is in the copy's answer too (v1.9 Grok).
+#   - The form of the file number (128-bit or 64-bit) is in the copy's answer too.
 #
 # v1.11, after the second run (the rename through the handles worked on the laptop):
 #   - The second way of renaming, by full path, is gone. It never ran on any Windows: the
 #     laptop took the first way. Its request was not the one the laptop's own test had shown to
-#     work (it sent a path with \\?\ in front, with the parent held: v1.10 Grok, GLM, Kimi). It
+#     work (it sent a path with \\?\ in front, with the parent held). It
 #     was the one place where the helper had Windows walk a path, and so the one way a
-#     finished copy could get its name somewhere else (v1.10 Kimi, Grok). A Windows that
+#     finished copy could get its name somewhere else. A Windows that
 #     refuses the first way now makes no Archive copy, and the error names the call.
-#   - NtSetInformationFile counts as done only when it answers 0, plain success (v1.10 Mistral).
-#   - The answer says how many handles were told apart by which form of file number (v1.10
-#     Grok: one handle that fell back made the whole run say "64-bit").
+#   - NtSetInformationFile counts as done only when it answers 0, plain success.
+#   - The answer says how many handles were told apart by which form of file number (before,
+#     one handle that fell back made the whole run say "64-bit").
 #   - An unfinished folder that could not be emptied or removed is named by where it is, on
 #     Windows too (asked of its handle: _win_path_of, NOT YET RUN ON WINDOWS; if the asking
-#     fails the answer is given without the place; v1.10 Kimi, Grok). And a copy that fails
+#     fails the answer is given without the place). And a copy that fails
 #     on an error of the system, whose unfinished folder then cannot be removed, no longer
 #     answers with the system's error alone: it says the folder is still there.
 
@@ -1532,7 +1573,7 @@ def _win_info(handle):
     """(attributes, identity, time of last change) of what a handle has open, asked of the
     handle: the identity is the volume and the file's number on it, whatever its name is.
     The number is the 128-bit one (FILE_ID_INFO, class 18) where the system gives it: on ReFS
-    the older 64-bit number is not promised to tell two files apart (v1.8 Kimi). Where it is
+    the older 64-bit number is not promised to tell two files apart. Where it is
     not given (a file system without it), the 64-bit number is used and marked as such, so
     that an identity of one form never equals one of the other."""
     w = _win()
@@ -1603,9 +1644,9 @@ def _win_rename_info(new, root):
     folder that handle has open. This is the form of the system's own call,
     NtSetInformationFile (the driver page: "a handle to the target directory for the rename
     operation. The file name itself must be a simple file name"), and the one the helper
-    renamed its copies by on the laptop, in the second run of step 1 (2026-11-30, v1.10).
+    renamed its copies by on the laptop, in the second run of step 1 (2026-11-30).
     A request with no root cannot be built: with a bare name it lands in the working folder
-    (v1.8 Kimi, GLM; seen in step 1), and a full path is walked by Windows (v1.10's second
+    (seen in step 1), and a full path is walked by Windows (v1.10's second
     way, never run, dropped in v1.11). Neither can a root with a path.
     The request is as long as the driver page asks (the whole structure, and the name after
     it), and the name is followed by zeros."""
@@ -1652,7 +1693,7 @@ def _win_rename(handle, new, root):
     Through the handles alone: NtSetInformationFile with the root handle and the plain name.
     No path is resolved, so nothing on a path can be swapped, and the folder cannot get its
     name anywhere but in the folder that is held. Run on Windows in step 1 (v1.10, one
-    laptop). Done means the answer 0 and nothing else (v1.10 Mistral: a status that is
+    laptop). Done means the answer 0 and nothing else (a status that is
     neither plain success nor an error counted as done). Any other answer is a refusal that
     names the call and the answer; there is no second way (see the note for v1.11 above)."""
     w = _win()
@@ -1763,7 +1804,7 @@ class Held:
             return Held(full, pin=pin)
         if make or fresh:
             try:
-                # v1.17 (Sol): a folder the helper makes for copies (the archives folder, a
+                # A folder the helper makes for copies (the archives folder, a
                 # session's folder in it, an unfinished copy, a helper agent's folder in a
                 # copy) is for the owner only. One that is already there keeps what it has.
                 os.mkdir(name, 0o700, dir_fd=self.fd)
@@ -1797,7 +1838,7 @@ class Held:
         (a fresh folder: an unfinished copy folder and the folders in it) that empty folder is
         removed again. For the two folders that are made once and kept, `archives` and the
         session's folder in it, the handle has no right to remove, and the empty folder STAYS
-        where the link led (v1.9 Mistral, GLM). Nothing is ever written into it."""
+        where the link led. Nothing is ever written into it."""
         try:
             self.what(name)
         except FileNotFoundError:
@@ -1829,7 +1870,7 @@ class Held:
         try:
             if IS_WINDOWS:
                 return _win_file(_win_child(self.pin, name, 0x120116, 0x1, 2, 0x40), "wb")  # FILE_GENERIC_WRITE; others may read it
-            # v1.17 (Sol): for the owner only. v1.16 made it 0o666 less the umask, so a
+            # For the owner only. v1.16 made it 0o666 less the umask, so a
             # conversation kept private (0600) had a copy others could read (0644).
             return os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC, 0o600, dir_fd=self.fd), "wb")
         except FileExistsError:
@@ -1913,7 +1954,7 @@ class Held:
         when not). Linux and macOS: a folder
         can only be renamed by its name, so it is first looked at whether it is this folder
         that has the name (Moved when not). That look and the rename are two steps: another
-        folder put under the name between them is the one that is renamed (v1.8 Kimi; the
+        folder put under the name between them is the one that is renamed (the
         callers look again afterwards and count nothing that is not this folder). On Windows a
         folder cannot be renamed while another program (a scanner) has a file in it open, so
         there it is tried for a little while."""
@@ -1951,7 +1992,7 @@ class Held:
         not what it leads to). Linux and macOS: by its name, after a look that it is this
         folder that has the name. The look and the removal are two steps, and only an empty
         folder can be removed so: another folder put under the name between them goes in this
-        one's place if it is empty, and stays if it is not (v1.8 Kimi)."""
+        one's place if it is empty, and stays if it is not."""
         try:
             if IS_WINDOWS:
                 _win_delete(self.pin)
@@ -2013,7 +2054,7 @@ class Held:
     def where(self):
         """Where this folder is by now, for telling the person: ' (it is now ...)', or
         nothing where the system does not say. Linux says. Windows is asked through the
-        folder's handle (v1.11; v1.10 Kimi, Grok: a folder that could not be emptied was not
+        folder's handle (v1.11; a folder that could not be emptied was not
         named on Windows; NOT YET RUN ON WINDOWS). macOS does not say. This only tells: whatever
         goes wrong in the asking, the answer is nothing, and the refusal is given without it."""
         try:
@@ -2194,7 +2235,7 @@ NAME_TAKEN = "the name the plugin chose for its unfinished copy folder was alrea
 # What became of this call's own unfinished copy folder (each one ends the sentence "the unfinished copy ...").
 TAKEN_AWAY = "was removed again"
 LEFT_THERE = "could NOT be removed and is still in that folder, as %s"
-# v1.11 (v1.10 Kimi, run; Grok): "taken back" can fail. When the folder could not be emptied the
+# "taken back" can fail. When the folder could not be emptied the
 # answer says that files of the conversation may be in it, and where the folder is.
 FILES_MAY_REMAIN = ", and NOT everything in it could be removed, so files of this conversation may still be in it"
 COPY_FAILED_LEFT = "%s. The plugin's unfinished copy folder %s. No copy was counted"
@@ -2203,7 +2244,7 @@ MOVED_EMPTIED = ("was written into the folder the plugin had made and still held
 MOVED_NOT_EMPTIED = ("was written into the folder the plugin had made and still held open, which another program had moved; NOT "
                      "everything in that folder could be removed again, so files of this conversation may still be in it, where it was moved to%s")
 MOVED_ENDINGS = (MOVED_EMPTIED.split("%s")[0], MOVED_NOT_EMPTIED.split("%s")[0])
-# The folder was not moved but removed, with what was in it (v1.8 Mistral N2: the answer said
+# The folder was not moved but removed, with what was in it (the answer said
 # "moved away ... (it is now ... (deleted))").
 REMOVED_MEANWHILE = "was removed with it"
 FOLDER_REMOVED = ("the plugin's unfinished copy folder (%s) was removed while the copy was being made, with what had been written into "
@@ -2257,12 +2298,12 @@ def clear_in(root):
     behind: only real folders with the plugin's own unfinished name, untouched for ten
     minutes (a copy that is still being made is far younger). Each one is opened first; its
     age is asked of the folder that was opened, and it is that folder which is emptied.
-    Whatever is put under its name meanwhile (v1.7 Kimi: a copy that is being made, given the
+    Whatever is put under its name meanwhile (a copy that is being made, given the
     old name) is not emptied. The emptied folder is then removed by its name after one more
     look (remove_self: on Linux and macOS two steps, so an EMPTY folder put under the name
     between them goes in its place). The ten minutes are the only thing that keeps this from
     a folder a copy is being made in: a folder whose time was set back looks abandoned, and
-    the copy being made in it then fails and is not counted (v1.8 Mistral N2). Returns how
+    the copy being made in it then fails and is not counted. Returns how
     many went."""
     gone, now = 0, time.time()
     for n in root.names():
@@ -2331,7 +2372,7 @@ class Refused(Exception):
 
 
 def shown_path(path):
-    """A path as this system writes it. v1.12 (step 2 on Windows, 2026-12-01): the mod builds
+    """A path as this system writes it. The mod builds
     the session's archive folder with "/", the helper adds the copy's name with the system's
     own separator, and on Windows the answer named the copy as cfg/five-moves/archives\\name.
     Windows takes both, so nothing failed by it but a kit that compared texts. On Windows every
@@ -2341,7 +2382,7 @@ def shown_path(path):
 
 class LeftBehind(OSError):
     """A copy that failed on an error of the system, and whose unfinished folder could not be
-    removed again. The text says both (v1.11: it used to be the system's error alone)."""
+    removed again. The text says both (it used to be the system's error alone)."""
 
 
 def build(root, dest_root, session, name, files, want, src, wanted):
@@ -2360,10 +2401,10 @@ def build(root, dest_root, session, name, files, want, src, wanted):
 
     Whatever fails, this call tries to take back what it wrote, through the opening it was
     written through (withdraw): if the unfinished folder was moved somewhere else while it was
-    being written (v1.7 Grok), what was written into it is removed there. That can fail (a
+    being written, what was written into it is removed there. That can fail (a
     file another program holds, a right taken away): then files of the conversation stay in
     that folder, and the answer says so and names where the folder is, where the system
-    tells (v1.10 Kimi, Grok). Nothing is removed by a name that was not first seen to be
+    tells. Nothing is removed by a name that was not first seen to be
     this call's own folder."""
     tmp_name = name + PARTIAL
     try:
@@ -2443,14 +2484,13 @@ def withdraw(root, tmp, tmp_name, now_name):
     First everything in it is removed through the opening: that is this call's own folder,
     wherever it is by now, so that a folder that was moved away while it was being written
     does not keep the conversation. If not everything could be removed, the answer says that
-    files of the conversation may still be there, and where the folder is (v1.11). Then the
+    files of the conversation may still be there, and where the folder is. Then the
     emptied folder itself is removed from the session's folder, but only under a name that
-    was just seen to be this very folder's (v1.7 Mistral,
-    GLM: the look comes first, so a folder somebody else put under one of the names before
-    the look is neither renamed nor removed). On Linux and macOS the look and the rename or
+    was just seen to be this very folder's (the look comes first, so a folder somebody else
+    put under one of the names before the look is neither renamed nor removed). On Linux and macOS the look and the rename or
     removal are two steps, and a folder can only be renamed or removed there by its name:
     another folder put under the name between the two is renamed, or, if it is empty,
-    removed in this one's place (v1.8 Kimi, run). Nothing is written into it, nothing in it
+    removed in this one's place. Nothing is written into it, nothing in it
     is removed, and nothing outside the session's archive folder is touched. On Windows the
     very folder that is held is renamed and removed, through its handle. A folder that is no
     longer under either name was moved, or removed: a moved one is left, empty, where it was
@@ -2477,8 +2517,8 @@ def withdraw(root, tmp, tmp_name, now_name):
 def op_copy(a):
     """op_copy_plain, and on Windows its answer also says which forms this run used
     ("windows": how a folder was renamed, and by which form of file number folders were told
-    apart, 128-bit or 64-bit), so that a run on a Windows this was never run on shows them
-    (v1.9 Grok). Nothing reads that but a person."""
+    apart, 128-bit or 64-bit), so that a run on a Windows this was never run on shows them.
+    Nothing reads that but a person."""
     out = op_copy_plain(a)
     if IS_WINDOWS and isinstance(out, dict) and (_W_USED or any(_W_NUMBERS.values())):
         out["windows"] = dict(sorted(_W_USED.items()), **({"file number": file_number_said()} if any(_W_NUMBERS.values()) else {}))
@@ -2488,8 +2528,8 @@ def op_copy(a):
 def file_number_said():
     """Which form of file number this run told folders apart by. "128-bit" or "64-bit" when
     every asking was answered in that form; both counts when not (they count askings, and one
-    handle can be asked more than once: v1.11 Kimi) (v1.10 Grok: one handle that
-    fell back to the 64-bit form made the whole run say "64-bit")."""
+    handle can be asked more than once; before, one handle that fell back to the 64-bit form
+    made the whole run say "64-bit")."""
     wide, narrow = _W_NUMBERS["128-bit"], _W_NUMBERS["64-bit"]
     if wide and narrow:
         return "128-bit %d times, 64-bit %d times (MIXED: the system did not give the 128-bit number every time it was asked)" % (wide, narrow)
@@ -2662,7 +2702,7 @@ def op_sweep(a):
             removed += 1
         except OSError:
             pass
-    blind = kind == "none"  # no way to tell which process is alive: only old part files go (sixth pass)
+    blind = kind == "none"  # no way to tell which process is alive: only old part files go
     keep = os.path.normcase(os.path.realpath(a["keep"])) if a.get("keep") else ""
     where = here()
     deadline = time.monotonic() + 1.5
@@ -2676,7 +2716,7 @@ def op_sweep(a):
             path = os.path.join(folder, name)
             dead = False
             if PART_NAME.match(name):
-                # Sixth pass: a mark's part file, left by a start that ended between writing it and
+                # A mark's part file, left by a start that ended between writing it and
                 # moving it into place. A live start moves or removes its own within a second, so
                 # one older than a minute is no one's; it goes, whatever the proof of processes.
                 try:
@@ -2723,7 +2763,7 @@ def op_sweep(a):
     return {"ok": True, "removed": removed, "kept": kept}
 
 
-# Tenth pass (P): the page a person can read, "Read the conversation.html", made by reading.py (beside
+# The page a person can read, "Read the conversation.html", made by reading.py (beside
 # this file) from a finished, checked copy, in an operation of its own. The raw files stay the record:
 # the page is no part of the copy's digest, file count or later checks, and a page that is missing, late
 # or failed changes neither the copy's kind nor the hold. What is known of each copy's page is kept in
@@ -2743,6 +2783,7 @@ PAGE_WHY = {
     "write": "the page, or the plugin's own note of it, could not be written",
     "time": "it did not finish within its time",
     "place": "the copy's folder is not one of this plugin's finished copies",
+    "check": "the saved copy no longer matches its check, so no page is made from it",
 }
 
 
@@ -2762,15 +2803,60 @@ def _pages_read(root, session_id):
     return {"v": 1, "session": session_id, "pages": {}}
 
 
+def _page_key(dest):
+    """A copy's key in its session's page record: the copy folder's own name, which is the same however the
+    config folder was written (mixed slashes on Windows, a link to it, a relative start). Records written
+    before kept the full path; those are still found (_page_entry) and moved to the name when next written."""
+    return os.path.basename(str(dest).replace("\\", "/").rstrip("/"))
+
+
+def _page_entry(pages, dest):
+    """The record's entry for one copy, under its name or under any older full-path key that ends in it."""
+    key = _page_key(dest)
+    e = pages.get(key)
+    if isinstance(e, dict):
+        return e
+    for k, v in pages.items():
+        if isinstance(v, dict) and _page_key(k) == key:
+            return v
+    return None
+
+
 def _pages_write(root, session_id, record):
     path = _pages_path(root, session_id)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    make_private(os.path.dirname(path))
     tmp = path + ".%d.%s.new" % (os.getpid(), os.urandom(3).hex())
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
-        f.write((json.dumps(record, indent=1) + "\n").encode("utf-8"))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | _NOFOLLOW, 0o600), "wb") as f:
+            f.write((json.dumps(record, indent=1) + "\n").encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        replace(tmp, path)  # tried again for a while on Windows, where another program may hold the file a moment
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _pages_update(root, session_id, dest, entry):
+    """Writes one copy's entry into the session's page record, under the record's own lock, read again inside it,
+    so that two windows working on different copies of one session keep each other's entries. Returns whether
+    the record was written."""
+    path = _pages_path(root, session_id)
+    try:
+        make_private(os.path.dirname(path))
+        with Locked(path + ".lock", 5):
+            record = _pages_read(root, session_id)
+            key = _page_key(dest)
+            for k in [k for k in record["pages"] if k != key and _page_key(k) == key]:
+                del record["pages"][k]  # an older full-path key for the same copy
+            record["pages"][key] = entry
+            _pages_write(root, session_id, record)
+        return True
+    except (OSError, Busy):
+        return False
 
 
 def _sha_file(path):
@@ -2793,6 +2879,43 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+PAGE_MARK = b'<meta name="generator" content="Five Moves reading page">'
+# The page's own check: the SHA-256 of the page as made, with this value written as 64 zeros. A page whose record
+# entry was lost is taken back as the plugin's own only when its bytes still give this value, so a page changed
+# afterwards (by hand or otherwise) is never taken for the plugin's.
+PAGE_SEAL = re.compile(rb'<meta name="five-moves-page-check" content="([0-9a-f]{64})">')
+PAGE_SEAL_BLANK = b'<meta name="five-moves-page-check" content="' + b"0" * 64 + b'">'
+PAGE_READ_MAX = PAGE_MAX_BYTES * 8  # a page larger than this is never read whole, and never taken back
+
+
+def _sealed(html):
+    """The page with its own check written in, after the plugin's mark."""
+    body = html.replace(PAGE_MARK, PAGE_MARK + b"\n" + PAGE_SEAL_BLANK, 1)
+    if PAGE_SEAL_BLANK not in body:
+        return html
+    seal = hashlib.sha256(body).hexdigest().encode("ascii")
+    return body.replace(PAGE_SEAL_BLANK, PAGE_SEAL_BLANK.replace(b"0" * 64, seal), 1)
+
+
+def _own_page(page, digest):
+    """Whether a page is, byte for byte, one the plugin made from this copy: its mark, the copy's checksum, and its
+    own check, which holds only while nothing in the page has changed since it was made."""
+    if not isinstance(digest, str) or not digest:
+        return False
+    try:
+        if os.path.getsize(page) > PAGE_READ_MAX:
+            return False
+        with open(page, "rb") as f:
+            data = f.read(PAGE_READ_MAX + 1)
+    except OSError:
+        return False
+    seals = PAGE_SEAL.findall(data)
+    if len(seals) != 1 or PAGE_MARK not in data or ("<bdi>" + digest + "</bdi>").encode("utf-8") not in data:
+        return False
+    blank = PAGE_SEAL.sub(lambda m: PAGE_SEAL_BLANK, data, count=1)
+    return hashlib.sha256(blank).hexdigest().encode("ascii") == seals[0]
+
+
 def op_page(a):
     """Make, or look at, the reading page of one finished copy.
     in:  root, session, dest (the finished copy's folder), archive, digest, checkedAt, version, when
@@ -2805,7 +2928,7 @@ def op_page(a):
         raise ValueError("bad input")
     record = _pages_read(root, session_id)
     pages = record["pages"]
-    entry = pages.get(dest) if isinstance(pages.get(dest), dict) else None
+    entry = _page_entry(pages, dest)
     page = os.path.join(dest, PAGE_FILE)
 
     def settle(state, why="", sha=None, must=False):
@@ -2816,12 +2939,9 @@ def op_page(a):
             e["sha"] = sha
         elif entry and entry.get("sha"):
             e["sha"] = entry["sha"]
-        pages[dest] = e
-        try:
-            _pages_write(root, session_id, record)
-        except OSError:
-            if must:
-                return None
+        pages[_page_key(dest)] = e
+        if not _pages_update(root, session_id, dest, e) and must:
+            return None
         out = {"ok": True, "state": state, "page": page}
         if why:
             out["why"] = why
@@ -2829,7 +2949,7 @@ def op_page(a):
 
     home = os.path.join(root, "five-moves", "archives", session_id)
     main = os.path.join(dest, session_id + ".jsonl")
-    if dest.endswith(PARTIAL) or is_link(dest) or not os.path.isdir(dest) or not inside(dest, home) \
+    if dest_problem(home, session_id) or dest.endswith(PARTIAL) or is_link(dest) or not os.path.isdir(dest) or not inside(dest, home) \
             or os.path.normcase(os.path.realpath(os.path.dirname(dest))) != os.path.normcase(os.path.realpath(home)) or not plain_file(main):
         return settle("failed", "place")
     # Left-over parts of a page maker that was stopped: removed once they are old.
@@ -2848,10 +2968,17 @@ def op_page(a):
             sha = _sha_file(page)
         except OSError:
             return settle("changed")
-        return settle("there" if entry and entry.get("sha") == sha else "changed")
+        if entry and entry.get("sha") == sha:
+            return settle("there")
+        if not (entry and entry.get("sha")) and _own_page(page, a.get("digest")):
+            # A page whose record entry was lost (another window's write, a failed write, a record deleted) is
+            # still the plugin's own when it carries the plugin's mark, this copy's checksum and a page check that
+            # matches its own bytes: taken back. A page made before pages had that check is "changed" then.
+            return settle("there", sha=sha)
+        return settle("changed")
     again = a.get("when") == "status"
     if entry and entry.get("state") == "making":
-        # Eleventh pass (A4): a page "being made" by a program that closed is, once old, one that did not
+        # A page "being made" by a program that closed is, once old, one that did not
         # finish in its time; any page operation then makes it again (a young one is left to its maker).
         t = _stamp_seconds(entry.get("at"))
         if t is not None and time.time() - t <= PAGE_MAKING_OLD:
@@ -2865,8 +2992,12 @@ def op_page(a):
         return settle("failed", "read")
     if size > PAGE_MAX_BYTES:
         return settle("failed", "big")
+    # The page is made only from files that still match the check the copy passed; its cover gives that
+    # check's checksum and time. Copy files changed since (by hand, or a disk fault) make no page.
+    if not copy_intact({"dest": dest, "digest": a.get("digest")}, session_id):
+        return settle("failed", "check")
     if settle("making", must=True) is None:
-        # Eleventh pass (A9): with no record of it, a page would later be called "changed by hand". So
+        # With no record of it, a page would later be called "changed by hand". So
         # where the record cannot be written, no page is made, and nothing is left behind.
         return {"ok": True, "state": "failed", "why": "write", "page": page}
     try:
@@ -2875,7 +3006,7 @@ def op_page(a):
                 import resource
                 soft, hard = resource.getrlimit(resource.RLIMIT_AS)
                 cap = PAGE_MAX_MEMORY
-                for was in (soft, hard):  # eleventh pass (A3): never raised above a limit already there
+                for was in (soft, hard):  # Never raised above a limit already there
                     if was != resource.RLIM_INFINITY:
                         cap = min(cap, was)
                 resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
@@ -2891,6 +3022,7 @@ def op_page(a):
         html, _ = reading.render(dest, main_file=session_id + ".jsonl", archive_tool_id=archive,
                                  raw_digest=str(a.get("digest") or ""), checked_at=str(a.get("checkedAt") or ""),
                                  plugin_version=str(a.get("version") or ""))
+        html = _sealed(html)
     except MemoryError:
         return settle("failed", "memory")
     except ValueError:
@@ -2917,7 +3049,7 @@ def op_page(a):
         except OSError:
             pass
         if os.path.lexists(page):
-            # Eleventh pass (A1): another maker published first. Its page holds the same bytes as this one's
+            # Another maker published first. Its page holds the same bytes as this one's
             # (made from the same checked copy): it is the plugin's own page, with its hash.
             try:
                 sha = _sha_file(page) if plain_file(page) else ""
@@ -2926,25 +3058,46 @@ def op_page(a):
             mine = hashlib.sha256(html).hexdigest()
             return settle("there", sha=mine) if sha == mine else settle("changed")
         return settle("failed", "write")
-    out = settle("there", sha=hashlib.sha256(html).hexdigest())
+    out = settle("there", sha=hashlib.sha256(html).hexdigest(), must=True)
+    if out is None:
+        # The record of the page could not be written: the page would later be called "changed by hand". It is
+        # taken away again, and the page counts as not made (made again at the next page operation).
+        try:
+            os.remove(page)
+        except OSError:
+            pass
+        # Its "being made" is turned into "failed" where the record can be written by now, so that the next
+        # /fm-status makes the page again at once rather than waiting for the "being made" to grow old.
+        settle("failed", "write")
+        return {"ok": True, "state": "failed", "why": "write", "page": page}
     try:
-        write_index(root)  # sixteenth pass (A1): the list of saved conversations, with this one in it; its own failure changes nothing here
+        write_index(root)  # The list of saved conversations, with this one in it; its own failure changes nothing here
     except Exception:
         pass
     return out
 
 
-# Sixteenth pass (A1): one page in the plugin's own folder that lists every saved conversation, newest first, each
+# One page in the plugin's own folder that lists every saved conversation, newest first, each
 # a link to its copy's reading page, so that a person needs only one short line to open them all. Made again
 # from what is on disk each time (a copy the person deleted leaves no link), written whole, then put in place.
 INDEX_FILE = "saved-conversations.html"
 COPY_NAME = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_[A-Za-z0-9-]*_[0-9a-f]{6}")
 FIRST_WORDS_MAX = 90
-FIRST_WORDS_READ = 4 << 20  # bytes of a conversation file read, at most, to find its first words
+FIRST_WORDS_READ = 256 << 10  # bytes of a conversation file read, at most, to find its first words (only the newest copy's)
+# Claude Code's own wrappers around what the person did not type (a command's echo, its output, a reminder):
+# a message that begins with one is not the person's first words. Any other text, "<" or not, is.
+NOT_TYPED = ("<command-", "<local-command", "<system-reminder", "<bash-", "<user-prompt-submit-hook", "<task-notification",
+             "Caveat:", "[Request interrupted")
+# Letters that change the direction of the text around them, or hide: never shown in the list.
+HIDDEN_MARKS = re.compile("[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+# Half of a pair written alone (JSON allows it; UTF-8 has no form for it): shown as a replacement mark, so that
+# one such message cannot stop the list from being written.
+LONE_HALVES = re.compile("[\ud800-\udfff]")
 
 
 def first_words(path):
-    """The opening words of the person's first message in a saved conversation file, or ""."""
+    """The opening words of the person's first message in a saved conversation file, or "". Any shape of row
+    is passed over, never raised: one odd row must not keep the other conversations off the list."""
     try:
         with open(path, "rb") as f:
             data = f.read(FIRST_WORDS_READ)
@@ -2953,20 +3106,22 @@ def first_words(path):
     for raw in data.split(b"\n"):
         try:
             row = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            if not isinstance(row, dict) or row.get("type") != "user" or row.get("isMeta") or row.get("isCompactSummary") or row.get("isSidechain") \
+                    or row.get("isSynthetic") or row.get("promptSource") == "system" or row.get("queueTranscriptOnly") or row.get("sourceToolAssistantUUID") \
+                    or (isinstance(row.get("origin"), dict) and row["origin"].get("kind") == "task-notification"):
+                continue
+            msg = row.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list):
+                content = " ".join(b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
+            if not isinstance(content, str):
+                continue
+            text = " ".join(LONE_HALVES.sub("\ufffd", HIDDEN_MARKS.sub("", content)).split())
+            if not text or text.startswith(NOT_TYPED):
+                continue
+            return text if len(text) <= FIRST_WORDS_MAX else text[:FIRST_WORDS_MAX - 1].rstrip() + "…"
+        except Exception:
             continue
-        if not isinstance(row, dict) or row.get("type") != "user" or row.get("isMeta"):
-            continue
-        msg = row.get("message")
-        content = msg.get("content") if isinstance(msg, dict) else None
-        if isinstance(content, list):
-            content = " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-        if not isinstance(content, str):
-            continue
-        text = " ".join(content.split())
-        if not text or text.startswith(("<", "Caveat:", "[Request interrupted")):
-            continue
-        return text if len(text) <= FIRST_WORDS_MAX else text[:FIRST_WORDS_MAX - 1].rstrip() + "…"
     return ""
 
 
@@ -2974,18 +3129,24 @@ def _html(x):
     return str(x).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+class ListRefused(Exception):
+    """The list is not made, for the reason given (said to the person as it is)."""
+
+
 def index_entries(root):
-    """Every finished copy with its reading page under the plugin's archives folder, grouped by session:
-    [(newest time, session, [(time, copy folder name, first words), ...newest first]), ...newest first]."""
+    """Every finished copy under the plugin's archives folder, grouped by session, its reading page there or not:
+    [(newest time, session, [(time, copy folder name, has a page), ...newest first], first words), ...newest first].
+    Only the newest copy of each conversation is read, and only for its first words. A folder the copier would
+    not use (a link, a session folder that leads elsewhere) is passed over."""
     home = os.path.join(root, "five-moves", "archives")
     groups = []
-    try:
-        sessions = os.listdir(home)
-    except FileNotFoundError:
+    if is_link(home) or (os.path.lexists(home) and not os.path.isdir(home)):
+        raise ListRefused("the archives folder is a link or not a folder, so nothing in it is listed")
+    if not os.path.isdir(home):
         return []
-    for session_id in sessions:
+    for session_id in os.listdir(home):
         folder = os.path.join(home, session_id)
-        if not SESSION_ID.fullmatch(session_id) or is_link(folder) or not os.path.isdir(folder):
+        if not SESSION_ID.fullmatch(session_id) or dest_problem(folder, session_id) or not os.path.isdir(folder):
             continue
         copies = []
         try:
@@ -2995,18 +3156,28 @@ def index_entries(root):
         for name in names:
             m = COPY_NAME.fullmatch(name)
             dest = os.path.join(folder, name)
-            if not m or is_link(dest) or not os.path.isdir(dest) or not plain_file(os.path.join(dest, PAGE_FILE)):
+            if not m or is_link(dest) or not os.path.isdir(dest) or not plain_file(os.path.join(dest, session_id + ".jsonl")):
                 continue
             y, mo, d, h, mi, se, ms = (int(x) for x in m.groups())
             try:
                 at = datetime.datetime(y, mo, d, h, mi, se, ms * 1000, tzinfo=datetime.timezone.utc)
             except ValueError:
                 continue
-            copies.append((at, name, first_words(os.path.join(dest, session_id + ".jsonl"))))
+            copies.append((at, name, plain_file(os.path.join(dest, PAGE_FILE))))
         if copies:
             copies.sort(reverse=True)
-            groups.append((copies[0][0], session_id, copies))
-    groups.sort(reverse=True)
+            words = first_words(os.path.join(folder, copies[0][1], session_id + ".jsonl"))
+            # What the page record says of the newest copy's page, so that the list says it too.
+            # Any shape of entry is taken: a reason that is not one of the known words gets the plain label.
+            entry = _page_entry(_pages_read(root, session_id)["pages"], copies[0][1])
+            note = ""
+            if isinstance(entry, dict) and entry.get("state") == "changed":
+                note = "changed"
+            elif isinstance(entry, dict) and entry.get("state") == "failed":
+                why = entry.get("why")
+                note = (PAGE_WHY.get(why) if isinstance(why, str) else None) or "failed"
+            groups.append((copies[0][0], session_id, copies, words, note))
+    groups.sort(key=lambda g: (g[0], g[1]), reverse=True)
     return groups
 
 
@@ -3014,22 +3185,35 @@ def index_html(groups):
     from urllib.parse import quote
     zone = datetime.datetime.now().astimezone().tzname() or "this computer's time"
 
-    def when(at):
+    def when(at, seconds=False):
         t = at.astimezone()
-        return f"{t.day} {t:%b %Y}, {t:%H:%M}"
+        return f"{t.day} {t:%b %Y}, {t:%H:%M:%S}" if seconds else f"{t.day} {t:%b %Y}, {t:%H:%M}"
 
-    def href(session_id, name):
-        return "archives/" + "/".join(quote(part, safe="") for part in (session_id, name, PAGE_FILE))
+    def href(session_id, name, page):
+        parts = (session_id, name, PAGE_FILE) if page else (session_id, name)
+        return "archives/" + "/".join(quote(part, safe="") for part in parts) + ("" if page else "/")
     items = []
-    for _, session_id, copies in groups:
-        at, name, words = copies[0]
+    for _, session_id, copies, words, note in groups:
+        at, name, page = copies[0]
         shown = _html(words) if words else "<span class=\"muted\">(no words of the person's at its start)</span>"
+        if page and note == "changed":
+            nopage = '<p class="muted">Its reading page is not the one Five Moves made (changed, or put there by hand); it is left as it is.</p>'
+        elif page:
+            nopage = ""
+        elif note == "failed":
+            nopage = '<p class="muted">Its reading page could not be made; the link opens the folder of the saved files.</p>'
+        elif note and note != "changed":
+            nopage = f'<p class="muted">Its reading page could not be made ({_html(note)}); the link opens the folder of the saved files.</p>'
+        else:
+            nopage = '<p class="muted">Its reading page is not made yet; the link opens the folder of the saved files.</p>'
         earlier = ""
         if len(copies) > 1:
-            links = ", ".join(f'<a href="{href(session_id, n)}">{_html(when(t))}</a>' for t, n, _ in copies[1:])
+            secs = [when(t, True) for t, _, _ in copies]
+            label = lambda t, w: w + ".%03d" % (t.microsecond // 1000) if secs.count(w) > 1 else w  # two in one second
+            links = ", ".join(f'<a href="{href(session_id, n, pg)}">{_html(label(t, w))}</a>' for (t, n, pg), w in zip(copies[1:], secs[1:]))
             earlier = f'<p class="earlier">Earlier copies of the same conversation: {links}</p>'
-        items.append(f'<li><p class="when"><a href="{href(session_id, name)}">{_html(when(at))}</a></p>'
-                     f'<p class="words">{shown}</p>{earlier}</li>')
+        items.append(f'<li><p class="when"><a href="{href(session_id, name, page)}">{_html(when(at))}</a></p>'
+                     f'<p class="words">{shown}</p>{nopage}{earlier}</li>')
     body = "<ol>" + "".join(items) + "</ol>" if items else "<p>No conversation has been saved yet.</p>"
     style = """
 :root { color-scheme: light dark; --page: #f4f5f2; --surface: #fff; --ink: #182825; --muted: #505f5b; --line: #cbd3cd; --accent: #166353;
@@ -3062,7 +3246,7 @@ li { border: 1px solid var(--line); border-radius: .5rem; background: var(--surf
 <body>
 <main>
 <h1>Saved conversations</h1>
-<p class="intro">The conversations Five Moves saved when an agent chose Archive, newest first. Each opens its reading page. Everything here is on this computer only; this page is made again at each Archive and each time you type /fm-status. Times are this computer's own ({_html(zone)}).</p>
+<p class="intro">The conversations Five Moves saved when an agent chose Archive, newest first. Each opens its reading page, or the folder of its saved files where there is no page yet. Everything here is on this computer only; this page is made again when a reading page is made, at /fm-status and at /fm-open. Times are this computer's own ({_html(zone)}).</p>
 {body}
 </main>
 </body>
@@ -3070,13 +3254,32 @@ li { border: 1px solid var(--line); border-radius: .5rem; background: var(--surf
 """.encode("utf-8")
 
 
+INDEX_LOCK_WAIT = 2  # seconds; with the scan, well inside /fm-status's and /fm-open's own limits
+
+
 def write_index(root):
     """Makes the list page again from what is on disk. Returns (path, number of conversations, why it failed or "")."""
     path = os.path.join(root, "five-moves", INDEX_FILE)
+    locks = os.path.join(root, "five-moves", "locks")
+    try:
+        # One maker at a time, scanning and writing under the list's own lock: two windows cannot put back an
+        # older list over a newer one.
+        make_private(locks)
+        with Locked(os.path.join(locks, "saved-conversations.lock"), INDEX_LOCK_WAIT):
+            return _write_index_locked(root, path)
+    except Busy:
+        return path, 0, "another window was making it at the same moment; try again in a moment"
+    except OSError:
+        return path, 0, "it could not be written in the plugin's folder"
+
+
+def _write_index_locked(root, path):
     try:
         groups = index_entries(root)
         data = index_html(groups)
-    except OSError:
+    except ListRefused as e:
+        return path, 0, str(e)
+    except Exception:  # any odd thing on disk leaves the old list in place, never stops the command
         return path, 0, "the saved copies could not be read"
     if is_link(path) or (os.path.lexists(path) and not plain_file(path)):
         return path, 0, "something that is not a plain file is there under its name"
@@ -3105,12 +3308,58 @@ def op_index(a):
     return {"ok": not why, "path": path, "count": count, **({"why": why} if why else {})}
 
 
+OPEN_WAIT = 2  # seconds the opener is given to say it failed; one still running then has the page
+
+
+def op_open(a):
+    """/fm-open, typed by the person: the list of saved conversations, made again, opened in the browser.
+    in: root (a full path)   out: ok, state ("opening" | "nothing" | "none" | "failed"), count, path, opener, why
+    Only the list page is ever handed over, by its full path, as one argument, never through a shell, and only to
+    the system's own opener (see opener). A program is started apart from this one (its own session or process
+    group, nothing of it on this program's output), so that this program answers at once and the browser
+    outlives the command. The plugin's own folder may be a link, as for the copies; the list in it must be a
+    plain file there."""
+    root = a.get("root")
+    if not isinstance(root, str) or not root:
+        raise ValueError("bad input")
+    if not os.path.isabs(root):
+        return {"ok": False, "state": "failed", "count": 0, "path": "", "why": "list: the plugin's folder is not known by its full path"}
+    path, count, why = write_index(root)
+    path = os.path.abspath(path)
+    out = {"ok": True, "path": path, "count": count}
+    if why:
+        return dict(out, ok=False, state="failed", why="list: " + why)
+    folder = os.path.join(root, "five-moves")
+    if not os.path.isdir(folder) or not plain_file(path) or not same_path(os.path.dirname(os.path.realpath(path)), os.path.realpath(folder)):
+        return dict(out, ok=False, state="failed", why="list: it is not the plugin's own plain file in its own folder")
+    if not count:
+        return dict(out, state="nothing")
+    how, program, none = opener()
+    if not how:
+        return dict(out, state="none", opener="", why=none)
+    out["opener"] = how
+    try:
+        if how == "windows":
+            os.startfile(path)  # Windows' own way: the program the person's Windows opens .html files with
+            return dict(out, state="opening")
+        child = subprocess.Popen([program, path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+    except OSError as e:
+        return dict(out, ok=False, state="failed", why="could not be started (%s)" % (e.strerror or type(e).__name__))
+    try:
+        code = child.wait(OPEN_WAIT)
+    except subprocess.TimeoutExpired:
+        return dict(out, state="opening")  # still at work: it has the page, and is left to it
+    if code != 0:
+        return dict(out, ok=False, state="failed", why="stopped with exit %d" % code)
+    return dict(out, state="opening")
+
+
 def read_stdin():
     """Standard input as UTF-8, whatever this system's own default for a pipe is."""
     return sys.stdin.buffer.read().decode("utf-8")
 
 
-OPS = {"launch": op_launch, "check": op_check, "put": op_put, "id": op_id, "copy": op_copy, "peek": op_peek, "kept": op_kept, "sweep": op_sweep, "page": op_page, "index": op_index}
+OPS = {"launch": op_launch, "check": op_check, "put": op_put, "id": op_id, "copy": op_copy, "peek": op_peek, "kept": op_kept, "sweep": op_sweep, "page": op_page, "index": op_index, "open": op_open}
 
 if __name__ == "__main__":
     try:

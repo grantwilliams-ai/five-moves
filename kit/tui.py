@@ -45,14 +45,14 @@ def trust(case):
 class _PosixTerminal:
     def __init__(self, cmd, cwd, env):
         self._closed, self._reaped = False, False
-        # Ninth pass (B3): one decoder for the whole stream, so a character whose bytes come in two
+        # One decoder for the whole stream, so a character whose bytes come in two
         # reads is read whole (decoding each read alone turned its two halves into marks U+FFFD,
         # which the kit's mark checks would then count as the app's).
         import codecs
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            # v1.19: the terminal is given its size, the same the Windows driver gives (45 lines
+            # The terminal is given its size, the same the Windows driver gives (45 lines
             # of 140). Up to v1.18 it had none on Linux; the app was told 140 by 45 through
             # COLUMNS and LINES and drew for another size, so what a person would see could not
             # be read from what it sent (T1: "this session is ARCHIVED" came in pieces, drawn over).
@@ -164,12 +164,12 @@ class _WindowsTerminal:
 
 class Tui:
     def __init__(self, case, script, label, resume=None, fork=False, plugin=True, flags=(), allowed=("Bash", "Write", "Read", "Agent"), env=None):
-        more_env = dict(env or {})  # v1.22 second pass: a case may add to the app's environment (PATH)
+        more_env = dict(env or {})  # A case may add to the app's environment (PATH)
         if not AVAILABLE:
             raise RuntimeError(WHY_NOT)
         self.case, self.label = case, label
         self.closed = False
-        # Thirteenth pass (A7): the case knows its open terminals, so that a kit fault closes them and
+        # The case knows its open terminals, so that a kit fault closes them and
         # their screens are kept, as for any failed case.
         case.terminals = [*getattr(case, "terminals", []), self]
         sp = os.path.join(case.dir, f"script_{label}.json")
@@ -195,7 +195,7 @@ class Tui:
             raise
         self.pid = self.term.pid if os.name != "nt" else None
         self.screen = []
-        # Fifteenth pass (A3): the stream is also played onto a terminal of the app's size, so that words are
+        # The stream is also played onto a terminal of the app's size, so that words are
         # read as they were drawn (Claude Code 2.1.337 sends only the letters that changed). drawn_at[i] is
         # how many lines had been drawn before the stream's piece screen[i].
         self.drawn, self.drawn_at = Drawn(), []
@@ -262,7 +262,7 @@ class Tui:
         return "".join(self.screen)
 
     def text(self, mark=0, end=None):
-        """Fifteenth pass (A3): what the app sent from the piece numbered mark on (up to the piece numbered end), and
+        """What the app sent from the piece numbered mark on (up to the piece numbered end), and
         after it, past a NUL that no word spans, every line it drew meanwhile as it stood on the screen. A word
         looked for is then found when it was sent whole or drawn whole; a word that must not be there must be in
         neither."""
@@ -298,7 +298,7 @@ class Tui:
 
 
 def close_open_terminals(case):
-    """Thirteenth pass (A7): end every terminal of the case that is still open, keeping its screen."""
+    """End every terminal of the case that is still open, keeping its screen."""
     for t in getattr(case, "terminals", []):
         if not getattr(t, "closed", True):
             try:

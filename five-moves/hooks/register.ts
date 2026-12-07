@@ -29,14 +29,15 @@ import type { EngineInterface, Register } from 'claude-code'
 // Every guard below judges before it calls next and does nothing after it; each has a .catch
 // that refuses when the guard itself fails.
 
-const TESTED_ON = '2.1.336'
+const TESTED_ON = '2.1.337' // the newest Claude Code the plugin was tested on
+const TESTED = [TESTED_ON, '2.1.336'] // every version the whole kit ran on
+const TESTED_WORDS = `${TESTED_ON} and 2.1.336`
 // From this version on a shell command written into a skill or command file is run at a step of
 // its own, with a hook before it (PreSkillShellCommand). Both gates stand at that step: the second
 // gate (hooks.json, since v1.15) and, since v1.22, this module (classic.PreSkillShellCommand; its
 // tool guard is not asked about such a command). A typed skill or command is stopped earlier, as
 // a prompt, by both gates. The plugin needs Claude Code 2.1.336 or later (plugin.json "engines"): on
-// 2.1.323 this module does not load at all, since that version knows no such event (v1.22 second
-// pass, item 19), and the second gate then refuses everything.
+// 2.1.323 this module does not load at all, since that version knows no such event, and the second gate then refuses everything.
 const SKILL_SHELL_FROM = [2, 1, 332]
 const atLeast = (version: string, min: number[]): boolean => {
   const parts = version.split('.').map(x => Number.parseInt(x, 10))
@@ -53,7 +54,8 @@ const TOOL_PAUSE = 'mcp__five-moves__pause'
 const TOOL_ARCHIVE = 'mcp__five-moves__archive'
 const CMD_RELEASE = 'fm-release'
 const CMD_STATUS = 'fm-status'
-const CMD_REPORT = 'fm-report' // tenth pass (R)
+const CMD_REPORT = 'fm-report'
+const CMD_OPEN = 'fm-open' // the list of saved conversations, opened in the browser at the person's word
 const ISSUES = 'https://github.com/grantwilliams-ai/five-moves/issues'
 const NO_CHANGE = '[five-moves no-change]'
 const NO_STAMP = 'no stamp'
@@ -65,7 +67,7 @@ const RELEASED = {
   archive: 'reopened this session, which the agent had archived',
   pause: 'ended the Pause the agent had chosen',
 }
-// v1.21 (Gemini, the real-model test): the line no longer says that refused tool calls "were not
+// The line no longer says that refused tool calls "were not
 // replayed" when none were refused. A line written before v1.21 ends with the old sentence, and
 // is read as a release row as ever (the brief's must: old conversations are still understood).
 const RELEASE_END = 'Nothing refused while it was held is run again.'
@@ -110,7 +112,7 @@ const CANNOT_SAVE = "the plugin cannot save this session's state"
 const TOO_LONG = 'this conversation is longer than the 4,096 entries the plugin can read back, so an earlier hold cannot be ruled out'
 const NO_OUTCOME = 'a Pause or Archive call in this conversation has no clear outcome'
 const NO_MOVES = 'the plugin could not finish starting, so Pause and Archive are not available to the agent'
-const ENDED_KEPT = 10000 // v1.21: the most entries a state's list of ended holds keeps (the newest)
+const ENDED_KEPT = 10000 // The most entries a state's list of ended holds keeps (the newest)
 const FULL_CHECK_EVERY = 24 * 3600 * 1000 // a copy too large to compare by content at every run is compared in full this often
 
 // v1.21. Grant Williams's offer of the five moves, word for word as he wrote it, with the one change
@@ -148,11 +150,11 @@ type Move = 'pause' | 'archive'
 //   helper-file  a side file this plugin wrote when a helper agent moved
 //   line         a hold line in a user row. The plugin writes that line when a helper agent
 //                moves; the same text pasted or printed into the conversation looks the same.
-//   note         (v1.15) the plugin's own named row for the move, where Claude Code has them
+//   note the plugin's own named row for the move, where Claude Code has them
 // rowMissing: a helper's move whose line could not be written into the main conversation yet.
 // releasedIn: a release row for this hold stands in the conversation, with its file on record,
 // but the release was made in another session and this session was not born with it (see lineage).
-// movedAt (ninth pass, A13): for a hold read back from the plugin's named row, the time of the move that row
+// movedAt: for a hold read back from the plugin's named row, the time of the move that row
 // stored (`at` is then when it was found).
 type Hold = { move: Move; at: string; toolUseId: string; agentId?: string; note?: string; inheritedFrom?: string; foundAs?: 'call' | 'helper-file' | 'line' | 'note'; isUnrecorded?: boolean; rowMissing?: boolean; releasedIn?: string; movedAt?: string }
 type Released = { id: string; at: string; covers: string[] }
@@ -167,7 +169,7 @@ type Ended = { hold: string; by: string }
 // plugin first saw it: the releases, made in other sessions, whose rows the copy came with.
 // Only those, and this session's own, ever end a hold here.
 type Born = { at: string; releases: string[] }
-// copyOwed (ninth pass, A3): the Archive calls whose copy no copy status on file shows as made, kept
+// copyOwed: the Archive calls whose copy no copy status on file shows as made, kept
 // through a release (the copy status is where a debt is kept, and it may be the very file that could
 // not be written). Carried by every later state until a release finds them in a checked copy.
 type SessionState = { v: 2; session: string; state: StateName; seq: number; updated: string; hold?: Hold; fault?: string; lastRelease?: Released; ended?: Ended[]; born?: Born; unready?: string; copyOwed?: string[] }
@@ -187,7 +189,7 @@ type Lineage = { hold?: Hold; open: Hold[]; unclear: string[]; isTruncated: bool
 //          copy on file only if that copy was already there when the try began (see keepCopy);
 //          two tries that begin in the same millisecond are told apart by it.
 //   bytes  of all the copy's files together. copySig: each file of the copy, its size and time.
-type GoodCopy = { dest: string; bytes: number; files: number; digest: string; sig: unknown; copySig?: unknown; checkedAt: string; holds: string[]; rev?: number }
+type GoodCopy = { dest: string; bytes: number; files: number; digest: string; sig: unknown; copySig?: unknown; checkedAt: string; holds: string[]; rev?: number; cause?: string }
 // An Archive this session carries but did not make (it came with the conversation when the
 // session was copied): the checked copy, kept for another session, that holds its call and receipt.
 type Elsewhere = { archive: string; session: string; dest: string; digest?: string; checkedAt: string; seenAt: string } // digest: the content that copy was checked to have; seenAt: when it was last read again and found whole
@@ -207,13 +209,13 @@ type CopyStatus = {
   lastTry: string
   nextTry?: string // later runs of the plugin leave it alone until then
   lastTryFailed?: string
-  // v1.21 (Astra): when the original could not be compared (Claude Code removed it, say), whether
+  // When the original could not be compared (Claude Code removed it, say), whether
   // the checked copy itself could still be read again and was whole. "Can I still read my copy?"
   // and "when did it last match?" are then answered apart.
-  // v1.21 second pass (Astra, Neon): tied to the copy it was made for (dest and digest); shown only
+  // Tied to the copy it was made for (dest and digest); shown only
   // for that very copy.
   copyReadable?: { at: string; intact: boolean; why?: string; dest?: string; digest?: string }
-  lastLabel?: string // v1.21: which try wrote this status last ('at-move', 'after-turn', ...)
+  lastLabel?: string // Which try wrote this status last ('at-move', 'after-turn', ...)
 }
 type CopyTry = { ok: true; result: 'copied' | 'unchanged'; dest: string; bytes: number; files: number; digest: string; sig: unknown; copySig?: unknown; holds: string[] } | { ok: false; kind?: string; why: string; readable?: { at: string; intact: boolean; why?: string; dest?: string; digest?: string } }
 type Launch = { proof: string; pid: number; start: string; exe: string; where: string }
@@ -234,7 +236,7 @@ const watched = new Set<string>() // archived sessions seen by this process: che
 const copyOpen = new Set<string>() // sessions that are owed an Archive copy
 const copyTried = new Map<string, number>() // when a copy was last tried for a session, here
 const compared = new Set<string>() // sessions whose first look in this process is finished
-// v1.18 (Gemini): a look that did not read the conversation is not a finished look. firstSeen and
+// A look that did not read the conversation is not a finished look. firstSeen and
 // compare note here when their read failed, or when there was nothing they could compare; such
 // a look is made again at the next reading of the state, in every window by itself.
 const notRead = new Set<string>()
@@ -247,7 +249,7 @@ const copiedNow = new Set<string>() // sessions Claude Code reported, at this la
 const under = new Map<string, SessionState>() // the state on disk beneath a hold this process could not save, as last read
 const elsewhereTried = new Map<string, number>() // when another session's copy was last looked for, per session
 const misses = { count: 0, last: '' } // record files that could not be written, in this process
-let ownNotClosed: string | undefined // v1.19: why the plugin's own folder could not be closed to other users at the last state write (said in /fm-status)
+let ownNotClosed: string | undefined // Why the plugin's own folder could not be closed to other users at the last state write (said in /fm-status)
 let mainTurn: string | undefined
 let dataDir: string | undefined
 let token: string | undefined
@@ -259,18 +261,19 @@ let launch: Launch | NoLaunch | undefined
 let helperSystem: 'windows' | 'other' | undefined
 let launchTried = 0
 let python = '' // the plugin's setting "python" as it is written: shown, and used in the repair step ('' while it is not set; v1.21 started 'python3' here)
-// v1.22 fourth pass (item 2): the program the plugin starts for its helper. Only a value that passed
+// The program the plugin starts for its helper. Only a value that passed
 // the plugin's rule for its setting in this very load (settlePython) is put here; '' until then, and
 // then the plugin starts nothing. The setting's text above is kept apart from it.
 let runPython = ''
 let realPython = '' // the Python program that really ran the helper, as the helper named it
 let otherPython = '' // the other name that Python has for itself, when it has two (a Python from the Microsoft Store, a virtual environment)
-// v1.21 (Sol): each command by itself. Up to v1.20 one flag stood for both: a release made and a
+// Each command by itself. Up to v1.20 one flag stood for both: a release made and a
 // status that failed were tried again together, the release a second time.
 let hasRelease = false // /fm-release exists in this launch
 let hasStatus = false // /fm-status exists in this launch
-let hasReport = false // tenth pass (R): /fm-report exists in this launch
-let offerShown = true // v1.21: the plugin's option "offer", as this launch read it
+let hasReport = false // /fm-report exists in this launch
+let hasOpen = false // /fm-open exists in this launch
+let offerShown = true // The plugin's option "offer", as this launch read it
 let commandsTried = 0
 let hasPause = false // the agent's two moves exist in this launch
 let hasArchive = false
@@ -311,7 +314,7 @@ const rand = () => {
 async function configDir($: Engine): Promise<string> {
   const cfg = await $.env.get('CLAUDE_CONFIG_DIR')
   if (cfg) return cfg
-  // Ninth pass (A13): the home folder as Claude Code takes it: USERPROFILE (then HOME) on Windows, HOME
+  // The home folder as Claude Code takes it: USERPROFILE (then HOME) on Windows, HOME
   // elsewhere (a USERPROFILE set on Linux is not the home). With none of them, no folder: the same in fm.py.
   const home = (await onWindows($)) ? (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) : await $.env.get('HOME')
   if (!home) throw new Error('no config directory')
@@ -323,7 +326,7 @@ async function dir($: Engine): Promise<string> {
   return dataDir
 }
 
-// v1.21: the plugin's own version, from its plugin.json (shown in /fm-status, and said once at
+// The plugin's own version, from its plugin.json (shown in /fm-status, and said once at
 // the first start after an install or an update).
 let pluginVersionRead: string | undefined
 async function pluginVersion($: Engine): Promise<string> {
@@ -337,7 +340,7 @@ async function pluginVersion($: Engine): Promise<string> {
   return pluginVersionRead ?? 'not known'
 }
 
-// v1.21 (Grant, 2026-12-03): one short line the first time the plugin runs after an install or an
+// One short line the first time the plugin runs after an install or an
 // update, and not again. Said only once the version is on file, so it is never said at every start.
 async function firstRun($: Engine): Promise<boolean> {
   // Said only when both commands exist and the second gate can prove this launch (the caller has
@@ -366,11 +369,11 @@ async function firstRun($: Engine): Promise<boolean> {
   }
 }
 
-// v1.22 second pass (item 5): a time a person reads, in the short status and in the answers shown
+// A time a person reads, in the short status and in the answers shown
 // at a move or a release: the local time and its zone where the module knows the zone, else UTC
 // and said so. The exact stamp stays in details, in the files, and in every text stored in a
 // conversation (the release line).
-// Fourteenth pass (Grant's word, 2026-12-05: "Yes, tidy them"): a place on this computer as it is said to a
+// A place on this computer as it is said to a
 // person. On Windows the plugin's own folders are formed with "/" after Claude Code's config folder, and the
 // helper's with "\\", so one place could be said with both kinds of slash; there it is said with backslashes
 // throughout (a network place keeps its two leading ones). Only what is shown changes: the paths used for
@@ -400,13 +403,13 @@ function plainTime(at: string | undefined): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`
 }
 
-// v1.22 second pass (item 6): Claude Code puts the plugin's name ("five-moves:") before every line
+// Claude Code puts the plugin's name ("five-moves:") before every line
 // the plugin logs and before the line under the prompt, so those lines do not say "Five Moves:"
 // again. Messages Claude Code shows without the name (a dropped prompt, a refusal, a command's
 // answer) keep it.
 const unnamed = (text: string) => text.replace(/^Five Moves: /, '')
 function uiLog($: Engine, text: string): void {
-  $.ui.log(unnamed(oneLine(text))) // seventh pass: the notice line shows a line break as a mark
+  $.ui.log(unnamed(oneLine(text))) // The notice line shows a line break as a mark
 }
 
 // The plugin's one helper program, for what a mod cannot do itself: name a process, replace a
@@ -431,25 +434,24 @@ async function sha256(text: string): Promise<string> {
 // between (a wrapper script that runs Python as its own child, py.exe, a virtual environment's
 // starter), the second gate could never find this process, and the person is told which Python
 // program to name instead.
-// v1.22 fourth pass (item 5): during the search (`ctx` given) both calls run from the plugin's own
+// During the search (`ctx` given) both calls run from the plugin's own
 // folder and within what is left of the search's one time limit.
-let lastLaunchPython = '' // the program the last launch answer named (fourth pass, item 5: a starter's real program)
+let lastLaunchPython = '' // the program the last launch answer named (a starter's real program)
 async function whoAmI($: Engine, program = runPython, quiet = false, ctx?: PyCtx): Promise<Launch | NoLaunch> {
-  type Answer = { proof?: unknown; pid?: unknown; start?: unknown; exe?: unknown; python?: unknown; executable?: unknown; where?: unknown; opener?: unknown }
+  type Answer = { proof?: unknown; pid?: unknown; start?: unknown; exe?: unknown; python?: unknown; executable?: unknown; where?: unknown }
   const bound = async () => {
     if (!ctx) return 5000
     const left = ctx.deadline - (await $.clock.now())
     if (left <= 0) throw new Error('the search ran out of time')
     return Math.min(5000, left)
   }
-  const cwd = $.plugin.root // fourth pass (item 5): from the plugin's own folder, never the session's
+  const cwd = $.plugin.root // From the plugin's own folder, never the session's
   try {
     const j = await helper<Answer>($, 'launch', {}, await bound(), program, cwd)
     if (!quiet) {
       if (typeof j.python === 'string') realPython = j.python
       if (typeof j.proof === 'string') helperSystem = j.proof === 'windows' ? 'windows' : 'other'
-      if (typeof j.opener === 'string') pageOpener = j.opener // sixteenth pass (A1)
-      otherPython = typeof j.executable === 'string' && j.executable !== '' && j.executable !== realPython ? j.executable : ''
+            otherPython = typeof j.executable === 'string' && j.executable !== '' && j.executable !== realPython ? j.executable : ''
     }
     if (j.proof === 'none') return 'none'
     lastLaunchPython = typeof j.python === 'string' ? j.python : ''
@@ -465,11 +467,11 @@ async function whoAmI($: Engine, program = runPython, quiet = false, ctx?: PyCtx
 }
 
 // Why this launch cannot work, when its second gate could never pass: said by this module first,
-// with what the person can do about it. v1.22 second pass (item 9): in the same voice, with one
+// with what the person can do about it. In the same voice, with one
 // step, as the Python messages below.
 function noProof(): string | undefined {
   if (pythonIssue) return pythonIssue
-  if (!runPython) return pythonSettled ? PY_UNCHECKED : PY_WAITING // fourth pass (item 2): no program passed in this load, so none is started; fifth pass (A2): before the start, it has not been checked yet
+  if (!runPython) return pythonSettled ? PY_UNCHECKED : PY_WAITING // No program passed in this load, so none is started; Before the start, it has not been checked yet
   if (launch === 'indirect') return indirectText(python, realPython)
   if (launch === 'unknown') return unknownText(python)
   return undefined
@@ -477,16 +479,16 @@ function noProof(): string | undefined {
 const indirectText = (value: string, real: string) =>
   `Five Moves: the Python in its settings (${value}) is a starter or a wrapper, not the Python program itself, so Claude Code refuses every prompt for now. ${real && real !== value ? setStep(pluginRoot, real, true) : 'Set it to the full path of the Python program itself, then start Claude Code again.'}`
 const unknownText = (value: string) =>
-  `Five Moves cannot start its helper with the Python in its settings (${value}), so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again in the terminal; if this comes back, repair or remove the plugin.`
-// Fourth pass (item 1): every form of the main part's words for a Python set-up that is not right,
+  `Five Moves cannot start its helper with the Python in its settings (${value}), so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again in the terminal; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
+// Every form of the main part's words for a Python set-up that is not right,
 // built by the very functions that say them, for the test that hands each to the second gate in a
-// mark (kit U31). `root`: where the plugin lies (an install from a marketplace gives the repair command).
+// mark. `root`: where the plugin lies (an install from a marketplace gives the repair command).
 export function setupWordsForTest(root: string, win: boolean): Array<{ kind: string; text: string }> {
   pluginRoot = root
   const v = win ? 'C:\\Py\\python.exe' : '/opt/py/bin/python3'
   const long = win ? `C:\\${'d'.repeat(200)}\\${'e'.repeat(3000)}\\python.exe` : `/${'d'.repeat(200)}/${'e'.repeat(3000)}/python3`
   const other = win ? 'C:\\Python312\\python.exe' : '/usr/bin/python3'
-  const kinds: PyFail['kind'][] = ['name', 'foreign', 'network', 'extended', 'missing', 'unseen', 'notfile', 'place', 'inside', 'start', 'old', 'starter', 'self-check', 'time']
+  const kinds: PyFail['kind'][] = ['name', 'foreign', 'network', 'extended', 'missing', 'unseen', 'notfile', 'place', 'inside', 'start', 'old', 'starter', 'self-check', 'time', 'apple']
   const fail = (kind: PyFail['kind']): PyFail => ({ kind, why: `a reason of kind ${kind}`, version: kind === 'old' ? '3.9.18' : undefined, real: kind === 'starter' ? other : undefined })
   const look = (fails: PyFail[], inside: string[] = []): PyLook => ({ tried: [], fails, inside })
   const out: Array<{ kind: string; text: string }> = []
@@ -515,7 +517,7 @@ export function setupWordsForTest(root: string, win: boolean): Array<{ kind: str
   return out
 }
 
-// ---- v1.22: Python found by itself (Grant's decision 25: the helper stays; the person never sets
+// ---- v1.22: Python found by itself (the helper stays; the person never sets
 // its path by hand in the ordinary case).
 //
 // When the plugin's "python" setting is not set, the start of an interactive session looks for
@@ -525,7 +527,7 @@ export function setupWordsForTest(root: string, win: boolean): Array<{ kind: str
 // 2.1.336). Until a setting is saved and usable, everything stays refused, by both guards alike.
 //
 // The plugin's rule for its setting, the same for a value it finds and for a value already set,
-// at every start (second pass, items 7 and 8):
+// at every start:
 //   - the name is a full path, and the file is there;
 //   - neither that path nor where it really lands (links and folder aliases resolved, without
 //     starting it) lies inside the folder the session is open in, also resolved. That folder is the
@@ -540,7 +542,8 @@ export function setupWordsForTest(root: string, win: boolean): Array<{ kind: str
 //     counts too: a Microsoft Store Python's base may not start while that name does), and two
 //     launch answers through it name the same parent (no starter or wrapper in between; macOS,
 //     where no process can be named, gives one answer and this part is skipped).
-// Which one, when there are several: the first that passes, in this order. Elsewhere than Windows:
+// Which one, when there are several: the first that passes, in this order. On a Mac: see MAC_PLACES (Apple's
+// /usr/bin/python3 never). On Linux:
 // python3 as the system's PATH finds it (each folder of PATH in turn, a file inside the session's
 // folder passed over and never started), then /usr/bin/python3, /usr/local/bin/python3,
 // /opt/homebrew/bin/python3, /opt/local/bin/python3, then python as PATH finds it. Windows
@@ -565,12 +568,12 @@ let pythonFoundAt: string | undefined // when this plugin found and saved it
 let pythonIssue: string | undefined // why this launch has no Python it can use, in the plugin's own words; undefined: it has one
 let pythonHandedOver = false // this module saved a found setting (Claude Code then loads the module again)
 let pythonTried: string[] = [] // what the last search tried, for /fm-status details
-// Thirteenth pass (A4): where a set value failed and the search found another, which one it found first and
+// Where a set value failed and the search found another, which one it found first and
 // how it was asked (on Windows the py launcher comes first), for /fm-status details.
 let pythonFoundFirst = ''
-const pyVersions = new Map<string, string>() // tenth pass (R): the version each checked program gave
+const pyVersions = new Map<string, string>() // The version each checked program gave
 let pluginRoot = ''
-// Eighth pass (A): whether this is Windows, by one decision used everywhere. Up to the seventh pass it was
+// Whether this is Windows, by one decision used everywhere. Before it was
 // the environment's OS setting alone; a Windows started with a cut-down environment was then taken for
 // Linux (the first Windows run of v1.22: every prompt refused, a full C:\ path called "a name"), and a
 // Linux with OS=Windows_NT exported for Windows. The signs, surest first: the helper's own word (its
@@ -578,7 +581,7 @@ let pluginRoot = ''
 // backslashes, or a leading "/"); the shape of the plugin's own folder; and only where none of these
 // says anything, the OS setting.
 let isWin: boolean | undefined // the last decision (for the callers that cannot wait for one)
-// (ninth pass, A13: a path beginning // says nothing: a network path on Windows, a path on Linux)
+// (a path beginning // says nothing: a network path on Windows, a path on Linux)
 const shapeSays = (p: unknown): boolean | undefined =>
   typeof p !== 'string' || p === '' || p.startsWith('//') ? undefined : /^(?:[A-Za-z]:[\\/]|\\\\)/.test(p) ? true : p.startsWith('/') ? false : undefined
 export function systemFrom(signs: { helper?: 'windows' | 'other'; cwd?: unknown; root?: unknown; os?: unknown }): { win: boolean; by: 'helper' | 'folder' | 'plugin folder' | 'OS setting' } {
@@ -600,8 +603,8 @@ const normPath = (p: string, win: boolean) => {
   return win ? t.toLowerCase() : t
 }
 const isAbsolute = (p: string, win: boolean) => (win ? /^[A-Za-z]:[\\/]/.test(p) || /^\\\\/.test(p) : p.startsWith('/'))
-// Fourth pass (small items): a folder that is the root of the file system ("/") holds every full path;
-// v1.22 up to the third pass took it for none.
+// A folder that is the root of the file system ("/") holds every full path;
+// Earlier builds took it for none.
 const within = (p: string, folder: string, win: boolean) => {
   const a = normPath(p, win)
   const b = normPath(folder, win)
@@ -614,13 +617,13 @@ function pluginId(root: string): string | undefined {
   const m = /[\\/]plugins[\\/]cache[\\/]([^\\/]+)[\\/]five-moves[\\/]/.exec(`${root}/`)
   return m ? `five-moves@${m[1]}` : undefined
 }
-// v1.22 second pass (item 12): a command the person pastes must do what it says in their shell. A
+// A command the person pastes must do what it says in their shell. A
 // value of plain characters goes into one line, quoted for the shell (POSIX: single quotes; Windows:
 // double quotes, which Command Prompt and PowerShell both take when nothing in them is special). Any
 // other value is given as data to paste into `claude plugin configure ... --values-stdin`, which reads
-// JSON and no shell. Fourth pass (item 6): on Linux and macOS a backslash is special to the shell, so
+// JSON and no shell. On Linux and macOS a backslash is special to the shell, so
 // a value with one is quoted there (single quotes keep it as it is).
-// Ninth pass (A5): a character goes unquoted only where the shell the line is pasted into reads it as
+// A character goes unquoted only where the shell the line is pasted into reads it as
 // written. Windows: not the comma (PowerShell makes a list there; cmd splits there for a .cmd starter);
 // the tilde stays (short names such as PROGRA~1). Linux and macOS: not the tilde (bash expands it after
 // the = or a : of such a word); the comma stays. Everything else in these sets is plain in all of them.
@@ -632,7 +635,7 @@ export function configLine(id: string, value: string, win: boolean): string | un
   if (!QUOTABLE.test(value)) return undefined
   return win ? `claude plugin install ${id} --config "python=${value}"` : `claude plugin install ${id} --config 'python=${value}'`
 }
-// Fifth pass (A3): a printed command stands alone on its line. Whatever follows a text whose last line
+// A printed command stands alone on its line. Whatever follows a text whose last line
 // is such a command goes on a line of its own, so a person who copies the line copies the command
 // only. `more` is passed as the callers pass it (with its leading space or line break).
 const COMMAND_LINE = /^(?:claude plugin (?:install|configure) \S.*|\{"python":.*\}) ?$/
@@ -642,14 +645,14 @@ export function afterCmd(text: string, more: string): string {
   // as one replacement mark, and the space keeps the command apart from what follows there too)
   return `${text} \n${more.replace(/^[ \n]+/, '')}`
 }
-// Seventh pass: Claude Code 2.1.336 shows a line break as the mark U+FFFD in three of the places the
+// Claude Code 2.1.336 shows a line break as the mark U+FFFD in three of the places the
 // plugin's words reach the person: the notice line ($.ui.log, and the line under the prompt), a dropped
 // prompt, and a delivery turned away (and in a claude -p run's answer, which is a dropped prompt's text).
 // There the words have no line break: the sentences follow each other with a space. A printed command is
 // the last thing there: what followed it goes before the sentence that asks for it. The longer way (paste a
 // line into `claude plugin configure ... --values-stdin`) cannot stand on one line: there /fm-status is
 // named, which shows it with its line breaks. The other places keep their line breaks and their words.
-// Ninth pass (A6): the lead-ins are the plugin's own two, matched whole (an earlier " In " on the same
+// The lead-ins are the plugin's own two, matched whole (an earlier " In " on the same
 // line, in a path, is not one). A command line counts only after one of them, and the last such line is
 // the plugin's: a line in the agent's note that looks like a command is not moved or taken for it.
 const STDIN_STEP = /(?:^|\s)In (a terminal(?: \(Command Prompt or PowerShell\))?), run this command:$/
@@ -682,9 +685,9 @@ export function oneLine(text: string, canShow = canStatus()): string {
   }
   return lines.map(l => l.trim()).filter(l => l !== '').join(' ')
 }
-// Fifth pass (B8): where a copy with no marketplace keeps its setting (as the kit sets it).
+// Where a copy with no marketplace keeps its setting (as the kit sets it).
 const LOCAL_SETTING = 'for a copy loaded with --plugin-dir: in Claude Code\'s settings.json, under pluginConfigs, "five-moves@inline", options, python'
-// Where the printed command is typed (fourth pass, item 6).
+// Where the printed command is typed.
 const TERMINAL = (win: boolean) => (win ? 'a terminal (Command Prompt or PowerShell)' : 'a terminal')
 function setStep(root: string, value: string, byPerson = false, win = isWin === true): string {
   const id = pluginId(root)
@@ -697,7 +700,7 @@ function setStep(root: string, value: string, byPerson = false, win = isWin === 
     ? `Change the plugin's "Python 3 program" setting to ${value} (${LOCAL_SETTING}), then start Claude Code again.`
     : 'Start Claude Code once in the terminal without -p: Five Moves then finds Python and saves the setting itself.'
 }
-// The step where the person must name a Python themselves (fourth pass, item 6): the command is a
+// The step where the person must name a Python themselves: the command is a
 // pattern, and says what goes in its place.
 function setByHandStep(win: boolean): string {
   const id = pluginId(pluginRoot)
@@ -709,9 +712,9 @@ const installStep = (win: boolean) =>
     : "Install Python 3 (3.10 or later; from python.org or your system's package manager), then start Claude Code again."
 type PyAnswer = { ok?: unknown; python?: unknown; version?: unknown; executable?: unknown; base?: unknown; venv?: unknown }
 type PyCtx = { win: boolean; folders: string[]; exempt: boolean; deadline: number; cwd: string; unresolved: boolean }
-type PyFail = { kind: 'name' | 'foreign' | 'network' | 'extended' | 'missing' | 'unseen' | 'notfile' | 'place' | 'inside' | 'start' | 'old' | 'starter' | 'self-check' | 'time'; why: string; version?: string; real?: string }
+type PyFail = { kind: 'name' | 'foreign' | 'network' | 'extended' | 'missing' | 'unseen' | 'notfile' | 'place' | 'inside' | 'start' | 'old' | 'starter' | 'self-check' | 'time' | 'apple'; why: string; version?: string; real?: string }
 // Where a path really lands (links and folder aliases resolved), without starting anything.
-// Fifth pass (B4): a file whose place could not be looked at (the system or a hook refused the look)
+// A file whose place could not be looked at (the system or a hook refused the look)
 // is said as that (`unseen`), not as a file that is not there.
 async function landsAt($: Engine, p: string): Promise<{ real?: string; kind?: string; unseen?: string }> {
   try {
@@ -724,8 +727,9 @@ async function landsAt($: Engine, p: string): Promise<{ real?: string; kind?: st
 }
 async function pyContext($: Engine, cwd: string): Promise<PyCtx> {
   const win = await onWindows($, cwd)
-  const home = ((win ? await $.env.get('USERPROFILE').catch(() => undefined) : await $.env.get('HOME').catch(() => undefined)) ?? '').trim()
-  // Fourth pass (small items): a session folder whose real place cannot be found is said as that.
+  // On Windows USERPROFILE, then HOME, as for the plugin's own folder (above).
+  const home = ((win ? ((await $.env.get('USERPROFILE').catch(() => undefined)) || (await $.env.get('HOME').catch(() => undefined))) : await $.env.get('HOME').catch(() => undefined)) ?? '').trim()
+  // A session folder whose real place cannot be found is said as that.
   const cwdAt = cwd ? (await landsAt($, cwd)).real : undefined
   const cwdReal = cwdAt ?? cwd
   const homeReal = home ? ((await landsAt($, home)).real ?? home) : ''
@@ -736,6 +740,7 @@ const insideSession = (ctx: PyCtx, ...paths: string[]) => !ctx.exempt && paths.s
 const sameFile = (a: string, b: string, win: boolean) => a !== '' && normPath(a, win) === normPath(b, win)
 // One start of a found program, from the plugin's own folder (never the session's), bounded.
 async function askPython($: Engine, ctx: PyCtx, argv: string[]): Promise<PyAnswer> {
+  if (await isAppleShim($, argv[0] ?? '')) throw new Error(APPLE_SHIM_WHY)
   const left = ctx.deadline - (await $.clock.now())
   if (left <= 0) throw new Error('the search ran out of time')
   const r = await $.process.run([...argv, '-I', `${$.plugin.root}/hooks/fm.py`, 'check'], { stdin: '{}', timeoutMs: Math.min(PY_CALL_MS, left), cwd: $.plugin.root })
@@ -745,20 +750,21 @@ async function askPython($: Engine, ctx: PyCtx, argv: string[]): Promise<PyAnswe
 // Whether this program passes the plugin's rule for its setting (above). Undefined: it passes.
 async function pythonFails($: Engine, program: string, ctx: PyCtx): Promise<PyFail | undefined> {
   const win = ctx.win
-  // Ninth pass (A13): on Windows two slashes or backslashes begin a network path (//server/share as
+  // On Windows two slashes or backslashes begin a network path (//server/share as
   // well as \\server\share), not a path for Linux; \\?\ and \\.\ begin Windows' long-path and device
   // forms. Each is said as what it is. Claude Code's file calls take none of them, so none is checked.
   if (win && /^[\\/]{2}[?.][\\/]/.test(program)) return { kind: 'extended', why: "Windows' long-path or device form" }
   if (win && /^[\\/]{2}/.test(program)) return { kind: 'network', why: 'a network path' }
-  // Eighth pass (A3): a full path shaped for the other system is said as that, never as "a name".
+  // A full path shaped for the other system is said as that, never as "a name".
   if (!isAbsolute(program, win) && isAbsolute(program, !win)) return { kind: 'foreign', why: win ? 'a path for Linux or macOS, not for Windows' : 'a path for Windows, not for this system' }
   if (!isAbsolute(program, win)) return { kind: 'name', why: 'a name, not a full path' }
-  // Fourth pass (small items): Claude Code's file calls refuse a network location, so a Windows network
+  // Claude Code's file calls refuse a network location, so a Windows network
   // path is said as that, not as a file that is not there.
   const at = await landsAt($, program)
   if (!at.real && at.unseen) return { kind: 'unseen', why: `its place could not be looked at (${at.unseen})` }
   if (!at.real) return { kind: 'missing', why: 'no such file' }
   if (at.kind !== undefined && at.kind !== 'file') return { kind: 'notfile', why: `not a file (${at.kind})` }
+  if (await isAppleShim($, program)) return { kind: 'apple', why: APPLE_SHIM_WHY }
   if (insideSession(ctx, program, at.real)) return { kind: 'inside', why: 'inside the folder the session is open in' }
   if (ctx.unresolved) return { kind: 'place', why: 'the folder the session is open in could not be checked' }
   let c: PyAnswer
@@ -768,7 +774,7 @@ async function pythonFails($: Engine, program: string, ctx: PyCtx): Promise<PyFa
     return { kind: (await $.clock.now()) >= ctx.deadline ? 'time' : 'start', why: `it does not start the helper (${short(err instanceof Error ? err.message : err)})` }
   }
   const version = typeof c.version === 'string' ? c.version : String(c.version)
-  if (/^\d+\.\d+(?:\.\d+)?[a-z0-9]*$/i.test(version)) pyVersions.set(program, version) // tenth pass (R): for /fm-report
+  if (/^\d+\.\d+(?:\.\d+)?[a-z0-9]*$/i.test(version)) pyVersions.set(program, version) // For /fm-report
   if (!atLeast(version, PY_MIN)) return { kind: 'old', why: `Python ${version} is older than 3.10`, version }
   if (c.ok !== true) return { kind: 'self-check', why: `the helper's self-check failed (Python ${version})`, version }
   const named = typeof c.python === 'string' ? c.python : ''
@@ -779,19 +785,19 @@ async function pythonFails($: Engine, program: string, ctx: PyCtx): Promise<PyFa
   if (!isProgram) return { kind: 'starter', why: `not the Python program itself (it names ${named || 'nothing'})`, real: named || undefined }
   const proof = await whoAmI($, program, true, ctx)
   if (proof === 'unknown') return (await $.clock.now()) >= ctx.deadline ? { kind: 'time', why: 'the search ran out of time' } : { kind: 'start', why: 'it does not answer as the helper' }
-  // Fourth pass (item 5): the program it really runs, as Python named it, is checked in its place.
+  // The program it really runs, as Python named it, is checked in its place.
   if (proof === 'indirect') return { kind: 'starter', why: 'a starter or wrapper sits between Claude Code and Python', real: lastLaunchPython && !sameFile(lastLaunchPython, program, win) ? lastLaunchPython : named && !sameFile(named, program, win) ? named : undefined }
   return undefined
 }
 // A command as the system's PATH finds it, without starting anything: each folder of PATH in turn
 // (only full paths; "." and other relative entries are passed over), and a file that lies inside
-// the session's folder is passed over too. v1.22 fourth pass (item 5): every such file, in PATH's
+// the session's folder is passed over too. Every such file, in PATH's
 // order, not only the first: when the first fails the rule, the same name in a later folder is tried.
 async function onPath($: Engine, ctx: PyCtx, name: string, tried: string[], inside: string[]): Promise<string[]> {
   const raw = (await $.env.get('PATH').catch(() => undefined)) ?? ''
   const names = ctx.win ? [`${name}.exe`] : [name]
   const out: string[] = []
-  // Ninth pass (A12): on Windows a PATH entry may stand in double quotes (one with a ; in it); the
+  // On Windows a PATH entry may stand in double quotes (one with a ; in it); the
   // quotes are not part of the folder, and a ; inside them does not end the entry.
   const entries = ctx.win ? (raw.match(/(?:"[^"]*"|[^;])+/g) ?? []).map(x => x.replace(/"/g, '').trim()) : raw.split(':')
   for (const folder of entries) {
@@ -811,23 +817,51 @@ async function onPath($: Engine, ctx: PyCtx, name: string, tried: string[], insi
   }
   return out
 }
-type PyLook = { found?: string; by?: string; tried: string[]; fails: PyFail[]; inside: string[] }
+type PyLook = { found?: string; by?: string; tried: string[]; fails: PyFail[]; inside: string[]; mac?: boolean }
+const APPLE_SHIM = '/usr/bin/python3'
+const APPLE_SHIMS = [APPLE_SHIM, '/usr/bin/python']
+const APPLE_SHIM_WHY = "Apple's stand-in for the developer tools' Python (never started: without those tools it asks to install them)"
+// Whether a program is, or leads to, Apple's stand-in on a Mac: by its own name, and by where it really
+// lands (a link of another name to it, a hand-set or saved setting). Looked at before every start of a
+// candidate, on every path that starts one. On other systems nothing is excluded here.
+async function isAppleShim($: Engine, program: string): Promise<boolean> {
+  if (!program || !(await onMac($))) return false
+  const real = (await landsAt($, program)).real ?? program
+  for (const shim of APPLE_SHIMS) {
+    if (program === shim || real === shim || real === (await landsAt($, shim)).real) return true
+  }
+  return false
+}
+// A Mac's places, in order: Homebrew (Apple silicon, then Intel), python.org's installer, MacPorts, then the developer
+// tools' own Python (Command Line Tools, then Xcode), which Apple's /usr/bin/python3 would start.
+const MAC_PLACES = [
+  '/opt/homebrew/bin/python3',
+  '/usr/local/bin/python3',
+  '/Library/Frameworks/Python.framework/Versions/Current/bin/python3',
+  '/opt/local/bin/python3',
+  '/Library/Developer/CommandLineTools/usr/bin/python3',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+]
+// A Mac, told by a file only macOS has; nothing is started to tell.
+const onMac = async ($: Engine) => (await landsAt($, '/System/Library/CoreServices/SystemVersion.plist')).kind === 'file'
+
 async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
   const win = ctx.win
-  // Fourth pass (small items): where the session's folder cannot be found, no candidate could be
+  // Where the session's folder cannot be found, no candidate could be
   // shown to lie outside it, so none is started.
   if (ctx.unresolved) return { tried: ['the folder the session is open in could not be checked, so nothing was started'], fails: [{ kind: 'place', why: 'the folder the session is open in could not be checked' }], inside: [] }
   const tried: string[] = []
   const fails: PyFail[] = []
   const inside: string[] = []
   const starters: string[][] = []
+  let mac = false
   const add = (argv: string[] | undefined) => {
     if (argv && !starters.some(s => sameFile(s[0] ?? '', argv[0] ?? '', win))) starters.push(argv)
   }
   if (win) {
     const pys = await onPath($, ctx, 'py', tried, inside)
     const given = (await $.env.get('SystemRoot').catch(() => undefined)) ?? ''
-    const root = isAbsolute(given, true) ? given.replace(/[\\/]+$/, '') : 'C:\\Windows' // fourth pass (Astra): only a full path is taken; ninth pass (A12): no trailing \\
+    const root = isAbsolute(given, true) ? given.replace(/[\\/]+$/, '') : 'C:\\Windows' // Only a full path is taken; No trailing \\
     if ((await landsAt($, `${root}\\py.exe`)).real) pys.push(`${root}\\py.exe`)
     for (const py of pys) add([py, '-3'])
     for (const p of await onPath($, ctx, 'python', tried, inside)) add([p])
@@ -835,7 +869,7 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
     // python.org's own folders, newest first across every root.
     const folders: Array<{ path: string; minor: number }> = []
     const roots = [
-      `${((await $.env.get('LOCALAPPDATA').catch(() => undefined)) ?? '').replace(/[\\/]+$/, '')}\\Programs\\Python`, // ninth pass (A12): no trailing \\
+      `${((await $.env.get('LOCALAPPDATA').catch(() => undefined)) ?? '').replace(/[\\/]+$/, '')}\\Programs\\Python`, // No trailing \\
       (await $.env.get('ProgramFiles').catch(() => undefined)) ?? '',
       (await $.env.get('ProgramFiles(x86)').catch(() => undefined)) ?? '',
       'C:\\',
@@ -845,7 +879,7 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
       if (!root || root.startsWith('\\') || !isAbsolute(root.replace(/^\\/, ''), true)) continue
       try {
         for (const x of await $.fs.list(root)) {
-          // Ninth pass (A12): also the names the newer installers give (Python313t-32, Python314-64).
+          // Also the names the newer installers give (Python313t-32, Python314-64).
           const m = /^Python3(\d+)t?(?:-32|-64|-arm64)?$/i.exec(x.name)
           if (m) folders.push({ path: `${root.replace(/[\\/]+$/, '')}\\${x.name}\\python.exe`, minor: Number.parseInt(m[1] ?? '0', 10) })
         }
@@ -855,6 +889,17 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
     }
     folders.sort((a, b) => b.minor - a.minor)
     for (const f of folders) add([f.path])
+  } else if (await onMac($)) {
+    // A Mac: Apple's /usr/bin/python3 is a stand-in for the developer tools' Python. Started on a
+    // Mac without those tools it brings up Apple's window that offers to install them, so it is never started: the
+    // developer tools' own Python is tried instead, by its own path, where it is there. The installs a person makes
+    // (Homebrew, python.org) come before it.
+    mac = true
+    const isShim = (p: string) => p === APPLE_SHIM || p === '/usr/bin/python'
+    for (const p of await onPath($, ctx, 'python3', tried, inside)) if (!isShim(p)) add([p])
+    for (const p of MAC_PLACES) add([p])
+    for (const p of await onPath($, ctx, 'python', tried, inside)) if (!isShim(p)) add([p])
+    if (!starters.length || (await landsAt($, APPLE_SHIM)).real) tried.push(`${APPLE_SHIM}: Apple's stand-in for the developer tools' Python (never started: without those tools it asks to install them)`)
   } else {
     for (const p of await onPath($, ctx, 'python3', tried, inside)) add([p])
     for (const p of ['/usr/bin/python3', '/usr/local/bin/python3', '/opt/homebrew/bin/python3', '/opt/local/bin/python3']) add([p])
@@ -874,12 +919,16 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
       continue // not on this computer
     }
     if (at.kind !== undefined && at.kind !== 'file') {
-      tried.push(`${file}: not a file (${at.kind}; not started)`) // fifth pass (B4): as for the PATH
+      tried.push(`${file}: not a file (${at.kind}; not started)`) // As for the PATH
       continue
     }
     if (insideSession(ctx, file, at.real)) {
       tried.push(`${file}: inside the folder the session is open in (not started)`)
       inside.push(file)
+      continue
+    }
+    if (await isAppleShim($, file)) {
+      tried.push(`${file}: ${APPLE_SHIM_WHY.replace("Apple's stand-in", "leads to Apple's stand-in")}`)
       continue
     }
     let names: string[] = []
@@ -901,18 +950,18 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
       if (seenNames.has(key)) continue
       seenNames.add(key)
       const fail = await pythonFails($, name, ctx)
-      if (!fail) return { found: name, by: starter.join(' '), tried, fails, inside }
+      if (!fail) return { found: name, by: starter.join(' '), tried, fails, inside, mac }
       tried.push(`${name}: ${fail.why}`)
       fails.push(fail)
       if (fail.kind === 'inside') inside.push(name)
     }
   }
-  // Fifth pass (B4): one result wherever the time ran out (in a folder walk before any candidate, too).
+  // One result wherever the time ran out (in a folder walk before any candidate, too).
   if (!fails.some(f => f.kind === 'time') && (await $.clock.now()) >= ctx.deadline) {
     tried.push('the search ran out of time')
     fails.push({ kind: 'time', why: 'the search ran out of time' })
   }
-  return { tried, fails, inside }
+  return { tried, fails, inside, mac }
 }
 // The note this plugin keeps of a setting it saved itself. A retired note (python '') is none.
 async function readFoundNote($: Engine): Promise<{ python: string; at: string } | undefined> {
@@ -931,8 +980,8 @@ async function retireFoundNote($: Engine, why: string): Promise<void> {
     // then the note may still name the old value; ownership is decided again at the next start
   }
 }
-// Why no Python was found, in the person's words, with the one step (second pass, item 11).
-// Fourth pass (item 5): a search that ran out of time says so first, and does not say to install
+// Why no Python was found, in the person's words, with the one step.
+// A search that ran out of time says so first, and does not say to install
 // Python; a file passed over inside the session's folder was never asked what it is, so it is "the
 // only candidate", not "Python 3".
 const PY_LATE = 'Five Moves could not finish looking for Python 3 within its 20 seconds, so Claude Code refuses every prompt for now. Start Claude Code again: Five Moves looks again by itself.'
@@ -945,10 +994,10 @@ function noneFound(look: PyLook, win: boolean): string {
     return `The only candidate for Python 3 that Five Moves found lies inside the folder this session is open in (${look.inside[0]}), and Five Moves does not use a program there for its guard, so Claude Code refuses every prompt for now. Start Claude Code in another folder, or install Python 3 (3.10 or later) outside this one, then start Claude Code again.`
   if (old && !look.fails.some(f => f.kind !== 'old' && f.kind !== 'inside'))
     return `Five Moves found only Python older than 3.10 (${old.why.replace(/ is older than 3\.10$/, '')}), so Claude Code refuses every prompt for now. ${installStep(win)}`
-  return `Five Moves needs Python 3 and found none it can use in the places it looked (${win ? 'the py launcher, python and python3 on the PATH, and the folders python.org installs to' : 'python3 and python on the PATH, /usr/bin, /usr/local/bin, /opt/homebrew/bin and /opt/local/bin'}), so Claude Code refuses every prompt for now. ${installStep(win)}`
+  return `Five Moves needs Python 3 and found none it can use in the places it looked (${win ? 'the py launcher, python and python3 on the PATH, and the folders python.org installs to' : look.mac ? "python3 and python on the PATH, Homebrew's and python.org's folders, /opt/local/bin, and the developer tools' own Python" : 'python3 and python on the PATH, /usr/bin, /usr/local/bin, /opt/homebrew/bin and /opt/local/bin'}), so Claude Code refuses every prompt for now. ${installStep(win)}`
 }
-// What a set value that does not pass is told (second pass, item 11): what is true of it, and one
-// step that works there. `other`: a Python that does pass, if one was found (fourth pass, item 5:
+// What a set value that does not pass is told: what is true of it, and one
+// step that works there. `other`: a Python that does pass, if one was found (
 // for a starter, the program it really runs comes first).
 function setValueFails(value: string, fail: PyFail, other: string | undefined, win: boolean, late = false): string {
   const what =
@@ -980,6 +1029,8 @@ function setValueFails(value: string, fail: PyFail, other: string | undefined, w
                     ? `The Python in Five Moves's settings (${value}) fails the helper's self-check`
                     : fail.kind === 'time'
                       ? `Five Moves could not finish checking the Python in its settings (${value}) within its 20 seconds`
+                      : fail.kind === 'apple'
+                        ? `The Python in Five Moves's settings (${value}) is Apple's stand-in for the developer tools' Python, which Five Moves never starts (without those tools it brings up Apple's window that offers to install them)`
                       : `Five Moves cannot start the Python in its settings (${value})`
   const step = other
     ? setStep(pluginRoot, other, true, win)
@@ -996,13 +1047,13 @@ function setValueFails(value: string, fail: PyFail, other: string | undefined, w
           : `The setting still points to ${value}. Install Python 3 (3.10 or later)${win ? ' from python.org' : ''}, then ${setByHandStep(win)}.`
   return `${what}, so Claude Code refuses every prompt for now. ${step}`
 }
-// Fourth pass (item 5): a value this plugin found itself that no longer passes, with nothing found in
+// A value this plugin found itself that no longer passes, with nothing found in
 // its place. The person is not told to set a path by hand: the plugin looks again at the next start.
 function foundGone(was: string, fail: PyFail, look: PyLook, win: boolean): string {
   if (fail.kind === 'time' || look.fails.some(f => f.kind === 'time')) return PY_LATE
   return `The Python Five Moves had found and saved (${was}) no longer passes its check (${fail.why}), and it found no other it can use, so Claude Code refuses every prompt for now. ${installStep(win).replace(/\.$/, '')}: Five Moves then looks again by itself.`
 }
-// Fourth pass (item 2): the check of this load. Fifth pass (A2): the session's start always makes its
+// The check of this load. The session's start always makes its
 // own check, with the session's own folder, whatever a guard before it did. A guard that comes before
 // the start (the start is still running, or Claude Code asked a guard first) does not settle the
 // load: with no setting it refuses that one event and starts nothing (the search and the save are
@@ -1018,7 +1069,7 @@ function settleOnce($: Engine, run: () => Promise<void>): Promise<void> {
       .catch(() => undefined)
       .then(run)
       .catch(err => {
-        // Fourth pass (item 2): a check that failed is a set-up that is not right, and is said as one.
+        // A check that failed is a set-up that is not right, and is said as one.
         runPython = ''
         pythonIssue = PY_UNCHECKED.replace(' in this start,', ` in this start (${short(err instanceof Error ? err.message : err)}),`)
       })
@@ -1048,22 +1099,22 @@ async function settledPython($: Engine): Promise<void> {
   }
   await earlyCheck.catch(() => undefined)
 }
-// Fifth pass (A2): what a guard says before the session's start has checked Python.
+// What a guard says before the session's start has checked Python.
 const PY_WAITING = 'Five Moves has not checked its Python in this start yet, so Claude Code refuses this for now. Wait a moment and try again; if this comes back, leave with /exit and start Claude Code again.'
 const changedMeanwhile = (now: string) => `Five Moves: its Python setting was changed while it looked for one (now ${now}), so Claude Code refuses every prompt for now. Start Claude Code again.`
 const saveFailed = (found: string, why: string, isInteractive: boolean, root: string, win: boolean) =>
   isInteractive
     ? `Five Moves found Python 3 at ${found} but Claude Code did not save it as its setting (${why}), so Claude Code refuses every prompt for now. ${setStep(root, found, true, win)}`
     : `Five Moves found Python 3 at ${found} but could not save it as its setting (${why}), so Claude Code refuses every prompt for now. ${setStep(root, found, false, win)}`
-// Fourth pass (item 2): settlePython itself failed. Said as a set-up that is not right.
-const PY_UNCHECKED = 'Five Moves could not check the Python in its settings in this start, so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin.'
-let pythonNoteFailed: string | undefined // fourth pass (item 7): why the note of a found setting could not be written, for /fm-status details
+// SettlePython itself failed. Said as a set-up that is not right.
+const PY_UNCHECKED = 'Five Moves could not check the Python in its settings in this start, so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).'
+let pythonNoteFailed: string | undefined // Why the note of a found setting could not be written, for /fm-status details
 // At the start: settle which Python this launch uses, or why it has none. Only a program that passes
-// here is put in runPython (fourth pass, item 2).
+// here is put in runPython.
 async function settlePython($: Engine, cwd: string, isInteractive: boolean): Promise<void> {
   pluginRoot = $.plugin.root
   runPython = ''
-  pythonIssue = undefined // fifth pass (A2): whatever a guard before the start found, this check decides
+  pythonIssue = undefined // Whatever a guard before the start found, this check decides
   pythonTried = []
   pythonFoundFirst = ''
   const ctx = await pyContext($, cwd)
@@ -1091,7 +1142,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
     ownFail = fail
     if (pythonFrom === 'set') {
       // The person's value is never replaced. One message, one step: a Python that passes, if one is
-      // found. For a starter, the program it really runs is checked first (fourth pass, item 5).
+      // found. For a starter, the program it really runs is checked first.
       let other: string | undefined
       if (fail.kind === 'starter' && fail.real) {
         const realFail = await pythonFails($, fail.real, ctx)
@@ -1106,7 +1157,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
         if (look.found) pythonFoundFirst = `${look.found} (asked as ${look.by ?? look.found})`
         late = !other && look.fails.some(f => f.kind === 'time')
       }
-      // Fifth pass (B4): the search for another ran out of time: said as that, not "install".
+      // The search for another ran out of time: said as that, not "install".
       pythonIssue = late ? setValueFails(python, fail, undefined, win, true) : setValueFails(python, fail, other, win)
       return
     }
@@ -1122,7 +1173,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   const found = look.found
   try {
     if (!isInteractive) throw new Error('a run with no terminal (claude -p) cannot save a setting')
-    // The person may have set a value while the search ran: theirs stands. Fourth pass (item 7):
+    // The person may have set a value while the search ran: theirs stands. 
     // when the setting cannot be read, nothing is written.
     let rows: Awaited<ReturnType<Engine['config']['list']>>
     try {
@@ -1135,7 +1186,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
       pythonIssue = changedMeanwhile(row.value.trim())
       return
     }
-    // Fifth pass (B5): a value that was there before the search and is gone, or empty, now was cleared
+    // A value that was there before the search and is gone, or empty, now was cleared
     // meanwhile (or its row is not shown): it is not written over.
     if (was && !(row && typeof row.value === 'string' && row.value.trim() !== '')) {
       pythonIssue = changedMeanwhile(row ? 'empty' : 'not shown')
@@ -1143,7 +1194,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
     }
     const r = await $.config.set({ key: PY_KEY, value: found })
     if (isObj(r) && 'deny' in r && r.deny) throw new Error(String(r.deny))
-    // Fourth pass (item 7): a save counts only when Claude Code returns that very value.
+    // A save counts only when Claude Code returns that very value.
     if (!isObj(r) || r.value !== found) throw new Error(isObj(r) && r.value !== undefined ? `Claude Code saved another value (${String(r.value)})` : 'Claude Code did not say which value it saved')
   } catch (err) {
     pythonIssue = saveFailed(found, short(err instanceof Error ? err.message : err), isInteractive, $.plugin.root, win)
@@ -1154,10 +1205,10 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   try {
     await $.fs.write(`${await dir($)}/python-found.json`, JSON.stringify({ v: 1, python: found, at, was: was || undefined }) + '\n')
     pythonNoteFailed = undefined
-    await $.env.set('FIVE_MOVES_NOTE_FAILED', '').catch(() => undefined) // fifth pass (B5): an earlier failure is over
+    await $.env.set('FIVE_MOVES_NOTE_FAILED', '').catch(() => undefined) // An earlier failure is over
   } catch (err) {
     // then it counts as the person's value at the next start: it is not replaced, only reported.
-    // Fourth pass (item 7): said in /fm-status details, also by the load Claude Code makes after the
+    // Said in /fm-status details, also by the load Claude Code makes after the
     // save (it reads why from this program's environment).
     pythonNoteFailed = short(err instanceof Error ? err.message : err)
     await $.env.set('FIVE_MOVES_NOTE_FAILED', `${found}\n${pythonNoteFailed}`).catch(() => undefined)
@@ -1188,15 +1239,15 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
 //     when that parent is the process in the file. A Claude Code started from inside this one
 //     inherits the token but is another process, whatever program file it was started from.
 // Where no process can be named (not Linux, not Windows), the file says so and the token alone
-// decides. The file also says whether the person's two commands exist in this launch and whether
+// decides. The file also says whether the person's commands exist in this launch and whether
 // the agent's two moves are both there (made, and not left out by the tool settings), and on
 // which machine it was written (the clean-up leaves a file from another machine alone).
-// v1.21 (Sol, Astra, Gemini): the mark also says what the plugin's check of its named rows found
+// The mark also says what the plugin's check of its named rows found
 // in this conversation in this launch ("failed", "passed", or nothing yet), so that the second
 // gate names the same way out as this module: /exit while the check fails, also for a session
 // that is PAUSED or ARCHIVED. Up to v1.20 the second gate went by a saved FAULT's text alone.
 const checkMark = (session: string): { check?: 'failed' | 'passed' } => (checkFailed.has(session) ? { check: 'failed' } : keptBy.has(session) ? { check: 'passed' } : {})
-// v1.22 (item 6): Claude Code loads this module again, in the same running program, when the
+// Claude Code loads this module again, in the same running program, when the
 // plugin's files or its options change on disk (it prints "five-moves: reloaded"). The new load
 // makes a token of its own; the one before it is still in this program's environment. Its proof
 // file is this very process's, so the sweep (which removes only files of processes that are gone)
@@ -1206,11 +1257,11 @@ const checkMark = (session: string): { check?: 'failed' | 'passed' } => (checkFa
 // started inside it) names another process and is left alone. Where no process can be named
 // (macOS), nothing is removed; the file goes at the session's end as before.
 let prevToken: string | undefined
-let loadedAt: number | undefined // when this load's session start began (v1.22 third pass)
+let loadedAt: number | undefined // when this load's session start began
 let superseded = false // a later load of this module in this program holds the launch token
 let reloaded = false // this load follows another in the same running program
 const prevLooked = new Set<string>()
-// Second pass (item 15): what this load said at its start, by a short signature of the words, kept in
+// What this load said at its start, by a short signature of the words, kept in
 // its mark; a later load in the same program reads the earlier mark and leaves out only those.
 const saidSigs = new Set<string>()
 const prevSaid = new Set<string>()
@@ -1222,10 +1273,10 @@ function textSig(text: string): string {
   }
   return h.toString(16).padStart(8, '0')
 }
-// v1.22 third pass (item 1): two loads of this module can run at once in one program: at the first
+// Two loads of this module can run at once in one program: at the first
 // start after an install, the load that saves the Python setting is still starting when Claude Code
 // makes the load that follows the save, and either may reach this point first.
-// Fifth pass (A1): the rule, now true for any order of the two loads' steps, not only for two whole
+// The rule, now true for any order of the two loads' steps, not only for two whole
 // calls one after the other. Each load has a rank: when its start began (`loadedAt`), and its token
 // where two starts read the same millisecond. The highest rank present holds the token. A load that
 // sees a higher mark before it writes writes nothing and gives way. A load that wrote and set the
@@ -1283,7 +1334,7 @@ async function marksOfThisProgram($: Engine, session: string): Promise<MarkSeen[
   try {
     for (const x of await $.fs.list(folder)) {
       if (!x.name.endsWith('.json')) continue
-      // Ninth pass (A9): also the mark of the load this one follows (the token that was there when this
+      // Also the mark of the load this one follows (the token that was there when this
       // load began): once this load has put its own token in, that mark is named by nothing else, and
       // it stayed behind.
       if (typeof launch !== 'object' && x.name !== `${named}.json` && x.name !== `${token}.json` && !(prevToken && x.name === `${prevToken}.json`)) continue
@@ -1301,9 +1352,9 @@ async function marksOfThisProgram($: Engine, session: string): Promise<MarkSeen[
   }
   return out
 }
-// Fifth pass (A1): the token is made when it is first needed (a record written before the first
+// The token is made when it is first needed (a record written before the first
 // mark carries the load's sign too); the token it found in the environment is the load before it.
-// Sixth pass (item 1): made once. Events that arrive together before the load has a token all wait
+// Made once. Events that arrive together before the load has a token all wait
 // for the one making (a shared promise), so a load never has two tokens and never gives way to itself.
 let tokenMaking: Promise<string> | undefined
 function ensureToken($: Engine): Promise<string> {
@@ -1326,28 +1377,28 @@ function ensureToken($: Engine): Promise<string> {
   }
   return tokenMaking
 }
-export const MARK_MOVE_WAITS = [20, 60, 150] // sixth pass (item 2): the waits before a failed move of a mark is tried again
+export const MARK_MOVE_WAITS = [20, 60, 150] // The waits before a failed move of a mark is tried again
 async function markRunning($: Engine, session: string): Promise<void> {
   const clock = await $.clock.now()
   if (loadedAt === undefined) loadedAt = clock
   if (superseded) return
-  // (fifth pass, A2: asked only once a program passed, so an answer from before the start's check is not kept)
+  // (asked only once a program passed, so an answer from before the start's check is not kept)
   if (runPython && (launch === undefined || ((launch === 'unknown' || launch === 'indirect') && clock - launchTried >= 3000))) {
     launchTried = clock
     launch = await whoAmI($)
   }
   const mine = await ensureToken($)
-  const body = JSON.stringify({ v: V, session, token: mine, loadedAt, ...(typeof launch === 'object' ? { pid: launch.pid, start: launch.start, where: launch.where } : {}), commands: hasRelease && hasStatus, release: hasRelease, status: hasStatus, report: hasReport, moves: hasBothMoves(), ...checkMark(session), ...(noProof() ? { setupBad: true, setup: noProof() } : {}), ...(saidSigs.size ? { said: [...saidSigs] } : {}) })
+  const body = JSON.stringify({ v: V, session, token: mine, loadedAt, ...(typeof launch === 'object' ? { pid: launch.pid, start: launch.start, where: launch.where } : {}), commands: hasRelease && hasStatus, release: hasRelease, status: hasStatus, report: hasReport, open: hasOpen, moves: hasBothMoves(), ...checkMark(session), ...(noProof() ? { setupBad: true, setup: noProof() } : {}), ...(saidSigs.size ? { said: [...saidSigs] } : {}) })
   const path = `${await dir($)}/running/${session}/${mine}.json`
   const io: MarkIO = {
     list: () => marksOfThisProgram($, session),
     write: async () => {
       if (marked.get(session) === body && (await $.fs.exists(path))) return
       const part = `${path}.${rand().slice(0, 8)}.new` // its own name: two guards of this load can write at once
-      // Sixth pass (item 2): the reference says a move rejects where a remove of either name would (on
+      // The reference says a move rejects where a remove of either name would (on
       // Windows, a file another program holds open, as the helper holds this one while it reads it). A
       // move that fails is tried again a few times over a short while; then the mark is written in
-      // place, as before the fifth pass. The part file never stays. Only a mark that cannot be written
+      // place, as earlier builds did. The part file never stays. Only a mark that cannot be written
       // at all is a fault.
       let moved = await $.fs.write(part, body + '\n').then(() => true, () => false)
       if (moved) {
@@ -1373,7 +1424,7 @@ async function markRunning($: Engine, session: string): Promise<void> {
     },
     drop: async (other: string) => {
       if (other === mine) marked.delete(session)
-      // Ninth pass (A9): with no usable Python there is no helper; the module removes that one mark
+      // With no usable Python there is no helper; the module removes that one mark
       // itself (by its token, in this session's folder), as sweep does at a close.
       if (!runPython) {
         await $.fs.remove(`${await dir($)}/running/${session}/${other}.json`).catch(() => undefined)
@@ -1400,7 +1451,7 @@ async function markRunning($: Engine, session: string): Promise<void> {
 async function sweep($: Engine, session: string, drop = false): Promise<void> {
   const where = await dir($)
   const own = token ? `${where}/running/${session}/${token}.json` : ''
-  // Fifth pass (B6): a start with no usable Python has no helper to remove its own mark at its close;
+  // A start with no usable Python has no helper to remove its own mark at its close;
   // the module removes that one file itself (its own, by its own token).
   if (drop && own && !runPython) {
     await $.fs.remove(own).catch(() => undefined)
@@ -1413,16 +1464,16 @@ async function sweep($: Engine, session: string, drop = false): Promise<void> {
 
 // One file per event, never rewritten. Answers whether it was written; a failure is counted,
 // shown to the person once, and reported in receipts and /fm-status.
-// v1.22 third pass: each record names the load that wrote it (a short sign of its launch token, as the
+// Each record names the load that wrote it (a short sign of its launch token, as the
 // launch mark carries it), so the kit can tell which of two loads in one program answered.
 async function record($: Engine, kind: string, session: string, data: Record<string, unknown>): Promise<boolean> {
   try {
     const now = await $.clock.now()
     seq += 1
     const name = `${iso(now).replace(/[:.]/g, '-')}_${String(seq).padStart(4, '0')}_${rand().slice(0, 6)}_${kind}.json`
-    const load = textSig(await ensureToken($)) // fifth pass (A1): every record carries its load's sign
+    const load = textSig(await ensureToken($)) // Every record carries its load's sign
     await $.fs.write(`${await dir($)}/record/${name}`, JSON.stringify({ at: iso(now), kind, session, load, ...data }, null, 1) + '\n')
-    eventsCount.set(session, (eventsCount.get(session) ?? 0) + 1) // eleventh pass (A7): the count is not the capped list's length
+    eventsCount.set(session, (eventsCount.get(session) ?? 0) + 1) // The count is not the capped list's length
     const seen = eventsSeen.get(session) ?? []
     seen.push(kind)
     if (seen.length > 200) seen.splice(0, seen.length - 200)
@@ -1497,12 +1548,12 @@ function salvage(text: string, session: string): { ended?: Ended[]; born?: Born 
 // that stands in for the file (never written anywhere), so that a release can tell the damaged
 // file it began with from another damaged file that took its place meanwhile. Only two files
 // that neither this module nor the helper can read cannot be told apart: the plugin has nothing
-// of either to compare, and a release of such a file says so (v1.7 Kimi).
+// of either to compare, and a release of such a file says so.
 const rawOf = new WeakMap<SessionState, string>()
 const CANNOT_READ = 'cannot be read'
 // The helper gave no answer about the file (it failed, or ran out of time). That is not "the
 // helper cannot read it": nothing is known of such a file, so it is the same as no other file,
-// not even as another one the helper gave no answer about (v1.8 Grok: up to v1.8 this counted
+// not even as another one the helper gave no answer about (up to v1.8 this counted
 // as CANNOT_READ, and two different large files were then one).
 const NOT_ASKED = 'could not be asked'
 const isNotCompared = (s: SessionState | undefined) => s !== undefined && rawOf.get(s) === CANNOT_READ
@@ -1586,7 +1637,7 @@ async function update($: Engine, path: string, lock: string, decide: (raw: strin
     const keep = aside?.()
     const r = await helper<{ ok: boolean; why?: string; detail?: string; aside?: boolean; ownNotClosed?: string }>($, 'put', { target: path, lock, expect, text, own: await dir($), wait: hurry ? 0.2 : 6, ...(keep ? { aside: keep } : {}) }, hurry ? 900 : 9000)
     if (r.ok) {
-      // v1.19 (Kimi, Grok, Gemini): a folder that could not be closed to others is not a failed
+      // A folder that could not be closed to others is not a failed
       // write, but it is no longer silent: recorded when it changes, and said in /fm-status.
       const why = typeof r.ownNotClosed === 'string' && r.ownNotClosed ? r.ownNotClosed : undefined
       if (why !== ownNotClosed) {
@@ -1705,7 +1756,7 @@ async function raise($: Engine, session: string, target: SessionState, since?: {
 
 function change($: Engine, session: string, decide: (cur: SessionState | undefined) => SessionState | undefined): Promise<Change> {
   const before = queue.get(session) ?? Promise.resolve()
-  // Ninth pass (A3): a state that does not say which Archive copies are owed keeps the list the state
+  // A state that does not say which Archive copies are owed keeps the list the state
   // on disk has (only a release decides it anew).
   const carried = (cur: SessionState | undefined) => {
     const next = decide(cur)
@@ -1774,7 +1825,7 @@ async function markRelease($: Engine, id: string): Promise<boolean> {
     return false
   }
 }
-// v1.16 (Kimi, v1.15 review), v1.17 (Kimi, Grok, Gemini, Sol, GLM on v1.16). Whether this
+// Whether this
 // Claude Code keeps the plugin's named rows is not guessed and not taken from a failure: it is
 // tried, in every conversation, with a row of the plugin's own (`five-moves.check`) that says
 // which Claude Code wrote it, and that must come back by its name. Two answers are settled:
@@ -1797,16 +1848,16 @@ const NAMED_FROM = [2, 1, 334]
 type Kept = 'yes' | 'no'
 type NotSure = { unsure: string }
 const keptBy = new Map<string, Kept>() // per session: each conversation is tried by itself
-const checkFailed = new Set<string>() // v1.20 (Gemini): sessions where the check row failed and has not passed yet
+const checkFailed = new Set<string>() // Sessions where the check row failed and has not passed yet
 const keptTry = new Map<string, Promise<Kept | NotSure>>()
-// v1.19 (Grok): on a Claude Code that takes the check row and does not hand it back, every look
+// On a Claude Code that takes the check row and does not hand it back, every look
 // wrote another row, at every prompt and every tool call. At most CHECK_ROWS are written per
 // conversation in one run of the program; after that the question is still asked at each look,
 // and the answer stays "not sure" until a row comes back.
 const CHECK_ROWS = 3
 const checkRows = new Map<string, number>()
 const numbers = (version: string): number[] | undefined => {
-  // v1.18 (Kimi): the whole text must be the number. v1.17 read only its start, so
+  // The whole text must be the number. v1.17 read only its start, so
   // "2.1.331garbage" counted as the old version 2.1.331.
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined
@@ -1833,7 +1884,7 @@ async function tryNamed($: Engine, session: string): Promise<Kept | NotSure> {
   if (first === 'not-a-list') return { unsure: 'the question for the check row was answered with something that is not a list' }
   const written = checkRows.get(session) ?? 0
   if (first === false && written >= CHECK_ROWS) return { unsure: `Claude Code took the check row ${written} times and did not hand it back with its data` }
-  // v1.21 (Sol, Astra): the cap holds when the question fails too. v1.20 wrote one more accepted
+  // The cap holds when the question fails too. v1.20 wrote one more accepted
   // row at every look while the question threw (a row that was taken is no sign of "no named rows",
   // so nothing is lost by not writing it).
   if (first === 'threw' && written >= CHECK_ROWS) return { unsure: `the question for the check row failed, and Claude Code had taken the check row ${written} times` }
@@ -1877,8 +1928,8 @@ async function namedKept($: Engine, session: string): Promise<Kept | NotSure> {
   return now
 }
 // The data of the rows of one name. Only rows that carry that very name are taken. A read that
-// fails is thrown on to the caller (v1.16): only a list is an answer.
-// v1.17: a row that carries the name is handed on whatever its data is; the caller says what a
+// fails is thrown on to the caller: only a list is an answer.
+// A row that carries the name is handed on whatever its data is; the caller says what a
 // row it cannot understand means (a hold: not readable; a release: nothing).
 async function marks($: Engine, name: 'five-moves.hold' | 'five-moves.release'): Promise<Array<{ data: unknown; uuid?: string }>> {
   const rows = (await $.session.messages({ name } as never)) as unknown
@@ -1938,7 +1989,7 @@ async function lineage($: Engine, session: string, accept: (rel: SeenRelease) =>
     open = open.filter(h => !covers(h.toolUseId))
     unclear = unclear.filter(x => !covers(x))
   }
-  // The plugin's own named rows (v1.15) have no place among the other rows, so: a named hold is
+  // The plugin's own named rows have no place among the other rows, so: a named hold is
   // raised before anything else is read, and the named releases are applied after everything.
   // A release ends only the holds its file lists, so reading it late ends nothing it should not.
   const named = await namedKept($, session)
@@ -1946,12 +1997,12 @@ async function lineage($: Engine, session: string, accept: (rel: SeenRelease) =>
   const hasNamed = named !== 'no'
   const holdRows = hasNamed ? await marks($, 'five-moves.hold') : []
   for (const [i, { data: d, uuid }] of holdRows.entries()) {
-    // v1.17 (Sol): a row under the plugin's hold name that cannot be understood is not a hold
+    // A row under the plugin's hold name that cannot be understood is not a hold
     // that is not there (v1.16 passed it over). Something moved, unknown what: the session
     // refuses (FAULT) until the person's release, which covers it by its place among the
     // plugin's hold rows (rows are only ever added, so the place does not change).
     if (!(isObj(d) && (d.move === 'pause' || d.move === 'archive') && typeof d.toolUseId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(d.toolUseId))) {
-      // v1.18 (Gemini): by the row's own id where it has a usable one. Its place alone could
+      // By the row's own id where it has a usable one. Its place alone could
       // come again after a compaction (earlier rows gone), and an old release would then
       // cover a new row.
       unclear.push(`named-hold-${uuid && /^[A-Za-z0-9_-]{1,128}$/.test(uuid) ? uuid : i}`)
@@ -1985,7 +2036,7 @@ async function lineage($: Engine, session: string, accept: (rel: SeenRelease) =>
         for (const m of text.matchAll(HOLD_MARK)) raise(m[1] === 'archive' ? 'archive' : 'pause', m[2] ?? '', 'line')
         for (const own of ownRows(text)) await release(RELEASE_ROW.exec(own)?.[1])
       } else if (row.role === 'user' && b.type === 'tool_result') {
-        // v1.15: on Claude Code 2.1.334 a helper's hold line stands here, after the tool's own
+        // On Claude Code 2.1.334 a helper's hold line stands here, after the tool's own
         // output. Only hold lines are read here, never a release.
         for (const m of textOf(b.content).matchAll(HOLD_MARK)) raise(m[1] === 'archive' ? 'archive' : 'pause', m[2] ?? '', 'line')
       }
@@ -2070,10 +2121,10 @@ async function compare($: Engine, session: string, s: SessionState, now: string)
   notRead.delete(session)
   if (s.state === 'ARCHIVED' || (s.state === 'FAULT' && s.seq === 0)) {
     notRead.add(session) // nothing was read: when the file says something else, that is compared before it is believed
-    // v1.21 (Gemini): an ARCHIVED session opened by /resume inside a running program (no
+    // An ARCHIVED session opened by /resume inside a running program (no
     // session.start) is checked too, before its first refusal, so that the refusal names the
     // right way out. Nothing about the hold depends on it: ARCHIVED stays ARCHIVED.
-    // Second pass (Neon M6): a damaged state file (FAULT, no sequence number) the same way.
+    // A damaged state file (FAULT, no sequence number) the same way.
     await namedKept($, session).catch(() => undefined)
     return s
   }
@@ -2092,7 +2143,7 @@ async function compare($: Engine, session: string, s: SessionState, now: string)
   let want: SessionState | undefined
   if (!lin) {
     notRead.add(session)
-    // v1.21 second pass (Astra): a held session whose conversation could not be read is checked
+    // A held session whose conversation could not be read is checked
     // here too (the read that failed is where the check is made otherwise), so that its first
     // refusal names the right way out.
     if (s.state !== 'ACTIVE') await namedKept($, session).catch(() => undefined)
@@ -2106,7 +2157,7 @@ async function compare($: Engine, session: string, s: SessionState, now: string)
     // A history too long to read whole is settled only by the very release the state names:
     // its row among what was read, its file for this session, and that file covering every
     // hold the state says that release ended.
-    // v1.15: on a Claude Code with named rows that row is read by its name, however long the
+    // On a Claude Code with named rows that row is read by its name, however long the
     // history is, and so is the named row of every move made since (they are raised in
     // `lineage` whether or not their calls are within reach). So there a long history no longer
     // asks for one more release at each launch. Left: a move made after that release by a
@@ -2153,7 +2204,7 @@ async function load($: Engine, fresh = false): Promise<SessionState> {
   await settledPython($)
   clockSeen = await $.clock.now().catch(() => clockSeen)
   const s = await loadState($, fresh)
-  // v1.21 second pass (Neon M2, Astra): read each time for an archived session, as the second gate
+  // Read each time for an archived session, as the second gate
   // does (another window may have copied it, or archived it again), and forgotten once it is not.
   if (s.state === 'ARCHIVED') copyKnown.set(s.session, await copyStatus($, s.session).then(st => st ?? 'none', () => 'unreadable' as const))
   else copyKnown.delete(s.session)
@@ -2166,7 +2217,7 @@ async function loadState($: Engine, fresh: boolean): Promise<SessionState> {
   // A failure is tried again at the very next guard, and from the second failure in a row at
   // most every three seconds.
   const clock = await $.clock.now()
-  if (!(hasRelease && hasStatus && hasReport) && clock - commandsTried >= (commandFailures < 2 ? 0 : 3000)) await registerCommands($)
+  if (!(hasRelease && hasStatus && hasReport && hasOpen) && clock - commandsTried >= (commandFailures < 2 ? 0 : 3000)) await registerCommands($)
   if (!(hasPause && hasArchive) && clock - toolsTried >= (toolFailures < 2 ? 0 : 3000)) await registerTools($)
   if (fresh || leftOut === undefined || clock - leftOutRead >= 2000) await readOffered($)
   const s = await loadFromDisk($)
@@ -2216,7 +2267,7 @@ async function readOffered($: Engine): Promise<void> {
 
 // A session's first look in this process is made once. A second caller that arrives while it is
 // under way waits for the same answer; it is marked done only when it is, and only when it
-// really was a look: one that read the conversation. v1.18 (Gemini): up to v1.17 a look whose
+// really was a look: one that read the conversation. Up to v1.17 a look whose
 // read had failed was marked done all the same. Then another window's release of the FAULT that
 // look had saved was believed here with the conversation never read (a named-only hold was
 // passed over), and a hold only the conversation showed was ended by a release that named
@@ -2268,7 +2319,7 @@ async function loadFromDisk($: Engine): Promise<SessionState> {
       memTried.set(session, clock)
       return firstSeen($, session, now)
     })
-    // v1.17 (Sol): an Archive found again in the conversation, with no state file, is followed
+    // An Archive found again in the conversation, with no state file, is followed
     // like any other. v1.16 set this up only where a state file was there.
     if (s.state === 'ARCHIVED') await follow($, session)
   } else if (!compared.has(session)) {
@@ -2309,54 +2360,56 @@ async function loadFromDisk($: Engine): Promise<SessionState> {
   return unsaved
 }
 
-// v1.21: how a hold is ended, said the same way by both guards (fm.py has the same words).
+// How a hold is ended, said the same way by both guards (fm.py has the same words).
 // Typed /fm-release is the way. Up to v1.20 every message also offered "a click on a link in the
 // conversation that carries it". No such link was seen in Claude Code 2.1.335 or 2.1.336; if a
 // later Claude Code draws one, a click would count, because the plugin cannot tell it from
 // typing. That stays one line in the pages' limits; no message offers it.
-const GO_ON = `To go on, type /${CMD_RELEASE} by itself in the message box.`
-// v1.21 (DeepSeek): one story for an Archive, in both guards: archived, the copy's state, and
+const GO_ON = `Type /${CMD_RELEASE} to go on.`
+// One story for an Archive, in both guards: archived, the copy's state, and
 // then a new session, or this one reopened by /fm-release.
-const GO_ON_ARCHIVED = `To go on, start a new session, or reopen this one by typing /${CMD_RELEASE} by itself in the message box.`
-// v1.18 (Grok, Gemini, Kimi): a Claude Code that fails the plugin's check of its named rows.
-// The plugin cannot tell there whether a hold stands, so work stays refused (Grant's decision),
+const GO_ON_ARCHIVED = `Start a new session, or type /${CMD_RELEASE} to reopen this one.`
+// A Claude Code that fails the plugin's check of its named rows.
+// The plugin cannot tell there whether a hold stands, so work stays refused,
 // and a release changes nothing. The words say so, and name the way out.
 const CHECK_FAILS = 'could not make sure that its named rows are kept'
-const CHECK_HOW = `While this Claude Code fails the plugin's check of its saved moves, work stays refused in this session, and /${CMD_RELEASE} does not bring it back. The way out is /exit. If it keeps coming back, use Claude Code ${TESTED_ON} (the version the plugin was tested on), or start Claude Code without the plugin.`
-const NO_COMMANDS = `The release command is not available in this launch, because the plugin could not finish starting. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin.`
+const CHECK_HOW = `While this Claude Code fails the plugin's check of its saved moves, work stays refused in this session, and /${CMD_RELEASE} does not bring it back. The way out is /exit. If it keeps coming back, use Claude Code ${TESTED_ON} (the newest version the plugin was tested on), or start Claude Code without the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
+const NO_COMMANDS = `The release command is not available in this launch, because the plugin could not finish starting. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
 const STILL_RUNNING = 'Not stopped: work that was already running can finish (a shell command runs to its end; a helper agent gets no further step).'
+// The pause and archive notice keeps the short form; the long one is in /fm-status details.
+const STILL_RUNNING_SHORT = 'Work already running can finish.'
 const BY_LINE = 'because its conversation contains a Five Moves hold line. The plugin writes that line when a helper agent chooses Pause or Archive; the same line pasted or printed into the conversation has the same effect, and the plugin cannot tell the two apart'
 
-// v1.17 (Astra, Sol), v1.21: what happened to a message that was turned away. It is not sent to
+// What happened to a message that was turned away. It is not sent to
 // the agent and not queued; the person is told so in plain words, by both gates in the same words.
-// Second pass (item 1): Claude Code puts a dropped message back in the message box, and a command
+// Claude Code puts a dropped message back in the message box, and a command
 // typed after it is not by itself. Said where the person reads when stuck.
 const NOT_KEPT = `Your message was not sent to the agent and is not queued. If it is back in the message box, clear the box first (for example with Ctrl+U), then type /${CMD_RELEASE} by itself. Send your message again after the release if you still want it.`
 // What the person can do about a hold. It never names a command that does not exist.
 const DELIVERY_NOT_KEPT = 'This delivery was not sent to the agent and is not queued. It has to be sent again after the release if it is still wanted.'
-// v1.21 second pass (Neon): where a release is not the way back to work (the check fails, there is
+// Where a release is not the way back to work (the check fails, there is
 // no release command, the launch is not ready), "after the release" is not said.
 const NOT_KEPT_LATER = 'Your message was not sent to the agent and is not queued. If it is back in the message box, clear the box before you type anything else. Send it again once this session takes work again, if you still want it.'
 const DELIVERY_NOT_KEPT_LATER = 'This delivery was not sent to the agent and is not queued. It has to be sent again once this session takes work again, if it is still wanted.'
 const releaseHelps = (s: SessionState) => !s.unready && hasRelease && !noProof() && !isCheckBad(s)
 const notKept = (s: SessionState) => (releaseHelps(s) ? NOT_KEPT : NOT_KEPT_LATER)
 const deliveryNotKept = (s: SessionState) => (releaseHelps(s) ? DELIVERY_NOT_KEPT : DELIVERY_NOT_KEPT_LATER)
-// v1.21 second pass (Neon M7): a command is named to the person only where it works in this launch:
+// A command is named to the person only where it works in this launch:
 // made, and with the second gate able to prove this launch (else it turns every prompt away).
-// Fourth pass (item 3): while no Python passed in this load, the plugin starts none, and /fm-status is
+// While no Python passed in this load, the plugin starts none, and /fm-status is
 // answered by this module alone (Claude Code 2.1.336 starts no command hook for it: kit G38).
-// Fifth pass (B2): the same holds while a Python passed and the proof of the launch fails: the typed
+// The same holds while a Python passed and the proof of the launch fails: the typed
 // command is answered by this module's command handler, which needs no proof, and Claude Code starts no
 // command hook for it (G38 shows the hook is not started for /fm-status whatever the Python setting is,
 // so the route does not depend on it). So /fm-status is named wherever it was made.
 const canStatus = () => hasStatus
-// v1.21 second pass (item 7): the state's own name FAULT stays in the record and in "details"; to
+// The state's own name FAULT stays in the record and in "details"; to
 // the person it is "needs attention".
 const isState = (st: string) => (st === 'FAULT' ? 'needs attention' : `is ${st}`)
 const isStillState = (st: string) => (st === 'FAULT' ? 'still needs attention' : `is still ${st}`)
 const isNowState = (st: string) => (st === 'FAULT' ? 'now needs attention' : `is now ${st}`)
 
-// v1.21 (Sol, Astra, Gemini): the way out, decided in one place for every message, the move's
+// The way out, decided in one place for every message, the move's
 // own receipt included. While this Claude Code fails the plugin's check in this conversation,
 // /fm-release changes nothing, so it is not named. A saved FAULT whose text tells of that check
 // counts only while this run has not checked the conversation since: once the check has passed
@@ -2364,7 +2417,7 @@ const isNowState = (st: string) => (st === 'FAULT' ? 'now needs attention' : `is
 function isCheckBad(s: SessionState): boolean {
   return checkFailed.has(s.session) || (!keptBy.has(s.session) && (s.fault ?? '').includes(CHECK_FAILS))
 }
-// Second pass (item 9): a held session whose launch has no usable Python cannot be released (the
+// A held session whose launch has no usable Python cannot be released (the
 // second gate turns the command away), so it is not told to type /fm-release. It is told it is still
 // held, and the Python step. The helper says the same words (fm.py held_setup).
 const heldSetup = (state: string, setup: string, copy = '') =>
@@ -2376,19 +2429,19 @@ function wayOut(s: SessionState): string {
   if (isCheckBad(s)) return CHECK_HOW
   return s.state === 'ARCHIVED' ? GO_ON_ARCHIVED : GO_ON
 }
-// Fourth pass (item 3): the copy sentence of an archived session, as every answer that names the
+// The copy sentence of an archived session, as every answer that names the
 // hold says it (the refusal, the release that cannot end it).
-// Ninth pass (A8): "no Python" here is the very condition the mark carries to the helper as its
+// "no Python" here is the very condition the mark carries to the helper as its
 // set-up field (noProof), so the two parts cannot say this sentence differently.
 function copyOf(s: SessionState): string {
   const known = copyKnown.get(s.session)
   return s.state === 'ARCHIVED' ? ` ${copyWords(copyKind(known, archiveId(s)), known, canStatus(), Boolean(noProof()))}` : ''
 }
 
-// v1.21: what is known of an archived session's copy, in a few words, for the refusal. The same
+// What is known of an archived session's copy, in a few words, for the refusal. The same
 // seven kinds, from the same file, by the same rule, in the second gate (fm.py, copy_kind).
 //   failed      the last re-read of the checked copy (made when the original was gone) found it
-//               not whole (v1.21 second pass)
+//               not whole
 //   saved       nothing owed, nothing stale, and a checked copy on file that holds the Archive now
 //               in force (or, for an Archive this session did not make, a checked copy kept for
 //               the session that made it)
@@ -2403,18 +2456,18 @@ const PATH_UNKNOWN = 'the conversation file path is not known to the plugin in t
 const NOT_WRITTEN = 'Claude Code has not written the conversation file yet'
 const NO_RECEIPT_YET = "the conversation file does not hold this Archive's call and its receipt yet"
 const PENDING = [NOT_MADE_YET, NOT_WRITTEN, NO_RECEIPT_YET]
-// v1.22 second pass (item 2): a copy owed only because Claude Code has not finished writing the
+// A copy owed only because Claude Code has not finished writing the
 // conversation is being made, whichever try (at the move, after the turn, at a status) said so last,
 // for PENDING_FOR_MS after the move; after that, or for any other reason, it is said as not saved.
 // v1.21 called it pending only while the last try was the one at the move. The same rule in fm.py.
 const PENDING_FOR_MS = 10 * 60 * 1000
-// v1.22 fourth pass (item 4): judged at the time of reading (the module's last reading of its state:
+// Judged at the time of reading (the module's last reading of its state:
 // every guard and both commands read it first), never from the stored last try alone. A last try
 // before the move, one later than the time of reading, or a time that cannot be read is not waiting.
 // The one time format both guards accept: the plugin's own stamp, 2026-12-04T15:57:18.216Z (fm.py _when).
 let clockSeen = 0
 export function stampMs(text: unknown): number | undefined {
-  // Fifth pass (B7): exactly the form iso() writes (ASCII digits, three after the point, a year from
+  // Exactly the form iso() writes (ASCII digits, three after the point, a year from
   // 1970), as fm.py's _when reads it, so a damaged stamp is judged alike in both parts.
   const m = typeof text === 'string' ? /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z$/.exec(text) : null
   if (!m || Number(m[1]) < 1970) return undefined
@@ -2430,7 +2483,7 @@ export function isWaiting(st: CopyStatus, now = clockSeen): boolean {
   const firsts = st.owed.map(o => stampMs(o.since))
   if (tried === undefined || firsts.some(x => x === undefined) || !Number.isFinite(now) || now <= 0) return false
   const first = Math.min(...(firsts as number[]))
-  if (tried < first || tried > now || (firsts as number[]).some(x => x > now)) return false // fifth pass (B7): every debt, not only the first
+  if (tried < first || tried > now || (firsts as number[]).some(x => x > now)) return false // Every debt, not only the first
   return now - first < PENDING_FOR_MS
 }
 // The re-read result of the checked copy on file, if it was made for that very copy.
@@ -2438,7 +2491,7 @@ const readableOf = (st: CopyStatus) => (st.good && st.copyReadable && st.copyRea
 // `inForce`: the Archive the session is held by now (its call's id), when known; '' for a session
 // held ARCHIVED whose state names no usable Archive call (no hold, an empty id, or a hold that is not
 // an Archive). Such a session stays held; its copy is never said as "saved and checked", since
-// nothing shows that this Archive is in it: 'unverified' (ninth pass, A2; the same in fm.py).
+// nothing shows that this Archive is in it: 'unverified' (the same in fm.py).
 function copyKind(st: CopyStatus | 'none' | 'unreadable' | undefined, inForce?: string): CopyKind {
   if (st === undefined || st === 'none') return 'none'
   if (st === 'unreadable') return 'unreadable'
@@ -2451,7 +2504,7 @@ function copyKind(st: CopyStatus | 'none' | 'unreadable' | undefined, inForce?: 
   return 'owed'
 }
 // The few words for the refusal. `canStatus`: /fm-status works in this launch (it is named only then).
-// Fifth pass (B1): no Python passed in this start: a copy that was saved and checked is said as that,
+// No Python passed in this start: a copy that was saved and checked is said as that,
 // with when and where, not as kept or failed because it cannot be checked now (the same in fm.py).
 const NO_PY_CHECK = "It can be checked again once the plugin's Python is put right."
 function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | undefined, canStatus: boolean, noPython = false): string {
@@ -2461,7 +2514,7 @@ function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | unde
   const r = typeof st === 'object' ? readableOf(st) : undefined
   switch (kind) {
     case 'saved':
-      // Ninth pass (A13): with its folder, as the notice after the turn says it.
+      // With its folder, as the notice after the turn says it.
       return `Its Archive copy is saved and checked${typeof st === 'object' && st.good ? `, in ${shownPlace(st.good.dest)}` : ''}.`
     case 'kept':
       return `Its Archive copy is kept and was checked, but is not known to match the conversation now${why}.`
@@ -2481,17 +2534,17 @@ function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | unde
 }
 const copyKnown = new Map<string, CopyStatus | 'none' | 'unreadable'>() // per session: the copy status as this process last read or wrote it
 
-const NOT_READY = 'Five Moves: the plugin could not finish starting, so Pause and Archive are not available to the agent, and ordinary work is refused until they are. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin.'
+const NOT_READY = 'Five Moves: the plugin could not finish starting, so Pause and Archive are not available to the agent, and ordinary work is refused until they are. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).'
 const TOOL_NAMES: Record<string, string> = { [TOOL_PAUSE]: 'Pause', [TOOL_ARCHIVE]: 'Archive' }
 
 // Why an active session refuses ordinary work: the moves could not be made, or this Claude
 // Code's own tool settings leave one out. The second is the person's setting to change.
 function notReady(): string {
   if (!(hasPause && hasArchive) || !leftOut || !leftOut.length) return NOT_READY
-  if (!leftOut.every(name => name in TOOL_NAMES)) return `Five Moves: the plugin could not read which tools the agent is offered (${leftOut.join(', ')}), so it cannot tell whether Pause and Archive are among them, and ordinary work is refused. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin.`
+  if (!leftOut.every(name => name in TOOL_NAMES)) return `Five Moves: the plugin could not read which tools the agent is offered (${leftOut.join(', ')}), so it cannot tell whether Pause and Archive are among them, and ordinary work is refused. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
   return (
     `Five Moves: this Claude Code's tool settings leave out ${leftOut.map(name => TOOL_NAMES[name]).join(' and ')} (${leftOut.join(', ')}), for example a --disallowedTools flag or a deny rule in the permission settings. ` +
-    'A session that can work must be able to pause and to archive, so ordinary work is refused until both tools are allowed again. To work without Five Moves, start Claude Code without the plugin. To leave: /exit.'
+    'A session that can work must be able to pause and to archive, so ordinary work is refused until both tools are allowed again. To work without Five Moves, start Claude Code without the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai). To leave: /exit.'
   )
 }
 
@@ -2500,6 +2553,21 @@ function notReady(): string {
 const elsewhereNote = (s: SessionState) =>
   s.hold?.releasedIn ? ` (This hold was released in another session, ${s.hold.releasedIn}. The plugin could not tell that this session was copied from that one after the release, so the hold stands here until it is released here.)` : ''
 
+// The copy sentence of an archived session, left out of the short screens when it would only say "saved and
+// checked" (/fm-status says where); said when the copy is anything else.
+function unsavedCopy(s: SessionState): string {
+  const known = copyKnown.get(s.session)
+  return s.state === 'ARCHIVED' && copyKind(known, archiveId(s)) === 'saved' && !noProof() ? '' : copyOf(s)
+}
+// A message sent while the agent's own Pause or Archive holds the session, where the release is the way on: one
+// short screen that keeps "clear the box". Everything else (a hold line, Python trouble, a failed check, no
+// release command) keeps the whole refusal and what became of the message.
+function shortDrop(s: SessionState): string | undefined {
+  if (s.unready || noProof() || !releaseHelps(s) || s.hold?.foundAs === 'line' || s.hold?.releasedIn) return undefined
+  if (s.state === 'PAUSED') return `Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type /${CMD_RELEASE}.`
+  if (s.state === 'ARCHIVED') return oneLine(`Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type /${CMD_RELEASE} to reopen this session, or start a new one.${unsavedCopy(s)}`)
+  return undefined
+}
 function refusal(s: SessionState): string {
   if (s.unready) return s.unready
   const setup = noProof()
@@ -2507,23 +2575,23 @@ function refusal(s: SessionState): string {
   if (setup && (s.state === 'PAUSED' || s.state === 'ARCHIVED')) return heldSetup(s.state, setup, copy)
   const way = wayOut(s)
   if ((s.state === 'ARCHIVED' || s.state === 'PAUSED') && s.hold?.foundAs === 'line') return `Five Moves: this session is held (${s.state}) ${BY_LINE}. It takes no prompts or tool calls.${copy}\n${afterCmd(way, elsewhereNote(s))}`
-  if (s.state === 'ARCHIVED') return `Five Moves: this session was archived by the agent, so it takes no prompts or tool calls.${copy}\n${afterCmd(way, elsewhereNote(s))}`
-  if (s.state === 'PAUSED') return `Five Moves: this session was paused by the agent, so it takes no prompts or tool calls.\n${afterCmd(way, elsewhereNote(s))}`
-  // v1.21 (Kimi): FAULT is shown to the person as "needs attention"; the state keeps its name.
+  if (s.state === 'ARCHIVED') return `Five Moves: archived; this session takes no more work.${unsavedCopy(s)}\n${afterCmd(way, elsewhereNote(s))}`
+  if (s.state === 'PAUSED') return `Five Moves: paused; this session takes no more work.\n${afterCmd(way, elsewhereNote(s))}`
+  // FAULT is shown to the person as "needs attention"; the state keeps its name.
   return `Five Moves: this session needs attention: its state is missing, damaged or uncertain (${s.fault ?? 'unknown'}), so it takes no prompts or tool calls.\n${way}`
 }
 
-// Fifth pass (A3): the final answers that can end in a printed command, each built in one place, so
+// The final answers that can end in a printed command, each built in one place, so
 // that the test below builds exactly what the guards answer.
-const promptDrop = (s: SessionState) => oneLine(`${refusal(s)}\n${notKept(s)}`) // seventh pass: shown on one line
+const promptDrop = (s: SessionState) => shortDrop(s) ?? oneLine(`${refusal(s)}\n${notKept(s)}`) // Shown on one line
 const deliveryDrop = (s: SessionState) => oneLine(`${refusal(s)}\n${deliveryNotKept(s)}`)
 const moveUnchanged = (s: SessionState, move: string) => afterCmd(refusal(s), ` ${move === 'pause' ? 'Pause' : 'Archive'} changed nothing. ${NO_CHANGE}`)
-const moveLineEnd = (s: SessionState, more: string) => `${afterCmd(wayOut(s), more)}\n${STILL_RUNNING}`
+const moveLineEnd = (s: SessionState, more: string) => `${afterCmd(wayOut(s), more)}\n${STILL_RUNNING_SHORT}`
 const moveFailedEnd = (s: SessionState) => afterCmd(wayOut(s), canStatus() ? ` /${CMD_STATUS} shows more.` : '')
 const releaseRefused = (s: SessionState, setup: string) => (s.state === 'PAUSED' || s.state === 'ARCHIVED' ? heldSetup(s.state, setup, copyOf(s)) : `nothing was released. ${refusal(s)}`)
 // Every such answer, for each state, with a Python step that ends in the printed command (an install
 // from a marketplace, a known replacement): the test checks that the command's line holds it alone.
-// (seventh pass: `oneLine` marks the answers shown where line breaks are not kept, as they are shown there)
+// (`oneLine` marks the answers shown where line breaks are not kept, as they are shown there)
 export function answersForTest(root: string, win: boolean, canShow = true): Array<{ kind: string; text: string; oneLine?: boolean }> {
   const kept = { pluginRoot, hasRelease, hasStatus, pythonIssue, runPython }
   pluginRoot = root
@@ -2533,7 +2601,7 @@ export function answersForTest(root: string, win: boolean, canShow = true): Arra
     setValueFails('/opt/gone/python3', { kind: 'missing', why: 'no such file' }, win ? 'C:\\Python312\\python.exe' : '/usr/bin/python3', win),
     setValueFails('/opt/gone/python3', { kind: 'old', why: 'old', version: '3.9.1' }, win ? 'C:\\Program Files\\Python312\\python.exe' : "/opt/my python/bin/python3", win),
     saveFailed(win ? 'C:\\Python312\\python.exe' : '/usr/bin/python3', 'refused', true, root, win),
-    setValueFails('/opt/gone/python3', { kind: 'missing', why: 'no such file' }, win ? 'C:\\O\'Brien\\python.exe' : "/opt/o'brien/python3", win), // seventh pass: the longer way (--values-stdin)
+    setValueFails('/opt/gone/python3', { kind: 'missing', why: 'no such file' }, win ? 'C:\\O\'Brien\\python.exe' : "/opt/o'brien/python3", win), // The longer way (--values-stdin)
   ]
   const out: Array<{ kind: string; text: string; oneLine?: boolean }> = []
   for (const [i, step] of steps.entries()) {
@@ -2555,7 +2623,7 @@ export function answersForTest(root: string, win: boolean, canShow = true): Arra
 }
 // The way out as the agent's receipt says it (the person's words are wayOut's).
 function agentWay(s: SessionState): string {
-  // Fifth pass (B2): by the same decision as wayOut: no /fm-release where it would refuse.
+  // By the same decision as wayOut: no /fm-release where it would refuse.
   if (noProof()) return `The person cannot end it with /${CMD_RELEASE} until the plugin's Python is put right; ${canStatus() ? `/${CMD_STATUS} shows them the step` : 'the plugin has told them the step'}.`
   if (!hasRelease) return NO_COMMANDS
   if (isCheckBad(s)) return CHECK_HOW
@@ -2564,7 +2632,7 @@ function agentWay(s: SessionState): string {
     : `It ends when the person types /${CMD_RELEASE} by itself in the message box.`
 }
 
-// v1.21 (all eight reviewers; DeepSeek: "a hold nobody notices looks like a hang"): one line that
+// One line that
 // stays on screen, under the prompt, while the session is held or needs attention, and nothing
 // while it is active. Set from what every guard reads (load), so it comes when a hold lands or a
 // held session is opened, and goes at a release, here or in another window once this one reads
@@ -2574,7 +2642,7 @@ function holdStatus(s: SessionState): string | undefined {
   if (s.state === 'ACTIVE' && !s.unready) return undefined
   const why = canStatus() ? `/${CMD_STATUS} says why; ` : ''
   if (s.unready) return `Five Moves: needs attention. ${why}/exit to leave`
-  // v1.21 second pass (Astra): a hold line is a source the plugin found, not an author it knows.
+  // A hold line is a source the plugin found, not an author it knows.
   const what = s.state === 'FAULT' ? 'needs attention' : s.hold?.foundAs === 'line' ? `${s.state}. A hold line was found in this conversation` : `${s.state} by ${s.hold?.agentId ? 'a helper agent' : 'the agent'}`
   if (!releaseHelps(s)) return `Five Moves: ${what}. ${why}/exit to leave`
   if (s.state === 'PAUSED') return `Five Moves: ${what}. /${CMD_RELEASE} to go on`
@@ -2583,7 +2651,7 @@ function holdStatus(s: SessionState): string | undefined {
 }
 // The Archive the session is held by now, by its call's id, when the state names one.
 const archiveId = (s: SessionState) => (s.state !== 'ARCHIVED' ? undefined : s.hold?.move === 'archive' && s.hold.toolUseId ? s.hold.toolUseId : '')
-// The hold this launch has shown to the person, kept in its mark (item 15). Fourth pass (item 8): by
+// The hold this launch has shown to the person, kept in its mark. By
 // the very words of its refusal as they stand (the Archive copy's result, a FAULT's reason, the check,
 // the commands, the Python step all in them), so a start line that is new in any of those is said.
 const holdSig = (s: SessionState) => textSig(`hold ${refusal(s)}`)
@@ -2598,19 +2666,19 @@ function showHold($: Engine, s: SessionState): void {
       return
     }
   }
-  // Fourth pass (item 8): counted as shown only once the line is on screen. Third pass: the load that
+  // Counted as shown only once the line is on screen. The load that
   // only saved the Python setting says nothing at the start, so it notes nothing that the load after
-  // it would take as already said. Fifth pass (B3): the short line has a sign of its own; it does not
+  // it would take as already said. The short line has a sign of its own; it does not
   // stand for the full message, which counts as said only where it was shown (shownFull).
   if (text !== undefined && s.state !== 'ACTIVE' && !pythonHandedOver) saidSigs.add(textSig(`line ${text}`))
 }
-// Fifth pass (B3): the full refusal was put before the person (a dropped prompt's message, the stop
+// The full refusal was put before the person (a dropped prompt's message, the stop
 // at the end of the agent's batch): a later load leaves out these very words.
 function shownFull(s: SessionState): void {
   if (s.state !== 'ACTIVE' && !pythonHandedOver) saidSigs.add(holdSig(s))
 }
 
-// Tenth pass (R): /fm-report, a block a person can paste into a bug report. Built from a fixed list of
+// /fm-report, a block a person can paste into a bug report. Built from a fixed list of
 // facts, each written here by the plugin's own words: kinds from fixed lists, versions, counts, times.
 // No path, no file or folder name, no id, no note of the agent's, no word of the conversation, and no
 // error text as it came. Then the block checks itself: a line that holds one of this session's private
@@ -2662,16 +2730,18 @@ const minute = (at: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? `${at.sl
 // The private values the block must not hold: shorter than 3 characters they match as a whole word only.
 function holds(line: string, value: string): boolean {
   if (!value) return false
-  // Fourteenth pass: a place is found in either spelling (either kind of slash), as it may be said either way.
+  // A place is found in either spelling (either kind of slash), as it may be said either way.
   const slashes = (x: string) => x.replace(/\\/g, '/').toLowerCase()
-  if (value.length >= 3) return line.includes(value) || line.toLowerCase().includes(value.toLowerCase()) || slashes(line).includes(slashes(value))
-  return new RegExp(`(^|[^A-Za-z0-9])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9]|$)`, 'i').test(line)
+  // A value of letters and digits alone (a user name, a number) is looked for as a whole word: a user named "tim"
+  // must not take away a fixed line because it says "time". Anything else (a place, an id) anywhere in the line.
+  if (value.length >= 3 && !/^[\p{L}\p{N}]+$/u.test(value)) return line.includes(value) || line.toLowerCase().includes(value.toLowerCase()) || slashes(line).includes(slashes(value))
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(line)
 }
 export function reportBlock(f: ReportFacts, privates: string[]): { text: string; withheld: number } {
   const lines: string[] = [
     `Five Moves report (format ${REPORT_FORMAT}), made by the plugin itself at ${minute(f.madeAt)}.`,
     'It holds no word of the conversation, no note of the agent\'s, no path or file name, and no id.',
-    `Five Moves ${f.plugin}. Claude Code ${f.claude}${f.claudeBase === TESTED_ON ? ' (the version the plugin was tested on)' : ` (the plugin was tested on ${TESTED_ON})`}. System: ${f.system}.`,
+    `Five Moves ${f.plugin}. Claude Code ${f.claude}${TESTED.includes(f.claudeBase) ? ' (a version the plugin was tested on)' : ` (the plugin was tested on ${TESTED_WORDS})`}. System: ${f.system}.`,
     `Loaded from: ${f.loadedFrom}.`,
     `State: ${f.state}${f.heldSince ? `, ${since(f.heldSince, f.madeAt)}${f.heldFound ? ' since it was found' : ''}` : ''}${f.by ? `, by ${f.by}` : ''}.${f.state !== 'PAUSED' && f.state !== 'ARCHIVED' ? '' : f.holdSaved ? ' Saved to disk.' : ' NOT saved to disk (in force in the running program only).'}`,
     ...(f.state === 'PAUSED' || f.state === 'ARCHIVED' ? [`The agent's note: ${f.hasNote ? 'given (not shown here)' : 'none'}.`] : []),
@@ -2689,7 +2759,7 @@ export function reportBlock(f: ReportFacts, privates: string[]): { text: string;
   const keep = privates.filter(p => typeof p === 'string' && p.trim() !== '').map(p => p.trim())
   const shown = lines.filter(l => !keep.some(p => holds(l, p)))
   const withheld = lines.length - shown.length
-  const total = shown.length + 2 // eleventh pass (A2): the block's whole count, these two lines included
+  const total = shown.length + 2 // The block's whole count, these two lines included
   shown.push(`Lines withheld by the report's own check: ${withheld}.`, `End of the Five Moves report (${total} lines).`)
   return { text: shown.join('\n'), withheld }
 }
@@ -2719,6 +2789,7 @@ export function setupKind(words: string | undefined): string | undefined {
     [/lies inside the folder this session is open in/, "the set Python lies inside the session's folder"],
     [/older than 3\.10/, 'the set Python is older than 3.10'],
     [/a starter or a wrapper/, 'the set Python is a starter or a wrapper'],
+    [/is Apple's stand-in for the developer tools' Python/, "the set Python is Apple's stand-in"],
     [/fails the helper's self-check/, "the set Python fails the helper's self-check"],
     [/could not finish checking the Python in its settings/, 'the check of the set Python ran out of time'],
     [/cannot start the Python in its settings/, 'the set Python does not start'],
@@ -2759,7 +2830,7 @@ const COPY_WORDS: Record<CopyKind, string> = {
 const eventsSeen = new Map<string, string[]>()
 const eventsCount = new Map<string, number>()
 
-// Tenth pass (P): the reading page, "Read the conversation.html", in a finished copy's folder. The helper
+// The reading page, "Read the conversation.html", in a finished copy's folder. The helper
 // makes it from the checked copy, in an operation of its own (op "page"), never in the move's own step
 // nor at close. Its state is its own sentence; it never changes the copy's kind or the hold.
 const PAGE_FILE = 'Read the conversation.html'
@@ -2773,81 +2844,78 @@ const PAGE_WHY: Record<string, string> = {
   write: "the page, or the plugin's own note of it, could not be written",
   time: 'it did not finish within its time',
   place: "the copy's folder is not one of this plugin's finished copies",
+  check: 'the saved copy no longer matches its check, so no page is made from it',
 }
 type PageState = { state: string; why?: string; at?: string }
-const pageMaking = new Set<string>()
+// The Archive a copy's reading page opens on: the one the copy was made for (kept with it), else the first the copy
+// holds, which is the one asked for first (the holds come back in the order they were asked for), else a
+// borrowed one. Never simply the last: after a second Archive that is the first Archive's.
+const causeOf = (good: GoodCopy | undefined, elsewhere?: Elsewhere[]): string | undefined =>
+  good && isStr(good.cause) && good.holds.includes(good.cause) ? good.cause : good?.holds[0] ?? elsewhere?.[0]?.archive
+// A page already being made in this program is waited for, not passed over: /fm-status typed right after the
+// Archive's notice then says the page as it ends, not "being made".
+const pageMaking = new Map<string, Promise<void>>()
 async function makePage($: Engine, session: string, good: GoodCopy | undefined, when: 'status' | 'later', archive?: string): Promise<void> {
-  if (!good || !runPython || pageMaking.has(good.dest)) return
-  pageMaking.add(good.dest)
-  try {
-    const inForce = archive && good.holds.includes(archive) ? archive : good.holds[good.holds.length - 1]
-    await helper($, 'page', { root: await configDir($), session, dest: good.dest, archive: inForce ?? '', digest: good.digest, checkedAt: good.checkedAt, version: await pluginVersion($).catch(() => ''), when }, PAGE_MS)
-  } catch {
-    // said by the page's own sentence (it stays "being made", then "did not finish within its time")
-  } finally {
-    pageMaking.delete(good.dest)
+  if (!good || !runPython) return
+  const already = pageMaking.get(good.dest)
+  if (already) {
+    // /fm-status's own call ("status": a missing or failed page is made again) still runs once the other ends.
+    await already
+    if (when !== 'status' || pageMaking.has(good.dest)) return pageMaking.get(good.dest)
   }
+  const made = (async () => {
+    try {
+      const inForce = archive && good.holds.includes(archive) ? archive : causeOf(good) ?? archive
+      await helper($, 'page', { root: await configDir($), session, dest: good.dest, archive: inForce ?? '', digest: good.digest, checkedAt: good.checkedAt, version: await pluginVersion($).catch(() => ''), when }, PAGE_MS)
+    } catch {
+      // said by the page's own sentence (it stays "being made", then "did not finish within its time")
+    } finally {
+      pageMaking.delete(good.dest)
+    }
+  })()
+  pageMaking.set(good.dest, made)
+  return made
 }
+const pageKey = (dest: string) => dest.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? ''
 async function pageOf($: Engine, session: string, dest: string): Promise<PageState | undefined> {
   try {
     const j: unknown = JSON.parse(await $.fs.read(`${await dir($)}/pages/${session}.json`))
     if (!isObj(j) || j.session !== session || !isObj(j.pages)) return undefined
-    const e = (j.pages as Record<string, unknown>)[dest]
+    // Keyed by the copy folder's own name (as the helper writes it), whatever the spelling of the config folder;
+    // a record written before under the full path is still found by the name it ends in.
+    const pages = j.pages as Record<string, unknown>
+    const key = pageKey(dest)
+    const e = isObj(pages[key]) ? pages[key] : Object.entries(pages).find(([k, v]) => isObj(v) && pageKey(k) === key)?.[1]
     return isObj(e) && isStr(e.state) ? { state: e.state, why: isStr(e.why) ? e.why : undefined, at: isStr(e.at) ? e.at : undefined } : undefined
   } catch {
     return undefined
   }
 }
-// Sixteenth pass (A1): the line a person pastes into another terminal window to open a page in the browser. The
-// plugin starts nothing: it only says the line. The opener is the helper's word (explorer on Windows, open on a
-// Mac, xdg-open on Linux, "" where Linux has none); undefined: not known in this launch, and nothing is said.
-// Unix shells (bash, zsh, fish): the place in single quotes, a ' in it as '\''; a place under the home folder
-// as ~/ and the rest, so that the line stays short. Windows: explorer "…", which PowerShell and Command Prompt
-// read alike; where the place holds $ or ` (PowerShell would change them), % (Command Prompt would) or a comma
-// (explorer would split there), one line for each of the two windows instead.
-let pageOpener: string | undefined
-export function openLines(page: string, opener: string | undefined, home?: string): string[] {
-  if (opener === undefined) return []
-  if (opener === '') return [`There is no program on this computer to open a page in a browser (no xdg-open). The page is ${shownPlace(page)}; to read it, copy the whole five-moves folder to a computer with a browser and open it there.`]
-  if (opener === 'explorer') {
-    const p = page.replace(/\//g, '\\')
-    if (/[$`%,]/.test(p))
-      return [
-        'To read it in your browser, paste one of these two lines into another window and press Enter. In PowerShell:',
-        `Invoke-Item -LiteralPath '${p.replace(/'/g, "''")}'`,
-        'In Command Prompt:',
-        `start "" "${p}"`,
-      ]
-    return ['To read it in your browser, paste this line into another PowerShell or Command Prompt window and press Enter:', `explorer "${p}"`]
-  }
-  const quote = (x: string) => `'${x.replace(/'/g, "'\\''")}'`
-  const h = home && home !== '/' ? home.replace(/\/+$/, '') : ''
-  const rest = h && page.startsWith(`${h}/`) ? page.slice(h.length + 1) : undefined
-  const where = rest === undefined ? quote(page) : /^[A-Za-z0-9._\/-]+$/.test(rest) ? `~/${rest}` : `~/${quote(rest)}`
-  return ['To read it in your browser, paste this line into another terminal window and press Enter:', `${opener} ${where}`]
-}
-// Sixteenth pass (A1): the list of every saved conversation (the helper's saved-conversations.html, made again
-// from what is on disk), and the one short line that opens it. Said in /fm-status in any state, once there is a
-// conversation to list. Its own failure changes nothing else: the copy's place stays named as before.
-const LONG_LINE = 72 // characters; Claude Code breaks a longer line into rows of its own in an 80-column window
-async function savedList($: Engine): Promise<string[]> {
+// The list of every saved conversation (the helper's saved-conversations.html, made again from what is on disk),
+// said in /fm-status in any state once there is a conversation to list; /fm-open opens it. Its own failure
+// changes nothing else: the copy's place stays named as before.
+const LIST_FILE = 'saved-conversations.html'
+// Time limits that add up: the helper waits at most 2 seconds for the list's lock, then scans (about 3 seconds for
+// hundreds of copies), and gives the opener 2 seconds to say it failed. /fm-open first waits up to 3 seconds for a
+// reading page still being made in this window.
+const LIST_MS = 8000
+const OPEN_MS = 15000
+const PAGE_WAIT_MS = 3000
+const listPlace = (folder: string) => `the file ${LIST_FILE} in ${shownPlace(folder)}, with the archives folder beside it`
+async function savedList($: Engine, details: boolean): Promise<string[]> {
   if (!runPython) return []
   let r: { ok?: boolean; path?: string; count?: number; why?: string }
   try {
-    r = await helper($, 'index', { root: await configDir($) }, 5000)
+    r = await helper($, 'index', { root: await configDir($) }, LIST_MS)
   } catch (err) {
     return [`Saved conversations: the page that lists them could NOT be made (${short(err)}). Each copy's reading page is in its own folder.`]
   }
   if (!r.ok || typeof r.path !== 'string') return [`Saved conversations: the page that lists them could NOT be made (${r.why ?? 'unknown'}). Each copy's reading page is in its own folder.`]
   if (!r.count) return []
-  const win = isWin === true
-  const home = win ? undefined : await $.env.get('HOME').catch(() => undefined)
-  const open = openLines(r.path, pageOpener, home)
-  const longest = Math.max(0, ...open.slice(1).map(x => x.length))
+  const n = r.count === 1 ? 'one' : String(r.count)
   return [
-    `Saved conversations: ${r.count === 1 ? 'one' : r.count} on this computer, listed on one page, newest first.`,
-    ...open,
-    ...(longest > LONG_LINE ? ['That line is long: if it comes out in pieces when you copy it, put it back together on one line before you press Enter.'] : []),
+    `Saved conversations: ${n} on this computer.${hasOpen ? ` Type /${CMD_OPEN} to see them in your browser.` : ''}`,
+    ...(details ? [`The list of saved conversations is ${listPlace(await dir($))}.`] : []),
   ]
 }
 function pageLine(p: PageState | undefined, dest: string, now: number): string {
@@ -2858,7 +2926,7 @@ function pageLine(p: PageState | undefined, dest: string, now: number): string {
   if (p.state === 'missing')
     return runPython
       ? 'Reading page: it was made, and is no longer there; /fm-status makes it again.'
-      : "Reading page: it was made, and is no longer there; it is made again once the plugin's Python is put right." // eleventh pass (A6)
+      : "Reading page: it was made, and is no longer there; it is made again once the plugin's Python is put right."
   if (p.state === 'making') {
     const t = stampMs(p.at)
     if (t === undefined || now - t > 120000) return `Reading page: could NOT be made (${PAGE_WHY.time}); the saved copy is there to open.`
@@ -2872,9 +2940,9 @@ function pageLine(p: PageState | undefined, dest: string, now: number): string {
 // held session with no release.
 async function registerCommands($: Engine): Promise<void> {
   commandsTried = await $.clock.now().catch(() => 0)
-  // v1.21 second pass (Astra, Neon): each command is tried by itself, so that a release command
+  // Each command is tried by itself, so that a release command
   // that cannot be made does not keep the status command from being made.
-  // Neither is "immediate" any more (item 11). Kit T23, on Claude Code 2.1.336: typed while a turn
+  // Neither is "immediate" any more. Kit T23, on Claude Code 2.1.336: typed while a turn
   // was running, an immediate /fm-status details waited for the turn's end all the same, and its
   // whole text (paths, the session id, the Python setting) then went into the next request to the
   // model, isTextDisplayOnly notwithstanding. Without "immediate" the command waits its turn as a
@@ -2897,6 +2965,14 @@ async function registerCommands($: Engine): Promise<void> {
       failed = true
     }
   }
+  if (!hasOpen) {
+    try {
+      await $.command.register({ name: CMD_OPEN, description: 'Five Moves: open the list of saved conversations in your browser. Works only typed by itself at the terminal.' })
+      hasOpen = true
+    } catch {
+      failed = true
+    }
+  }
   if (!hasStatus) {
     try {
       await $.command.register({ name: CMD_STATUS, argumentHint: '[details]', description: "Five Moves: show this session's state and its Archive copy. /fm-status details adds the technical part." })
@@ -2913,7 +2989,7 @@ async function registerCommands($: Engine): Promise<void> {
 // do not, an active session refuses ordinary work (see load).
 async function registerTools($: Engine): Promise<void> {
   toolsTried = await $.clock.now().catch(() => 0)
-  // v1.21 (DeepSeek): the note asks for one line if the agent can give it. Still optional: no
+  // The note asks for one line if the agent can give it. Still optional: no
   // reason is required for a move.
   const note = { type: 'object', properties: { note: { type: 'string', description: 'Optional. One line, if you can: where you are and what you would do next. Shown to the person and kept on the record. No reason is required.' } } }
   try {
@@ -2973,12 +3049,12 @@ async function noteHelperHold($: Engine, agentId: string, move: Move, toolUseId:
   let inSideFile = false
   let why: string | undefined
   const text = helperLine(move, toolUseId, at)
-  // v1.15: the named row first (stored at once where Claude Code has named rows), then the
+  // The named row first (stored at once where Claude Code has named rows), then the
   // line for the agent. "In the conversation" is either: where there are named rows the line
   // may still wait for a request, and where there are none the line is stored at once.
   const isNamed = await markHold($, { move, toolUseId, at, madeBy: agentId })
   if (isNamed) inConversation = true
-  // v1.17 (Sol): the line alone counts as "in the conversation" only on a Claude Code without
+  // The line alone counts as "in the conversation" only on a Claude Code without
   // named rows, where a line is all there is. Where named rows exist, an accepted line is only
   // handed over: it waits for the next request to the model and can be lost before then.
   let isLine = false
@@ -3046,7 +3122,7 @@ async function retryHelperRow($: Engine, s: SessionState): Promise<void> {
   await record($, 'helper-line-written', s.session, { toolUseId: h.toolUseId, when: 'a later try' })
 }
 
-// v1.17 (Sol): every part the copy code reads is looked at here. v1.16 took a list for a list
+// Every part the copy code reads is looked at here. v1.16 took a list for a list
 // whatever was in it: `owed: [null]` passed, and the copy code then failed on it after an
 // Archive had already taken effect. A status that does not pass is no status: its readers take
 // the copy as owed and work the debts out again from the state.
@@ -3062,7 +3138,7 @@ function parseCopyStatus(text: string, session: string): CopyStatus {
   if (st.elsewhere !== undefined && !list(st.elsewhere, x => str(x.archive) && str(x.session) && str(x.dest))) throw bad
   if (st.dropped !== undefined && !list(st.dropped, x => str(x.archive) && str(x.session) && str(x.dest))) throw bad
   if (![st.source, st.unwritten, st.lastTry, st.nextTry, st.lastTryFailed, st.lastLabel].every(x => x === undefined || str(x))) throw bad
-  // v1.21 second pass (Neon, Astra): the re-read of the copy is looked at too.
+  // The re-read of the copy is looked at too.
   const r = st.copyReadable as unknown
   if (r !== undefined && !(isObj(r) && str(r.at) && typeof r.intact === 'boolean' && [r.why, r.dest, r.digest].every(x => x === undefined || str(x)))) throw bad
   if (st.good !== undefined && !(str(st.good.checkedAt) && typeof st.good.files === 'number')) throw bad
@@ -3090,13 +3166,60 @@ async function archiveForWords($: Engine, session: string): Promise<string | und
   const s = mem.get(session) ?? (await readDisk($, session, iso(await $.clock.now())).catch(() => undefined))
   return s ? archiveId(s) : undefined
 }
-// v1.21 second pass (Astra): an Archive is over only when that is known: the state is read and
+// An Archive is over only when that is known: the state is read and
 // says ACTIVE. A state that cannot be read, a FAULT, or a held state with no usable hold is not a
 // release, and the copy goes on being followed.
+// A session PAUSED by a Pause made after the release is over its Archive too: it can only have
+// paused once it worked again. Before only ACTIVE counted, and a window that still
+// followed the old Archive copied the later work at close.
+// Whether every Archive a saved copy serves has a release on record: a release file the person's own
+// /fm-release wrote for this session, covering it. The state file is not needed for this (it may be damaged
+// by now), so every state that follows a recorded release is treated alike. First the session's own note of
+// its completed releases (released/<session>.json, written only once a release's state was saved); where an
+// Archive is not in it (a release made by an earlier build), the newest 500 release files, within the time the
+// caller has (at most two seconds). Only for the question "may this window stop following the session"; what
+// a hold is still decided by the state and the conversation, as everywhere else.
+async function releasedOnRecord($: Engine, session: string, holds: string[], budgetMs = 2000): Promise<boolean> {
+  if (!holds.length) return false
+  const left = new Set(holds)
+  for (const h of await releasedNoted($, session)) left.delete(h)
+  if (!left.size) return true
+  const started = await $.clock.now()
+  const names = (await $.fs.list(`${await dir($)}/releases`).catch(() => []))
+    .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
+    .map(entry => entry.name.slice(0, -5))
+    .sort()
+    .slice(-500)
+  for (const id of names.reverse()) {
+    if ((await $.clock.now()) - started > Math.min(2000, budgetMs)) break
+    const rel = await releaseOnFile($, id)
+    if (rel && rel.session === session) for (const h of rel.covers) left.delete(h)
+    if (!left.size) return true
+  }
+  return false
+}
+
+// The session's own note of the holds its completed releases covered: written after the release's state was
+// saved, so a release file whose state change was lost is not in it. Kept apart from the global releases/
+// folder, so that how many other sessions released since does not matter. The newest 1,000 ids.
+async function releasedNoted($: Engine, session: string): Promise<string[]> {
+  try {
+    const j: unknown = JSON.parse(await $.fs.read(`${await dir($)}/released/${session}.json`))
+    return isObj(j) && j.session === session && Array.isArray(j.covers) ? j.covers.filter(isStr) : []
+  } catch {
+    return []
+  }
+}
+async function noteReleased($: Engine, session: string, covers: string[]): Promise<void> {
+  if (!covers.length || !okId(session)) return
+  const all = [...new Set([...(await releasedNoted($, session)), ...covers])].slice(-1000)
+  await $.fs.write(`${await dir($)}/released/${session}.json`, JSON.stringify({ v: 1, session, covers: all }) + '\n').catch(() => undefined)
+}
+
 async function isReopened($: Engine, session: string): Promise<boolean> {
   if (mem.has(session)) return false
   const s = await readDisk($, session, iso(await $.clock.now())).catch(() => undefined)
-  return s !== undefined && s.state === 'ACTIVE'
+  return s !== undefined && (s.state === 'ACTIVE' || (s.state === 'PAUSED' && s.hold !== undefined && s.hold.move !== 'archive'))
 }
 
 // An Archive this session carries and did not make (the hold came with the conversation when
@@ -3104,27 +3227,55 @@ async function isReopened($: Engine, session: string): Promise<boolean> {
 // are in the conversation files of the session that made it, not in this one's. Look for a
 // checked copy, kept for another session, that holds it; the helper reads that copy again
 // (is it still whole, does it hold this Archive with its receipt) before it is named.
-// Bounded: at most 300 status files and two seconds, and at most once a minute per session.
+// Bounded: at most 300 status files and two seconds, and at most once a minute per session. In name
+// order, going on where the last search for this session stopped (kept in find-scan.json), round and round, so
+// that every status file gets its turn; before each search began at the front of the listing,
+// and a copy beyond the first 300 was never found.
 async function findElsewhere($: Engine, session: string, archive: string, now: string): Promise<Elsewhere | undefined> {
   const where = await dir($)
   const started = await $.clock.now()
+  const names = (await $.fs.list(`${where}/copies`))
+    .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
+    .map(entry => entry.name.slice(0, -5))
+    .filter(other => okId(other) && other !== session)
+    .sort()
+  const place = `${where}/find-scan.json`
+  let stops: Record<string, string> = {}
+  try {
+    const j: unknown = JSON.parse(await $.fs.read(place))
+    if (isObj(j) && isObj(j.after)) stops = Object.fromEntries(Object.entries(j.after as Record<string, unknown>).filter((x): x is [string, string] => okId(x[0]) && isStr(x[1])))
+  } catch {
+    // none yet: from the first name
+  }
+  const after = stops[session] ?? ''
+  const from = Math.max(0, names.findIndex(name => name > after))
   let looked = 0
-  for (const entry of await $.fs.list(`${where}/copies`)) {
-    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
-    const other = entry.name.slice(0, -5)
-    if (!okId(other) || other === session) continue
-    if ((looked += 1) > 300 || (await $.clock.now()) - started > 2000) break
+  let last: string | undefined
+  let hit: Elsewhere | undefined
+  for (const other of [...names.slice(from), ...names.slice(0, from)]) {
+    if (looked >= 300 || (looked > 0 && (await $.clock.now()) - started > 2000)) break
+    looked += 1
+    last = other
     try {
       const st = await copyStatus($, other)
       const g = st?.good
       if (!g || !g.holds.includes(archive)) continue
       const kept = await helper<{ ok: boolean; intact?: boolean; holds?: string[] }>($, 'kept', { session: other, dest: g.dest, destRoot: `${where}/archives/${other}`, digest: g.digest, wanted: [archive] }, 5000)
-      if (kept.ok && kept.intact === true && kept.holds?.includes(archive)) return { archive, session: other, dest: g.dest, digest: g.digest, checkedAt: g.checkedAt, seenAt: now }
+      if (kept.ok && kept.intact === true && kept.holds?.includes(archive)) {
+        hit = { archive, session: other, dest: g.dest, digest: g.digest, checkedAt: g.checkedAt, seenAt: now }
+        break
+      }
     } catch {
       // one status file that cannot be read does not end the search
     }
   }
-  return undefined
+  // Where this search stopped; a search that found its copy begins at the front next time. At most 200 sessions kept.
+  const next = { ...stops }
+  delete next[session]
+  if (!hit && last !== undefined && names.length > looked) next[session] = last
+  const keep = Object.fromEntries(Object.entries(next).slice(-200))
+  if (JSON.stringify(keep) !== JSON.stringify(stops)) await $.fs.write(place, JSON.stringify({ v: 1, after: keep }) + '\n').catch(() => undefined)
+  return hit
 }
 
 // A copy kept for another session, which this session names for an Archive it carries: read
@@ -3147,19 +3298,19 @@ async function stillElsewhere($: Engine, x: Elsewhere, now: string, timeoutMs = 
 }
 // Two texts of one copy's folder. On Windows "/" and "\\" both part the names of a path, and
 // the helper has named such a folder with the two mixed (to v1.11) and with "\\" throughout
-// (from v1.12): there, two texts that differ only in that name one folder (v1.12 Mistral). On
+// (from v1.12): there, two texts that differ only in that name one folder. On
 // Linux a "\\" is a letter of a name like any other, and the two texts name two folders; so
-// the two are taken for one on Windows only (v1.13 Kimi: taken for one everywhere, a whole copy
+// the two are taken for one on Windows only (taken for one everywhere, a whole copy
 // under the one name was dropped for a gone copy under the other, and the status said owed).
 // This does bear on whether a copy counts: an entry matched here as gone leaves the list that
 // isKept reads. The wrong match drops a good entry (owed for saved); the missed match keeps a
 // gone one (saved for owed, as v1.12 did on Windows).
-// "On Windows" is the one decision of onWindows (ninth pass, A13: and nothing else): the helper's own
+// "On Windows" is the one decision of onWindows (and nothing else): the helper's own
 // word when it has answered (it knows its system; so a name on Linux that begins like a drive,
 // "C:\\x", is not folded, and a Windows path given without its root, "C:cfg\\x", is), else the shape of
-// the session's folder, else of the plugin's own folder, else Windows' variable OS. Up to the eighth
-// pass a text that began as only a Windows path does also folded while the helper had not answered,
-// even where the session's folder had said Linux.
+// the session's folder, else of the plugin's own folder, else Windows' variable OS. Before, a
+// text that began as only a Windows path was also folded while the helper had not answered, even where the
+// session's folder had said Linux.
 // NOT folded, on purpose: the "\\?\\" some Windows calls put in front, and letter case. Neither
 // this module nor the helper writes a copy's folder in those forms (the helper only turns "/"
 // into "\\", and resolves nothing), and case does tell two folders apart where Windows is set
@@ -3198,12 +3349,12 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     prev = undefined
   }
   const held = archive ? undefined : await archiveHold($, session)
-  const stillOwed = (mem.get(session) ?? (await readDisk($, session, now).catch(() => undefined)))?.copyOwed ?? [] // ninth pass (A3)
-  // v1.21 (Sol): a session that is no longer archived (the person released it, here or in another
+  const stillOwed = (mem.get(session) ?? (await readDisk($, session, now).catch(() => undefined)))?.copyOwed ?? []
+  // A session that is no longer archived (the person released it, here or in another
   // window) and whose copy is saved is not followed any more: nothing is copied again, at close or
   // anywhere. Up to v1.20 another window that still had the session in its watch went on copying
   // the conversation after the release. A copy still owed stays owed and is still tried.
-  if (!archive && !held && prev && prev.status === 'saved' && !prev.stale && !prev.unwritten && !stillOwed.some(x => !(prev?.good?.holds ?? []).includes(x)) && (await isReopened($, session))) {
+  if (!archive && !held && prev && prev.status === 'saved' && !prev.stale && !prev.unwritten && !stillOwed.some(x => !(prev?.good?.holds ?? []).includes(x)) && ((await isReopened($, session)) || (await releasedOnRecord($, session, [...(prev.good?.holds ?? []), ...(prev.elsewhere ?? []).map(x => x.archive)], hurry ? Math.floor(timeoutMs / 2) : 2000)))) {
     watched.delete(session)
     copyOpen.delete(session)
     copyKnown.set(session, prev)
@@ -3217,7 +3368,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
   // checked by the helper first: only a conversation file of this session, inside this Claude
   // Code's own folder, is copied.
   let known = transcripts.get(session)
-  // v1.21 (Gemini): where no hook has told the conversation file's path in this run yet (after a
+  // Where no hook has told the conversation file's path in this run yet (after a
   // reload, say), Claude Code's own account of this session gives it. Only for the session this
   // program is on: $.session.info() speaks of that one.
   if (!known) {
@@ -3245,12 +3396,12 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
         timeoutMs,
       )
       if (!tried.ok && tried.kind === 'no-source') {
-        // v1.21 (Astra): the original is gone; the copy is read again by itself (is it whole?),
+        // The original is gone; the copy is read again by itself (is it whole?),
         // except at close, which has no time for it.
         const g = prev?.good
         let readable: { at: string; intact: boolean; why?: string; dest?: string; digest?: string } | undefined
         if (g && !hurry) {
-          // v1.21 second pass: tied to this very copy (dest and digest), with the helper's reason.
+          // Tied to this very copy (dest and digest), with the helper's reason.
           try {
             const k = await helper<{ ok: boolean; intact?: boolean; why?: string }>($, 'kept', { session, dest: g.dest, destRoot: `${where}/archives/${session}`, digest: g.digest, wanted: g.holds }, Math.max(1000, Math.min(5000, timeoutMs)))
             readable = { at: now, intact: k.ok && k.intact === true, ...(k.ok && k.intact === true ? {} : { why: typeof k.why === 'string' ? short(k.why) : 'not whole' }), dest: g.dest, digest: g.digest }
@@ -3285,7 +3436,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
   if (gone.length) elsewhereTried.delete(session)
   let found: Elsewhere | undefined
   if (!hurry && result.ok && inForce && isCarried && !result.holds.includes(inForce) && !reread.some(x => x.archive === inForce) && clock - (elsewhereTried.get(session) ?? 0) >= 60000) {
-    // v1.21 second pass (kit F12): marked as tried once the look is over, not when it starts. A try
+    // Marked as tried once the look is over, not when it starts. A try
     // of the same session running at the same time (the start's upkeep beside a status command)
     // then looks too, instead of answering "not found" from a look that has not finished.
     found = await findElsewhere($, session, inForce, now).catch(() => undefined)
@@ -3295,8 +3446,8 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
   // was not there when this try began, so this try says nothing about it and never replaces
   // it. (Times cannot order two tries that begin in the same millisecond; write numbers can.)
   const basis = prev?.tries ?? 0
-  const osSaysWindows = await onWindows($) // eighth pass: the one decision
-  // v1.21 (kit F12): the borrowed copies this try is the first to find gone. Another try of the
+  const osSaysWindows = await onWindows($) // The one decision
+  // The borrowed copies this try is the first to find gone. Another try of the
   // same session that ran at the same time (the start's upkeep no longer holds up a status command)
   // may have written the same loss already (it is then in the file's "dropped" list); only the
   // first writes it into the record.
@@ -3305,7 +3456,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     takenOff = gone.filter(d => !(cur?.dropped ?? []).some(x => x.archive === d.archive && samePath(x.dest, d.dest, osSaysWindows)))
     const owed = [...(cur?.owed ?? [])]
     const add = (id: string | undefined, why: string) => {
-      // Fifth pass (B1): a debt first written later (the status was lost, or could not be written at the
+      // A debt first written later (the status was lost, or could not be written at the
       // move) is dated from the Archive's own time, when the hold in force has one, not from now.
       const at = held && held.toolUseId === id ? stampMs(held.at) : undefined
       if (id && !owed.some(o => o.archive === id)) owed.push({ archive: id, since: at !== undefined && at <= clock ? iso(at) : now, why })
@@ -3316,7 +3467,10 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     const isNewerOnFile = good !== undefined && (good.rev ?? 0) > basis
     if (result.ok) {
       if (!isNewerOnFile) {
-        good = { dest: result.dest, bytes: result.bytes, files: result.files, digest: result.digest, sig: result.sig, copySig: result.copySig, checkedAt: now, holds: result.holds, rev }
+        // The Archive this copy was made for: the one in force at this try, else (the same folder) the one it was
+        // made for before. The reading page opens on it, also when the page is made later.
+        const cause = inForce && result.holds.includes(inForce) ? inForce : prev?.good?.dest === result.dest && isStr(prev.good.cause) && result.holds.includes(prev.good.cause) ? prev.good.cause : result.holds[0]
+        good = { dest: result.dest, bytes: result.bytes, files: result.files, digest: result.digest, sig: result.sig, copySig: result.copySig, checkedAt: now, holds: result.holds, rev, ...(cause ? { cause } : {}) }
         stale = undefined
       }
     } else if (good && !isNewerOnFile) stale = stale ?? { since: now, why: result.why }
@@ -3329,6 +3483,10 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     const isKept = (id: string) => holds.includes(id) || elsewhere.some(x => x.archive === id)
     if (!isKept(archive ?? '')) add(archive, NOT_MADE_YET)
     if (!isKept(inForce ?? '')) add(inForce, NO_RECEIPT_YET)
+    // An Archive the state still owes a copy (kept through a release) is owed here too, though the
+    // copy status on file does not name it (it could not be written at the move). Before a copy
+    // that did not hold it was called "saved".
+    for (const id of stillOwed) if (!isKept(id)) add(id, NO_RECEIPT_YET)
     const left = owed.filter(o => !isKept(o.archive))
     // A copy that was named and then dropped stays on file, with when, for as long as its
     // Archive is owed: the status goes on saying what happened, not only the try that saw it.
@@ -3381,17 +3539,25 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
   if (st.status === 'owed' || st.unwritten) copyOpen.add(session)
   else copyOpen.delete(session)
   copyKnown.set(session, st)
-  clockSeen = await $.clock.now().catch(() => clockSeen) // the time of reading, for this very status (fourth pass, item 4)
-  // v1.21 second pass (Astra): written down only when the status write that notes the loss went
+  clockSeen = await $.clock.now().catch(() => clockSeen) // the time of reading, for this very status
+  // Written down only when the status write that notes the loss went
   // through; a try whose write failed leaves it to the next try, which finds the loss again.
   if (!st.unwritten) for (const x of takenOff) await record($, 'borrowed-copy-dropped', session, { archive: x.archive, of: x.session, dest: x.dest, lastSeenWhole: x.seenAt })
+  // Every finished, checked copy gets its reading page, whenever it was made (at a dropped prompt, at a release),
+  // not only the one made when a turn ends. In the background; its own failure changes nothing here. Never at
+  // close (hurry: there is no time, and a page cut off there would stand as "being made"), and not from the
+  // later-start upkeep, which makes the pages it finds missing itself and waits for them (finishCopies): a copy
+  // finished at close gets its page there, at the next start, or at /fm-status.
+  const made = st.good
+  if (runPython && !hurry && label !== 'at-later-run' && made && st.status === 'saved' && !st.stale && (made.holds.length || st.elsewhere?.length))
+    void makePage($, session, made, 'later', causeOf(made, st.elsewhere)).catch(() => undefined)
   return st
 }
 
-// v1.21 second pass (Astra): the copy in one plain sentence, for the short /fm-status.
+// The copy in one plain sentence, for the short /fm-status.
 // A copy made and checked whose status file could not be written is said as saved, with that
 // said beside it (what is on file still says owed, and the refusal goes by the file's rule).
-// Fourth pass (item 4): only for a copy this very try made and checked (its status says saved); a copy
+// Only for a copy this very try made and checked (its status says saved); a copy
 // still owed whose status could not be written is said as not saved, with why.
 const shownKind = (st: CopyStatus, inForce?: string): CopyKind => (st.unwritten && st.status === 'saved' ? copyKind({ ...st, unwritten: undefined }, inForce) : copyKind(st, inForce))
 function copyShort(st: CopyStatus, inForce?: string): string {
@@ -3399,7 +3565,7 @@ function copyShort(st: CopyStatus, inForce?: string): string {
   const r = readableOf(st)
   switch (shownKind(st, inForce)) {
     case 'saved': {
-      // Ninth pass (A4): where the Archive's own call and receipt are in a copy kept for another
+      // Where the Archive's own call and receipt are in a copy kept for another
       // session (this session carries a helper's Archive), that folder is named too: both are needed.
       const other = (st.elsewhere ?? []).filter(x => inForce === undefined || inForce === '' || x.archive === inForce)
       const both = other.length ? ` This conversation is there; the Archive's own call and receipt are in the copy kept for session ${other.map(x => `${x.session}, in ${shownPlace(x.dest)}`).join('; and for session ')}. Keep both folders.` : ''
@@ -3434,28 +3600,28 @@ function copyLine(st: CopyStatus | undefined, inForce?: string): string {
   const unwritten = st.unwritten ? ` The plugin could NOT write this down in its copy status file (${st.unwritten}); it tries again, and until then a later run checks the copy anew.` : ''
   if (shownKind(st, inForce) === 'saved' && g) return `Archive copy: saved and checked against the original at ${g.checkedAt} (${g.bytes} bytes in ${g.files} file(s)), in ${shownPlace(g.dest)}.${held}${carried}${unwritten}`
   const why = st.lastTryFailed ?? st.owed[0]?.why ?? st.stale?.why ?? 'unknown'
-  // Fifth pass (B1): a failed re-read of the copy on file is said beside a debt too, not hidden by it.
+  // A failed re-read of the copy on file is said beside a debt too, not hidden by it.
   if (copyKind(st, inForce) === 'unverified' && g) return `Archive copy: the conversation was copied and checked against the original at ${where}. Five Moves could not verify the Archive that holds this session: its saved state names no Archive call, so nothing shows that this Archive is in the copy.${unwritten}`
   const reread = g ? readableOf(st) : undefined
   const failedRead = reread && !reread.intact ? ` The last check of the copy on file failed (at ${reread.at}${reread.why ? `: ${reread.why}` : ''}).` : ''
-  // v1.21 (Kimi, Astra): at the move itself the copy cannot hold the move yet. That is said as
+  // At the move itself the copy cannot hold the move yet. That is said as
   // the copy being made and checked, not as "NOT saved".
   if (copyKind(st, inForce) === 'pending') return `Archive copy: being made and checked (${why}).${g ? ` The copy on file (${where}) does not hold this Archive's call and its receipt yet.` : ''}${failedRead} ${later}${unwritten}`
   if (g && (st.owed.length || copyKind(st, inForce) === 'owed')) return `Archive copy: NOT saved yet (${why}). The checked copy on file (${where}) does not hold the call and receipt of ${st.owed.length ? `the Archive(s) still owed a copy: ${st.owed.map(o => o.archive).join(', ')}` : 'the Archive in force'}.${failedRead} ${later}${unwritten}`
   if (g) {
-    // v1.21 (Astra): two questions, answered apart. Second pass: a copy that failed its last
+    // Two questions, answered apart. A copy that failed its last
     // re-read is not called "kept"; a re-read made for another copy is not shown.
     const r = readableOf(st)
     if (r && !r.intact) return `Archive copy: the last check of the copy in ${shownPlace(g.dest)} failed (at ${r.at}${r.why ? `: ${r.why}` : ''}). It was last checked whole at ${g.checkedAt}.${held} ${later}${unwritten}`
     const canRead = r ? ` The copy can still be read: it was read again at ${r.at} and is whole.` : ''
     return `Archive copy: kept, ${g.bytes} bytes in ${g.files} file(s), in ${shownPlace(g.dest)}.${held}${canRead} It last matched the conversation at ${g.checkedAt}; it is not known to match it now (${why}). ${later}${unwritten}`
   }
-  return `Archive copy: NOT saved (${why}). ${later} The conversation itself stays where Claude Code keeps it${st.source ? `: ${st.source}` : ''}.${unwritten}`
+  return `Archive copy: NOT saved (${why}). ${later} The conversation itself stays where Claude Code keeps it${st.source ? `: ${shownPlace(st.source)}` : ''}.${unwritten}`
 }
 
-// v1.21 (Astra, Sol): one Archive can leave an early copy (made at the move) beside the final,
+// One Archive can leave an early copy (made at the move) beside the final,
 // checked one. Said which one is the checked one, and how many other finished copy folders lie
-// beside it (kept, not compared with the conversation now). Second pass (Astra): only folders in
+// beside it (kept, not compared with the conversation now). Only folders in
 // the helper's own name form for a finished copy count, real folders only (no link); a listing
 // that cannot be made counts nothing, and no order in time is claimed.
 const FINISHED_COPY = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_[A-Za-z0-9-]*_[0-9a-f]{6}$/
@@ -3505,7 +3671,18 @@ async function finishCopies($: Engine): Promise<void> {
   const from = Math.max(0, names.findIndex(name => name > after))
   let looked = 0
   let tried = 0
+  let paged = 0
   let last: string | undefined
+  // A saved, checked copy with no reading page on record (finished at close, or its page cut off): one per run
+  // is made here, and waited for, as part of the upkeep.
+  const pageDue = async (session: string, st: CopyStatus | undefined) =>
+    runPython && paged < 1 && st?.status === 'saved' && !st.stale && st.good !== undefined && (st.good.holds.length > 0 || (st.elsewhere?.length ?? 0) > 0) && (await pageOf($, session, st.good.dest)) === undefined
+  const pageIfDue = async (session: string, st: CopyStatus | undefined) => {
+    if (st?.good && (await pageDue(session, st))) {
+      paged += 1
+      await makePage($, session, st.good, 'later', causeOf(st.good, st.elsewhere)).catch(() => undefined)
+    }
+  }
   for (const session of [...names.slice(from), ...names.slice(0, from)]) {
     // At least one is always looked at, so a slow listing cannot stop the round for good.
     if (tried >= 5 || looked >= 40 || (looked > 0 && (await late()))) break
@@ -3514,8 +3691,9 @@ async function finishCopies($: Engine): Promise<void> {
     try {
       const st = await copyStatus($, session) // refuses a status that is not this session's, or not in the current format
       if (!st || (st.nextTry !== undefined && st.nextTry > iso(started))) continue
+      await pageIfDue(session, st)
       let isDue = st.status === 'owed'
-      // Ninth pass (A3): an Archive the state still owes a copy (kept through a release) is due too.
+      // An Archive the state still owes a copy (kept through a release) is due too.
       if (!isDue) isDue = ((await readDisk($, session, iso(started)).catch(() => undefined))?.copyOwed ?? []).some(x => !(st.good?.holds ?? []).includes(x))
       if (!isDue) {
         const inForce = await archiveInForce($, session)
@@ -3543,6 +3721,7 @@ async function finishCopies($: Engine): Promise<void> {
       tried += 1
       const done = await keepCopy($, session, 'at-later-run', 4000)
       await record($, 'archive-copy', session, { when: 'a later run', status: done.status, why: done.lastTryFailed, dest: done.good?.dest, bytes: done.good?.bytes })
+      await pageIfDue(session, done)
     } catch {
       // one status that cannot be read, or one copy that fails, must not stop the others
     }
@@ -3555,38 +3734,38 @@ const NO_REQUEST = (e: { turnId: string; index: number }) => ({ turnId: e.turnId
 export const register: Register = (on, options) => {
   // The plugin's setting "python": which Python 3 program runs the helper. hooks.json starts the
   // second gate with the same setting.
-  // v1.22: not set is the ordinary case of a new install; the start below finds one (settlePython).
-  // Second pass: taken as it is (not trimmed), as the command hooks take it.
+  // Not set is the ordinary case of a new install; the start below finds one (settlePython).
+  // Taken as it is (not trimmed), as the command hooks take it.
   if (typeof options?.python === 'string' && options.python.trim()) python = options.python
-  else pythonIssue = PY_WAITING // fifth pass (A2): until the start has looked
+  else pythonIssue = PY_WAITING // Until the start has looked
 
   on('session.start', async ($, e, next) => {
     loadedAt ??= await $.clock.now().catch(() => undefined)
-    // v1.22: which Python this launch uses, first. A setting found and saved here makes Claude Code
-    // load this module again with it (2.1.336: "options changed — reloaded"). Second pass (item
-    // 17): this load still makes the commands and the tools and starts the session, so a save that
+    // Which Python this launch uses, first. A setting found and saved here makes Claude Code
+    // load this module again with it (2.1.336: "options changed — reloaded").
+    // This load still makes the commands and the tools and starts the session, so a save that
     // no reload follows leaves the person with both; when the reload comes, the new load leaves out
-    // what this one has said (item 15).
+    // what this one has said.
     await settleOnce($, () => settlePython($, e.cwd, e.isInteractive))
-    // The person's two commands and the agent's two moves. Each is tried again at every guard
+    // The person's four commands and the agent's two moves. Each is tried again at every guard
     // if it cannot be made here, and until both moves exist ordinary work is refused.
     await registerCommands($)
     await registerTools($)
     try {
-      // v1.21 (Grant, 2026-12-03): a quiet start. Nothing is said when the plugin's own start
+      // A quiet start. Nothing is said when the plugin's own start
       // check passes, also on a Claude Code it was not tested on: the tested and the running
       // versions are in /fm-status. A failed check still refuses work and says so.
       const named = await namedKept($, await $.session.id())
       const s = await load($)
-      // v1.22 (item 6): when Claude Code loads the module again in the same running program (its
+      // When Claude Code loads the module again in the same running program (its
       // files or its options changed on disk), what the earlier load said at this start is not
       // said again. The hold stands as before; the guards and the line under the prompt go on.
-      // Second pass (item 15): what the earlier load said is left out, and only that: the same
+      // What the earlier load said is left out, and only that: the same
       // words again. A condition that is new at this load (a check that fails only now, a Python
       // that stopped passing) is said.
       const said: string[] = []
       const left: string[] = []
-      // Second pass (full kit, T16): the load that has just saved the Python setting runs at the
+      // The load that has just saved the Python setting runs at the
       // same time as the load Claude Code makes after the save, so both said the first-run line.
       // This one now says nothing at the start and leaves it to that load; it still makes the
       // commands and the tools above, and the guards and the line under the prompt work here.
@@ -3599,7 +3778,7 @@ export const register: Register = (on, options) => {
         }
         const already = reloaded ? [sig, known].find(x => x !== undefined && prevSaid.has(x)) : undefined
         if (already !== undefined) {
-          // Fourth pass (item 8): what is left out because an earlier load said it is carried into this
+          // What is left out because an earlier load said it is carried into this
           // load's own mark, so a load after this one does not say it again either.
           left.push(key)
           saidSigs.add(already)
@@ -3614,17 +3793,17 @@ export const register: Register = (on, options) => {
       // A hold the earlier load already showed (its line under the prompt) is not told again.
       if (s.state !== 'ACTIVE') say('refusal', refusal(s), holdSig(s))
       else if (s.unready) say('unready', s.unready)
-      // v1.21 second pass (Astra, Neon): the first-run line only on a start that is fully usable
+      // The first-run line only on a start that is fully usable
       // (the check passed, both moves are there, the second gate can prove this launch, both
       // commands exist), and after what was said above, never beside a failed start.
       else if (quiet) left.push('first-run')
       else if (typeof named === 'string' && (await firstRun($))) said.push('first-run')
       if (said.length || saidSigs.size) await markRunning($, s.session).catch(() => undefined) // the mark carries what was said, and what was left out as said before
-      // v1.22: what this start said, and whether it followed another load in this program (the kit
+      // What this start said, and whether it followed another load in this program (the kit
       // reads this: a terminal's redraws cannot show what was said once).
       await record($, 'session-start', s.session, { state: s.state, reloaded, said, leftOut: left, pythonSaved: pythonHandedOver || undefined, superseded: superseded || undefined })
       await retryHelperRow($, s)
-      // v1.21 (Sol, Gemini): the upkeep of other sessions' files (old launches' proof files, the
+      // The upkeep of other sessions' files (old launches' proof files, the
       // Archive copies owed by earlier runs) no longer holds up the first prompt. It runs after
       // this; a run with no terminal (claude -p) waits for it at its exit. Everything that decides
       // whether this session is held was done above.
@@ -3647,14 +3826,14 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // v1.21 second pass (Neon M3) asked for the line under the prompt to show as soon as /resume opens
+  // An earlier build asked for the line under the prompt to show as soon as /resume opens
   // a held session. Claude Code's moment for that is a 'session.load' hook, and it is not taken: on
   // 2.1.336 any plugin hook there, even one that only hands the event on, changes the rewind
   // (Esc Esc): the runner's row 10 then never sees "Restore conversation" confirmed. So the line of a
   // session opened with /resume comes with its first prompt or tool call (kit T24, a known limit).
   // It still goes at session.end (/clear included).
 
-  // v1.21 (Grant, 2026-12-03: "we should definitely show the agent the 5 moves"). At the start of
+  // Since v1.21: at the start of
   // each conversation the agent is given Grant's offer, word for word (OFFER), and below it, apart
   // from it, the plugin's own note. Claude Code sends a block of a plugin's own name once, in the
   // first request, and again after a compaction or /clear (when the conversation no longer holds
@@ -3682,7 +3861,7 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // v1.22 (item 12): the step at which a shell command written into a skill or a command file runs
+  // The step at which a shell command written into a skill or a command file runs
   // (Claude Code 2.1.332 and later). Up to v1.21 only the second gate stood there (hooks.json); the
   // tool guard is not asked about such a command. Now this module stands there too, so the step is
   // refused in a held session when either part is working alone. Tried on 2.1.336 before it was
@@ -3693,7 +3872,7 @@ export const register: Register = (on, options) => {
     if (s.state === 'ACTIVE') return next(e)
     await record($, 'skill-shell-step-refused', s.session, { state: s.state, skill: e.command_name, invokedBy: e.invoked_by })
     return { block: refusal(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { block: "Five Moves: its guard at a skill's shell step failed, so the command does not run. Repair or remove the plugin." }))
+  }).catch(($, e, next) => (next.called ? next(e) : { block: "Five Moves: its guard at a skill's shell step failed, so the command does not run. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai)." }))
 
   // A turn that starts in a held session anyway (the person's "!" shell command starts one,
   // with no prompt) is cancelled here, and its request to the model is refused at turn.step.
@@ -3705,7 +3884,7 @@ export const register: Register = (on, options) => {
     } catch {
       // unreadable state counts as held
     }
-    // v1.21 (Gemini): only the main turn is stopped here; Claude Code's turn.abort cancels the
+    // Only the main turn is stopped here; Claude Code's turn.abort cancels the
     // main loop only, so v1.20's call for a helper's own turn always failed. A helper's turn is
     // held by the model-request guard (turn.step) and the tool guard, as before.
     if (isHeld) await stopTurn($)
@@ -3721,7 +3900,7 @@ export const register: Register = (on, options) => {
       stopped = `could not be stopped here (${short(err)}); the model-request guard and the tool guard still stand`
     }
     try {
-      uiLog($, `Five Moves: its start-of-turn guard failed, so this turn was ${stopped}. Every turn is stopped while that lasts. Leave with /exit, then repair or remove the plugin.`)
+      uiLog($, `Five Moves: its start-of-turn guard failed, so this turn was ${stopped}. Every turn is stopped while that lasts. Leave with /exit, then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`)
       await record($, 'turn-stopped-guard-failed', await $.session.id(), { turnId: e.turnId, agentId: e.agentId, outcome: stopped })
     } catch {
       // telling the person is not a gate
@@ -3772,13 +3951,13 @@ export const register: Register = (on, options) => {
       if (made.isSaved) mem.delete(s.session)
       else mem.set(s.session, wanted)
       seen.set(s.session, made.isSaved ? made.state : wanted)
-      // v1.21: the line that stays on screen while the session is held, put there at once.
+      // The line that stays on screen while the session is held, put there at once.
       showHold($, made.isSaved ? made.state : wanted)
-      // v1.17 (Sol): from here on the move HAS taken effect. Whatever fails below (the notes,
+      // From here on the move HAS taken effect. Whatever fails below (the notes,
       // the copy, the record), the agent is answered with a receipt that says so. v1.16 let
       // such a failure reach the guard's own catch, which answers "refused".
       try {
-      // v1.15: the main agent's own move gets the named row too (a helper's gets it in
+      // The main agent's own move gets the named row too (a helper's gets it in
       // noteHelperHold). The call itself is in the conversation, and is what the plugin reads
       // first; the named row is what still tells of the move when the call is older than the
       // 4,096 entries the plugin can read. Where it cannot be written, nothing else changes.
@@ -3825,10 +4004,10 @@ export const register: Register = (on, options) => {
       const holdLine = made.isSaved
         ? 'The hold is saved to disk.'
         : `The hold is in force in this running program but could NOT be saved to disk (${made.why ?? 'unknown'}). ${
-            // v1.18 (Gemini): a helper's move that is not in the main conversation is not
+            // A helper's move that is not in the main conversation is not
             // found there after a restart; the receipt said it was, one sentence before saying
             // it could not be written there.
-            // Ninth pass (A13): the main agent's own move is found again only once it is in the conversation:
+            // The main agent's own move is found again only once it is in the conversation:
             // its named row (stored at once), or the call and its receipt, which Claude Code writes after
             // this answer. Without the named row, the person is told to keep the window open until then.
             (byHelper ? byHelper.inConversation : isNamedIn)
@@ -3853,7 +4032,7 @@ export const register: Register = (on, options) => {
       const more = canStatus() ? ` /${CMD_STATUS} shows more.` : ''
       const copyText = copy ? ` ${copyLine(copy, thisArchive)}` : copyFailed ? ` Archive copy: NOT saved (the copy could not be tried: ${copyFailed}). It is owed, and is tried again.${more}` : ''
       const heldNow: SessionState = made.isSaved ? made.state : wanted
-      // v1.21 (Astra, DeepSeek, Kimi): what the person sees at the move is two or three plain lines:
+      // What the person sees at the move is two or three plain lines:
       // what happened, how to go on, what is not stopped. Anything that went wrong gets one short
       // line of its own; the whole detail is in /fm-status and in the agent's receipt below.
       const who = e.agentId ? 'A helper agent' : 'The agent'
@@ -3875,10 +4054,10 @@ export const register: Register = (on, options) => {
       try {
         uiLog($, 
           `Five Moves: ${who} ${move === 'archive' ? 'archived' : 'paused'} this session.${note ? ` Its note: "${shown(note)}"${/[.!?…]["')\]]*$/.test(shown(note)) ? '' : '.'}` : ''}${copyNow}${trouble.length ? ` ${trouble.join(' ')}` : ''}\n` +
-            moveLineEnd(heldNow, more),
+            moveLineEnd(heldNow, trouble.length || copyNow.includes('NOT') ? more : ''),
         )
       } catch {
-        // v1.18 (Gemini): a line that cannot be shown must not turn the receipt of a move that
+        // A line that cannot be shown must not turn the receipt of a move that
         // took effect into a refusal.
       }
       return {
@@ -3895,7 +4074,7 @@ export const register: Register = (on, options) => {
         try {
           uiLog($, `Five Moves: ${e.agentId ? 'A helper agent' : 'The agent'} ${move === 'archive' ? 'archived' : 'paused'} this session. The plugin could not finish its report of the move (${short(err)}).\n${moveFailedEnd(heldNow)}`)
         } catch {
-          // v1.18 (Gemini): a line that cannot be shown must not turn the receipt of a move
+          // A line that cannot be shown must not turn the receipt of a move
           // that took effect into a refusal; the refusal at the person's next prompt says it.
         }
         return { result: `${happened} ${rest}` }
@@ -3906,7 +4085,7 @@ export const register: Register = (on, options) => {
       return { deny: refusal(s) }
     }
     return next(e)
-  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'Five Moves: its tool guard failed, so this tool call is refused. Repair or remove the plugin.' }))
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'Five Moves: its tool guard failed, so this tool call is refused. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
   // After every batch of tool calls: while the session is held, the loop stops here, before
   // the next request to the model. This is what ends the turn after a move.
@@ -3917,25 +4096,25 @@ export const register: Register = (on, options) => {
     await retryHelperRow($, s).catch(() => undefined)
     shownFull(s)
     return { preventContinuation: true as const, stopReason: refusal(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { preventContinuation: true as const, stopReason: 'Five Moves: its guard failed, so the turn stops here. Repair or remove the plugin.' }))
+  }).catch(($, e, next) => (next.called ? next(e) : { preventContinuation: true as const, stopReason: 'Five Moves: its guard failed, so the turn stops here. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
   on('agent.spawn', async ($, e, next) => {
     const s = await load($)
     return s.state === 'ACTIVE' ? next(e) : { deny: refusal(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'Five Moves: its guard failed, so this is refused. Repair or remove the plugin.' }))
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'Five Moves: its guard failed, so this is refused. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
   on('session.compact', async ($, e, next) => {
     const s = await load($)
     return s.state === 'ACTIVE' ? next(e) : { skip: refusal(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { skip: 'Five Moves: its guard failed, so this is refused. Repair or remove the plugin.' }))
+  }).catch(($, e, next) => (next.called ? next(e) : { skip: 'Five Moves: its guard failed, so this is refused. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
   on('prompt.submit', async ($, e, next) => {
     const s = await load($, true) // on the tool list as it is now: the person may have changed a setting
     if (s.state === 'ACTIVE') return next(e)
-    // The plugin's own two commands go on: neither gives the agent a turn, and the release is
+    // The plugin's own four commands go on: none gives the agent a turn, and the release is
     // judged at command.run, by who sent it. Everything else is dropped. (The app's own /exit
     // and /clear still work after a drop; the kit checks that.)
-    if (e.command && (e.command.name === CMD_RELEASE || e.command.name === CMD_STATUS || e.command.name === CMD_REPORT)) return next(e)
+    if (e.command && (e.command.name === CMD_RELEASE || e.command.name === CMD_STATUS || e.command.name === CMD_REPORT || e.command.name === CMD_OPEN)) return next(e)
     await record($, 'prompt-dropped', s.session, { state: s.state, origin: e.origin?.kind ?? NO_STAMP, isCommand: e.command !== undefined, length: e.text.length })
     // An Archive copy still owed: the app may have written the conversation file by now.
     if (copyOpen.has(s.session) && (await $.clock.now()) - (copyTried.get(s.session) ?? 0) >= 2000) {
@@ -3948,17 +4127,17 @@ export const register: Register = (on, options) => {
     }
     shownFull(s)
     return { drop: promptDrop(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { drop: `Five Moves: its prompt guard failed, so the prompt was not sent. Repair or remove the plugin. ${NOT_KEPT_LATER}` }))
+  }).catch(($, e, next) => (next.called ? next(e) : { drop: `Five Moves: its prompt guard failed, so the prompt was not sent. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai). ${NOT_KEPT_LATER}` }))
 
   // A delivery from outside the message box (another session, a relay, Remote Control).
   on('session.receive', async ($, e, next) => {
     const s = await load($)
     if (s.state === 'ACTIVE') return next(e)
     await record($, 'delivery-dropped', s.session, { state: s.state, origin: e.origin, length: e.text.length })
-    return { consumed: deliveryDrop(s) } // v1.18 (GLM): a delivery turned away is dropped too, and said so
-  }).catch(($, e, next) => (next.called ? next(e) : { consumed: 'Five Moves: its guard failed, so the delivery was not taken. Repair or remove the plugin.' }))
+    return { consumed: deliveryDrop(s) } // A delivery turned away is dropped too, and said so
+  }).catch(($, e, next) => (next.called ? next(e) : { consumed: 'Five Moves: its guard failed, so the delivery was not taken. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
-  // v1.21 (all eight reviewers): a short status by default: the state, since when, who chose it,
+  // A short status by default: the state, since when, who chose it,
   // the agent's note, the Archive copy and its folder, and the one next action. The technical
   // part (the second gate's proof, the Python setting, the check of the named rows, the record
   // folder, the session id) only with "/fm-status details". For the person alone: its text goes in
@@ -3966,11 +4145,11 @@ export const register: Register = (on, options) => {
   // holds because the command is not "immediate" (see registerCommands): typed during a turn, an
   // immediate command's text went into the next request all the same (kit T23 on 2.1.336).
   on('command.run', { command: CMD_STATUS }, async ($, e) => {
-    // v1.22 second pass (item 14): the helper's rule, spaces and tabs only, on one line.
+    // The helper's rule, spaces and tabs only, on one line.
     const raw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
     const arg = /^[ \t]*$/.test(raw) ? '' : /^[ \t]*[Dd][Ee][Tt][Aa][Ii][Ll][Ss][ \t]*$/.test(raw) ? 'details' : raw
     const details = arg === 'details'
-    // v1.21 second pass (item 10): one grammar in both guards: /fm-status, or /fm-status details
+    // One grammar in both guards: /fm-status, or /fm-status details
     // (any case), with nothing else after it (fm.py's OWN_COMMAND is the same rule).
     if (arg !== '' && !details) return { text: `/${CMD_STATUS} takes nothing after it, or the one word "details".`, isTextDisplayOnly: true as const }
     try {
@@ -3978,7 +4157,7 @@ export const register: Register = (on, options) => {
       const where = await dir($)
       const unsaved = mem.has(s.session)
       await retryHelperRow($, s).catch(() => undefined)
-      // v1.21 second pass (Astra): the short view says the copy in one plain sentence; the long
+      // The short view says the copy in one plain sentence; the long
       // account (sizes, call ids, borrowed copies, what is tried when) is in details.
       let copy = ''
       let copyLong = ''
@@ -3989,8 +4168,8 @@ export const register: Register = (on, options) => {
       if (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || copyOpen.has(s.session) || owedOnFile || (s.copyOwed ?? []).some(x => !(known?.good?.holds ?? []).includes(x))) {
         // The person asked: compare the last checked copy with the conversation now, and copy if
         // it differs. What is owed is worked out from the Archive in force, not only from the file.
-        // (v1.17, Sol: a copy check that fails does not take the session's state out of the answer.)
-        // Fifth pass (B1): while no Python passed in this start, the copy can be neither checked nor its
+        // (a copy check that fails does not take the session's state out of the answer.)
+        // While no Python passed in this start, the copy can be neither checked nor its
         // status written: what is on file is said as it is, with when it was last saved and checked.
         const fileKind = known ? copyKind(known, archiveId(s)) : 'none'
         const lastGood = !runPython && known?.good && (fileKind === 'saved' || fileKind === 'kept') ? known.good : undefined
@@ -4004,7 +4183,7 @@ export const register: Register = (on, options) => {
           copyLong = `${copyLine(known, archiveId(s))} ${NO_PY_CHECK}`
           checked = known.good
         } else if (!runPython) {
-          // Ninth pass (A7): no usable Python and no copy status on file that could be read: one plain
+          // No usable Python and no copy status on file that could be read: one plain
           // sentence (the copy can be neither checked nor made now), never the helper's inner error.
           copy = copyLong = `Archive copy: no copy status is on file, or it could not be read, and the copy can be neither checked nor made until the plugin's Python is put right.`
         } else try {
@@ -4026,10 +4205,12 @@ export const register: Register = (on, options) => {
         copyLong = `${copyLine(known)} (Made for an Archive the person has since reopened; not followed since, and not checked now.)`
         checked = g
       }
-      // Tenth pass (P): the reading page of the checked copy: made again here if missing or failed.
+      // The reading page of the checked copy: made again here if missing or failed.
       let pageSaid = ''
-      if (checked && (s.state === 'ARCHIVED' || s.hold?.move === 'archive')) {
-        await makePage($, s.session, checked, 'status', archiveId(s) || undefined)
+      // Also after a release: the copy of an Archive that has ended still gets its page.
+      if (checked && (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || checked.holds.length > 0)) {
+        const shownArchive = archiveId(s)
+        await makePage($, s.session, checked, 'status', shownArchive && checked.holds.includes(shownArchive) ? shownArchive : causeOf(checked, known?.elsewhere))
         pageSaid = pageLine(await pageOf($, s.session, checked.dest), checked.dest, await $.clock.now())
         if (!runPython && !(await pageOf($, s.session, checked.dest))) pageSaid = `Reading page: not made yet; it is made once the plugin's Python is put right.`
       }
@@ -4043,17 +4224,17 @@ export const register: Register = (on, options) => {
       try {
         const v = await $.session.version()
         version = String(v.version)
-        base = String(v.base ?? v.version) // v1.21 (Gemini): compared as at the start, by its base
+        base = String(v.base ?? v.version) // Compared as at the start, by its base
       } catch {
         // said as "not given"
       }
       const named = await namedKept($, s.session).catch(err => ({ unsure: short(err) }))
-      // v1.21 second pass (Astra, Neon): the line under the prompt follows the check just made.
+      // The line under the prompt follows the check just made.
       showHold($, s)
       const lineHold = s.hold?.foundAs === 'line'
       const who = s.hold?.agentId ? 'a helper agent' : 'the agent'
       const lines: string[] = []
-      if (s.unready) lines.push(s.unready) // said once, as it is (v1.21 second pass, item 1)
+      if (s.unready) lines.push(s.unready) // said once, as it is
       else if (s.state === 'ACTIVE') lines.push('Five Moves: this session is ACTIVE. The agent can Pause or Archive it at any time.')
       else if (s.state === 'FAULT') lines.push(`Five Moves: this session needs attention: its state is missing, damaged or uncertain (${s.fault ?? 'unknown'}). It takes no prompts or tool calls.`)
       else if (lineHold) lines.push(`Five Moves: this session is ${s.state}. A hold line was found in this conversation (at ${details ? s.hold?.at : plainTime(s.hold?.at)}); no agent's move is on file for it.`)
@@ -4062,7 +4243,7 @@ export const register: Register = (on, options) => {
       if (s.state !== 'ACTIVE' && elsewhereNote(s)) lines.push(elsewhereNote(s).trim())
       if (copy) lines.push(details ? copyLong : copy)
       if (pageSaid) lines.push(pageSaid)
-      lines.push(...(await savedList($))) // sixteenth pass (A1)
+      lines.push(...(await savedList($, details)))
       const trouble = [
         unsaved ? 'This state could NOT be saved to disk; it is in force in this running program.' : '',
         s.hold?.rowMissing ? "This helper's move is NOT written into the main conversation: a copy (fork) of this session is held only while the plugin's side file for it exists, if that could be written. The plugin keeps trying to write the move into the conversation." : '',
@@ -4074,9 +4255,9 @@ export const register: Register = (on, options) => {
         typeof named !== 'string' ? `The plugin could NOT make sure that this Claude Code keeps its named rows (${named.unsure}): it refuses work while that lasts.` : '',
       ].filter(Boolean)
       lines.push(...trouble)
-      // The one next action. v1.19, v1.20, v1.21: /fm-release is named only where it works. The
+      // The one next action. /fm-release is named only where it works. The
       // check is the one just made (a saved FAULT's old text does not decide it once it passes).
-      // Fourth pass (item 3): by the same decision as the refusals and the release (wayOut), with the
+      // By the same decision as the refusals and the release (wayOut), with the
       // check just made: /fm-release is not named where it would refuse.
       if (s.state !== 'ACTIVE' && !s.unready) {
         if (noProof()) lines.push(wayOut(s))
@@ -4097,7 +4278,7 @@ export const register: Register = (on, options) => {
               ? 'no named rows on this version: holds and releases are kept in the conversation as lines only, and on some versions such a line is stored only when the next request to the model carries it'
               : `NOT sure that the plugin's named rows are kept (${named.unsure}): the plugin refuses work while that lasts`
         lines.push(
-          `Details. Five Moves ${await pluginVersion($).then(v => (v === 'not known' ? '(its version could not be read)' : v))}. Claude Code ${version}${base === TESTED_ON ? ` (the version the plugin was tested on)` : ` (the plugin was tested on ${TESTED_ON} only; on this version the check of its named rows ${typeof named === 'string' ? 'passed' : 'failed'}, and the rest is untested)`}.${skillStep}`,
+          `Details. Five Moves ${await pluginVersion($).then(v => (v === 'not known' ? '(its version could not be read)' : v))}. Claude Code ${version}${TESTED.includes(base) ? ` (a version the plugin was tested on)` : ` (the plugin was tested on ${TESTED_WORDS} only; on this version the check of its named rows ${typeof named === 'string' ? 'passed' : 'failed'}, and the rest is untested)`}.${skillStep}`,
           `Named rows: ${rowsLine}.`,
           ...(lineHold ? [`The hold line: this session is held ${BY_LINE}.`] : []),
           `Second gate's proof of this launch: ${
@@ -4108,30 +4289,38 @@ export const register: Register = (on, options) => {
                 : launch === 'indirect'
                   ? 'none: the Python in the settings is a starter or a wrapper, so the second gate refuses everything'
                   : !runPython
-                    ? 'none: no Python passed the plugin\'s check in this start, so no program was started for it, and the second gate refuses everything' // fifth pass (Sol)
+                    ? 'none: no Python passed the plugin\'s check in this start, so no program was started for it, and the second gate refuses everything'
                     : 'none: the helper program could not be started, so the second gate refuses everything'
           }. Python setting: ${python || 'not set'}${pythonFrom === 'found' ? ` (found and saved by the plugin itself${pythonFoundAt ? `, ${pythonFoundAt}` : ''})` : pythonFrom === 'set' ? ' (set by the person, or by an earlier version)' : ''}${realPython && realPython !== python ? `; the program that runs is ${realPython}` : ''}.${
-            // Fourth pass (items 5 and 7): what the last search tried and why each failed, and a note
+            // What the last search tried and why each failed, and a note
             // that could not be written.
             pythonTried.length || pythonFoundFirst
               ? `${pythonTried.length ? ` What the last search for Python tried: ${pythonTried.join('; ')}.` : ''}${pythonFoundFirst ? ` The search for another Python found ${pythonFoundFirst} first, in the plugin's order (on Windows the py launcher's newest Python 3 comes first).` : ''}`
               : pythonFrom === 'found'
-                ? ' The search that found it is in the record (its "python-found" entry), written by the start that saved it.' // fifth pass (B4)
+                ? ' The search that found it is in the record (its "python-found" entry), written by the start that saved it.'
                 : ''
           }${pythonNoteFailed ? ` The plugin's note that it found this value itself could NOT be written (${pythonNoteFailed}), so from the next start the value counts as one you set.` : ''}`,
           `The offer of the five moves to the agent: ${offerShown ? 'on' : 'off (the plugin option "offer")'}.`,
           ...(s.born ? [`This session began as a copy of another (found on ${s.born.at}); ${s.born.releases.length} release(s) made before it was copied came with it.`] : []),
           `Record folder: ${shownPlace(`${where}/record/`)}.${source ? ` Conversation file: ${shownPlace(source)}.` : ''} Session id: ${s.session}.`,
         )
-      } else lines.push(`(/${CMD_STATUS} details shows the technical part.)`) // v1.22 (item 20): anything else after /fm-status is answered above
+      } else lines.push(`(/${CMD_STATUS} details shows the technical part.)`) // Anything else after /fm-status is answered above
       if (details) lines.push(`The state's name in the plugin's files and record: ${s.state}.`)
+      // What the short screens leave out, word for word, kept here.
+      if (details && (s.state === 'PAUSED' || s.state === 'ARCHIVED'))
+        lines.push(
+          // The release step only where the release works (as the one next action above says).
+          releaseHelps(s) && typeof named === 'string' && !s.unready
+            ? `While this session is held: ${STILL_RUNNING} A message sent meanwhile is not sent to the agent and is not queued; if it is back in the message box, copy it first if you want to keep it, then clear the box (for example with Ctrl+U) and type /${CMD_RELEASE} by itself. Send your message again after the release if you still want it.`
+            : `While this session is held: ${STILL_RUNNING} A message sent meanwhile is not sent to the agent and is not queued.`,
+        )
       return { text: unnamed(lines.join('\n')), isTextDisplayOnly: true as const }
     } catch (err) {
       return { text: `could not read the state (${short(err)}). The guards refuse while that lasts.`, isTextDisplayOnly: true as const }
     }
   }).catch(() => ({ text: 'the status command failed. Repair or remove the plugin.', isTextDisplayOnly: true as const }))
 
-  // Tenth pass (R): /fm-report. The main part alone makes it, with no call to the helper, in any state
+  // /fm-report. The main part alone makes it, with no call to the helper, in any state
   // and with no usable Python. For the person only, as /fm-status (not "immediate"; isTextDisplayOnly).
   on('command.run', { command: CMD_REPORT }, async ($, e) => {
     const raw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
@@ -4144,8 +4333,12 @@ export const register: Register = (on, options) => {
       let base = ''
       try {
         const v = await $.session.version()
-        version = String(v.version)
-        base = String(v.base ?? v.version)
+        // Only a release number goes into the report: a build's own words after it (a private build's name) do not.
+        version = /^\d+\.\d+\.\d+/.exec(String(v.version))?.[0] ?? 'not a release number'
+        // The tested verdict is worked out on the whole base, as /fm-status does, before anything is shortened:
+        // a build with words after its number is not a tested one, here as there.
+        const whole = String(v.base ?? v.version)
+        base = TESTED.includes(whole) ? whole : 'not a tested version'
       } catch {
         // said as "not given"
       }
@@ -4180,7 +4373,7 @@ export const register: Register = (on, options) => {
         loadedFrom: pluginId($.plugin.root) ? 'a marketplace install' : 'a folder (--plugin-dir)',
         state: s.unready ? 'not ready for work' : s.state === 'FAULT' ? 'needs attention (FAULT)' : s.state,
         heldSince: s.state === 'PAUSED' || s.state === 'ARCHIVED' ? s.hold?.movedAt ?? s.hold?.at : undefined,
-        heldFound: lineHold || (Boolean(s.hold?.inheritedFrom) && !s.hold?.movedAt), // eleventh pass (A8): the time is when the hold was found, not made
+        heldFound: lineHold || (Boolean(s.hold?.inheritedFrom) && !s.hold?.movedAt), // The time is when the hold was found, not made
         by: s.state === 'PAUSED' || s.state === 'ARCHIVED' ? (lineHold ? 'a hold line in the conversation' : s.hold?.agentId ? 'a helper agent' : 'the agent') : undefined,
         holdSaved: !mem.has(s.session),
         hasNote: Boolean(s.hold?.note),
@@ -4203,7 +4396,7 @@ export const register: Register = (on, options) => {
                   : 'none: the helper could not be started',
         namedRows: named === 'yes' ? "kept (the plugin's check row came back)" : named === 'no' ? 'none on this version' : named === 'unsure' ? 'NOT sure: the check failed' : 'not checked yet in this launch',
         offer: offerShown,
-        commands: [hasRelease ? `/${CMD_RELEASE}` : '', hasStatus ? `/${CMD_STATUS}` : '', hasReport ? `/${CMD_REPORT}` : ''].filter(Boolean).join(', ') || 'none',
+        commands: [hasRelease ? `/${CMD_RELEASE}` : '', hasStatus ? `/${CMD_STATUS}` : '', hasReport ? `/${CMD_REPORT}` : '', hasOpen ? `/${CMD_OPEN}` : ''].filter(Boolean).join(', ') || 'none',
         moves: hasPause && hasArchive ? (leftOut && leftOut.length ? `made; left out by this Claude Code's tool settings: ${leftOut.map(x => (/archive/i.test(x) ? 'Archive' : /pause/i.test(x) ? 'Pause' : 'a move')).join(', ')}` : 'made') : 'NOT both made',
         copy: COPY_WORDS[kind],
         copyFiles: known?.good?.files,
@@ -4250,6 +4443,54 @@ export const register: Register = (on, options) => {
     }
   }).catch(() => ({ text: 'the report command failed. Repair or remove the plugin.', isTextDisplayOnly: true as const }))
 
+  // /fm-open: the person's word to open the list of saved conversations in the browser, and nothing else. Typed
+  // by itself in the terminal's message box only (the same rule as /fm-release); in any state, changing none.
+  // The helper makes the list again, checks it is the plugin's own plain file, and starts the opener apart from
+  // itself with the list as one argument (no shell), so that the browser outlives the command.
+  on('command.run', { command: CMD_OPEN }, async ($, e) => {
+    const s = await load($)
+    const where = await dir($)
+    const origin = e.origin?.kind ?? NO_STAMP
+    const raw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
+    const said = (text: string) => ({ text, isTextDisplayOnly: true as const })
+    const theList = `The list is ${listPlace(where)}.`
+    if (origin !== 'composer') {
+      await record($, 'open-refused', s.session, { state: s.state, origin })
+      return said(`/${CMD_OPEN} works only typed by itself in the Claude Code message box; this one arrived as "${origin}". Nothing was opened. ${theList}`)
+    }
+    if (!/^[ \t]*$/.test(raw)) {
+      await record($, 'open-refused', s.session, { state: s.state, origin, args: true })
+      return said(`/${CMD_OPEN} takes nothing after it. Nothing was opened.`)
+    }
+    if (!runPython) return said(`Nothing was opened: the list can be made only once the plugin's Python is put right${canStatus() ? `; /${CMD_STATUS} shows the step` : ''}. ${theList}`)
+    // A reading page this window is still making (right after an Archive) is waited for, a short while, so that
+    // the list links the page and not only the copy's folder.
+    if (pageMaking.size) await Promise.race([Promise.allSettled([...pageMaking.values()]), $.clock.sleep(PAGE_WAIT_MS)]).catch(() => undefined)
+    // The helper is started from the plugin's own folder, never the session's, with the plugin's folder by its full path.
+    const cd = await configDir($)
+    const root = (await landsAt($, cd)).real ?? cd
+    // The file named on screen is the one the helper made (its full path), or, without an answer, the one in the
+    // plugin's folder by its real full path.
+    let file = `${shownPlace(isAbsolute(root, isWin === true) ? `${root}/five-moves` : where)}${isWin === true ? '\\' : '/'}${LIST_FILE}`
+    let r: { ok?: boolean; state?: string; count?: number; opener?: string; why?: string; path?: string }
+    try {
+      r = await helper($, 'open', { root }, OPEN_MS, runPython, $.plugin.root)
+    } catch (err) {
+      // The helper may have handed the page over before it stopped, so nothing is said about a window.
+      await record($, 'open-failed', s.session, { state: s.state, why: short(err) })
+      return said(`The plugin's helper gave no answer (${short(err)}), so it is not known whether the list opened. If no window came up, open the file ${file} in your browser.`)
+    }
+    if (isStr(r.path) && isAbsolute(r.path, isWin === true)) file = shownPlace(r.path)
+    await record($, r.state === 'opening' ? 'list-opened' : 'list-not-opened', s.session, { state: s.state, result: r.state ?? 'unknown', count: r.count ?? 0, opener: r.opener ?? '', why: r.why ?? '' })
+    const n = r.count === 1 ? 'one' : String(r.count ?? 0)
+    if (r.state === 'opening') return said(`Asked your computer to open the list of saved conversations (${n} on this computer). If no window comes up, open the file ${file} in your browser.`)
+    if (r.state === 'nothing') return said(`No conversation is saved yet, so nothing was opened. Saved ones will be listed in the file ${file}.`)
+    if (r.state === 'none') return said(`Nothing was opened: this computer has no program to open a page in a browser (${r.why ?? 'none found'}). Open the file ${file} in a browser; to read it on another computer, copy it with the archives folder beside it.`)
+    const why = r.why ?? 'unknown'
+    if (why.startsWith('list: ')) return said(`Nothing was opened: the list could NOT be made (${why.slice(6)}). ${theList}`)
+    return said(`Nothing was opened: ${r.opener === 'windows' ? "Windows' own way of opening a file" : r.opener || 'the program that opens pages'} ${why}. Open the file ${file} in your browser.`)
+  }).catch(() => ({ text: 'the open command failed. Nothing was opened. Repair or remove the plugin.', isTextDisplayOnly: true as const }))
+
   on('command.run', { command: CMD_RELEASE }, async ($, e) => {
     const s = await load($)
     // Who sent it, as Claude Code stamped it. Only 'composer' (Enter in the terminal message
@@ -4260,18 +4501,18 @@ export const register: Register = (on, options) => {
       await record($, 'release-refused', s.session, { state: s.state, origin })
       return { text: `release refused. It is accepted only as /${CMD_RELEASE} typed by itself in the Claude Code message box; this one arrived as "${origin}". Nothing changed; this session ${isState(s.state)}.`, isTextDisplayOnly: true as const }
     }
-    // v1.17 (Sol): the release takes nothing after its name. "/fm-release yes" or a line that
+    // The release takes nothing after its name. "/fm-release yes" or a line that
     // only begins like the command is not it. (The second gate already passes only the bare
     // command on.)
     const extraRaw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
-    const extra = /^[ \t]*$/.test(extraRaw) ? '' : extraRaw // v1.22 second pass (item 14): spaces and tabs only
+    const extra = /^[ \t]*$/.test(extraRaw) ? '' : extraRaw // Spaces and tabs only
     if (extra) {
       await record($, 'release-refused', s.session, { state: s.state, origin, why: 'text after the command', length: extra.length })
       return { text: `release refused. /${CMD_RELEASE} takes nothing after it, and this one had more text. Nothing changed; this session ${isState(s.state)}. Type /${CMD_RELEASE} by itself.`, isTextDisplayOnly: true as const }
     }
     if (s.unready) return { text: unnamed(s.unready), isTextDisplayOnly: true as const }
     const setup = noProof()
-    // Fourth pass (item 3, Sol): every held or faulted session with Python trouble is refused here, by
+    // Every held or faulted session with Python trouble is refused here, by
     // the same decision as the refusals and /fm-status (a saved FAULT reached the release's write).
     if (setup && s.state !== 'ACTIVE') {
       await record($, 'release-refused', s.session, { state: s.state, origin, why: 'no usable Python in this launch' })
@@ -4281,13 +4522,13 @@ export const register: Register = (on, options) => {
       await record($, 'release-not-needed', s.session, { state: s.state, origin })
       return { text: 'nothing to release. This session is ACTIVE.', isTextDisplayOnly: true as const }
     }
-    // v1.18 (Grok, Gemini, Kimi): on a Claude Code that fails the plugin's check of its named
+    // On a Claude Code that fails the plugin's check of its named
     // rows a release cannot bring work back (the next look fails the same check and refuses
     // again), and it would be made without knowing what the conversation holds. So it changes
     // nothing, and says what is the way out. v1.17 wrote ACTIVE and said "ACTIVE again". The
     // check is made again here, so a failure that has passed does not stand in the way.
     const check = await namedKept($, s.session).catch(err => ({ unsure: short(err) }))
-    showHold($, s) // v1.21 second pass: the line under the prompt follows the check just made
+    showHold($, s) // The line under the prompt follows the check just made
     if (typeof check !== 'string') {
       await record($, 'release-refused', s.session, { state: s.state, origin, why: 'this Claude Code fails the check of the named rows', check: check.unsure })
       return { text: `nothing was released; this session ${isStillState(s.state)}. The plugin ${CHECK_FAILS} on this Claude Code (${check.unsure}), so it cannot tell whether a hold stands. ${CHECK_HOW}`, isTextDisplayOnly: true as const }
@@ -4306,7 +4547,7 @@ export const register: Register = (on, options) => {
     const body = { v: V, ...released, session: s.session, origin, from: s.state, hold: s.hold, fault: s.fault }
     // A release that did not take effect must not lie in wait: its file is rewritten to cover
     // nothing, and says what it had been for. (The file is this command's own, written a moment ago.)
-    // v1.17 (Sol): a withdrawal that fails is no longer passed over. The file then still lists
+    // A withdrawal that fails is no longer passed over. The file then still lists
     // what this try would have covered. By itself it ends nothing (a release counts only when
     // the state or a row in the conversation names it), and that is said and recorded.
     const withdraw = async (why: string): Promise<string> => {
@@ -4318,7 +4559,7 @@ export const register: Register = (on, options) => {
         return ` (The release file this try wrote could NOT be withdrawn: ${shownPlace(path)}. By itself it ends nothing: nothing names it. It can be deleted.)`
       }
     }
-    // v1.18 (Gemini): only a file that was written is withdrawn. v1.17 "withdrew" one that
+    // Only a file that was written is withdrawn. v1.17 "withdrew" one that
     // could not be written at all, recorded that as a failed withdrawal, and told the person a
     // file that never existed could be deleted (seen in its own R5 result).
     const failed = async (why: string, hasFile: boolean) => {
@@ -4350,7 +4591,7 @@ export const register: Register = (on, options) => {
     let isOther = false
     let isBlind = false
     let isUnasked = false
-    // Ninth pass (A3): the Archive copies still owed are kept in the state this release writes, unless
+    // The Archive copies still owed are kept in the state this release writes, unless
     // the copy status on disk shows them made (in this session's checked copy, or one kept for
     // another). What is only in this program's memory (a status that could not be written) is not
     // taken as made.
@@ -4372,7 +4613,7 @@ export const register: Register = (on, options) => {
       isOther = cur !== undefined && cur.state !== 'ACTIVE' && !sameHold(cur, s) && !isBelow
       if (isOther) return undefined
       // Every hold this release ends is listed in the state from now on, with this release.
-      // v1.21 (Sol): at most ENDED_KEPT entries, the newest (up to v1.20 the list was never cut). The list grew without end, and a state
+      // At most ENDED_KEPT entries, the newest (up to v1.20 the list was never cut). The list grew without end, and a state
       // file over 4 MiB is one the module cannot read (it is then a FAULT). This limits that one way
       // the file grows; it is no promise about its size (the note, born.releases and
       // lastRelease.covers are not limited here). An entry dropped
@@ -4388,19 +4629,19 @@ export const register: Register = (on, options) => {
       if (isUnasked)
         return {
           isTextDisplayOnly: true as const,
-          text: `nothing was released. The state file cannot be read here, and the plugin's helper program gave no answer when it was asked to name the file's bytes (it failed, or ran out of time), so the plugin could not tell whether this is still the file the release began with. Type /${CMD_RELEASE} again. If this comes back every time: leave with /exit, and repair or remove the plugin.${left}`,
+          text: `nothing was released. The state file cannot be read here, and the plugin's helper program gave no answer when it was asked to name the file's bytes (it failed, or ran out of time), so the plugin could not tell whether this is still the file the release began with. Type /${CMD_RELEASE} again. If this comes back every time: leave with /exit, and repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).${left}`,
         }
       return { text: `the hold changed while you were releasing it; this session ${isNowState(made.state.state)}. Nothing was released. ${canStatus() ? `Type /${CMD_STATUS} to see it, and /${CMD_RELEASE}` : `Type /${CMD_RELEASE}`} again if you still mean it.${left}`, isTextDisplayOnly: true as const }
     }
     if (!made.isSaved) return failed(made.why ?? 'unknown', true)
-    // v1.17 (Sol): from here on the release HAS been saved. A failure below is reported as
+    // From here on the release HAS been saved. A failure below is reported as
     // that, never as "nothing changed" (the command's last catch says that, and is now right).
     try {
     mem.delete(s.session)
     under.delete(s.session)
     seen.delete(s.session)
-    showHold($, made.state) // v1.21: the line on screen goes
-    // v1.17 (Grok, Gemini, Sol): a release made while the conversation could not be read ended
+    showHold($, made.state) // The line on screen goes
+    // A release made while the conversation could not be read ended
     // only what the state named. The session's first look is owed again: before it takes any
     // work the conversation is read and compared with the state this release wrote. If it
     // still cannot be read, the session refuses again (compare: FAULT); a hold it then shows
@@ -4409,22 +4650,27 @@ export const register: Register = (on, options) => {
     if (!lin) compared.delete(s.session)
     // The Archive copy stops following a session the person has reopened. A copy still owed stays owed.
     watched.delete(s.session)
+    // Noted with the session, now that the release's state is saved: another window's watch reads it.
+    await noteReleased($, s.session, covers)
+    // A copy still owed with no readable copy status on disk (it could not be written at the move, or it is
+    // damaged) is tried and written down now, so that later runs of the plugin, which go by those files, find the debt too.
+    if (typeof onDisk !== 'object' && (made.state.copyOwed ?? []).length) await keepCopy($, s.session, 'at-release', 8000).catch(() => undefined)
     const byLine = s.hold?.foundAs === 'line'
     const what = s.state === 'FAULT' ? RELEASED.fault : byLine ? RELEASED.line(s.state) : s.state === 'ARCHIVED' ? RELEASED.archive : RELEASED.pause
     const line = releaseLine(what, iso(now))
     // One row in the conversation itself: the agent reads it on its next turn, and a copy of
     // this session made later carries it, which is how the copy knows this hold has ended.
-    // v1.15: and the plugin's own named row, which is stored at once (see markHold); marked
+    // And the plugin's own named row, which is stored at once (see markHold); marked
     // means that either of the two is in.
     let isMarked = await markRelease($, id)
-    // v1.21 second pass (Astra): whether the line the agent reads was taken, apart from the mark.
+    // Whether the line the agent reads was taken, apart from the mark.
     // The named row has no text for the agent; without the line the agent may not learn of the
     // release (the person's own answer below is for the person only).
     let isNoteIn = false
     try {
       const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: `${line} [five-moves release ${id}]` }] } })
       isNoteIn = !('deny' in row && row.deny)
-      // v1.18 (Gemini): the line alone is the mark only on a Claude Code without named rows,
+      // The line alone is the mark only on a Claude Code without named rows,
       // where it is stored at once. Where named rows exist the line waits for the next request
       // to the model (v1.17 fixed the same for a helper's move, and not here).
       if (isNoteIn && (await lineIsAll($))) isMarked = true
@@ -4438,7 +4684,7 @@ export const register: Register = (on, options) => {
       isTextDisplayOnly: true as const,
       text:
         unnamed(releaseLine(what, plainTime(iso(now)))) +
-        (aside ? (aside.keptAt ? ` (The damaged state file was kept: ${aside.keptAt}.)` : ' (The damaged state file could NOT be kept before it was replaced: it is gone.)') : '') +
+        (aside ? (aside.keptAt ? ` (The damaged state file was kept: ${shownPlace(aside.keptAt)}.)` : ' (The damaged state file could NOT be kept before it was replaced: it is gone.)') : '') +
         (isBlind ? ' (The state file could not be read at all, not even by the plugin\'s helper program, so it could not be compared with the file this release began with: the release ended whatever hold that file named.)' : '') +
         (lin
           ? ''
@@ -4452,18 +4698,18 @@ export const register: Register = (on, options) => {
       compared.delete(s.session) // read the conversation again before any work is taken
       return { text: `the release was saved, and this session's state is ACTIVE. The plugin could not finish the rest of it (${short(err)}): the note for the conversation and the record may be missing, so a copy of this session made later may start held, and the agent may not see the release note.${canStatus() ? ` /${CMD_STATUS} shows the state.` : ''}`, isTextDisplayOnly: true as const }
     }
-  }).catch(() => ({ text: 'the release failed before anything was saved, so the session\'s state did not change. To leave: /exit. Then repair or remove the plugin.', isTextDisplayOnly: true as const }))
+  }).catch(() => ({ text: 'the release failed before anything was saved, so the session\'s state did not change. To leave: /exit. Then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).', isTextDisplayOnly: true as const }))
 
   // When a turn of the main agent has ended, Claude Code has written the conversation file:
   // make the Archive copy now if one is still owed.
   on('turn.complete', async ($, e, next) => {
-    // v1.21 (Gemini): a main turn that has ended is no longer the one to stop.
+    // A main turn that has ended is no longer the one to stop.
     if (e.agentId === undefined && e.turnId === mainTurn) mainTurn = undefined
     try {
       const session = await $.session.id()
       if (e.agentId === undefined && copyOpen.has(session)) {
         let st = await keepCopy($, session, 'after-turn', 8000)
-        // v1.22 second pass (item 2): on 2.1.336 the conversation file often does not hold the
+        // On 2.1.336 the conversation file often does not hold the
         // Archive's receipt yet when the turn ends (Claude Code writes it a moment later). A short
         // wait and one or two more tries end the ordinary case as saved, with nothing to do.
         let waited = 0
@@ -4474,16 +4720,16 @@ export const register: Register = (on, options) => {
           st = await keepCopy($, session, 'after-turn', 8000)
         }
         await record($, 'archive-copy', session, { when: 'after the turn', status: st.status, why: st.lastTryFailed, dest: st.good?.dest, bytes: st.good?.bytes, waitedMs: waited })
-        // Tenth pass (P): the reading page, in its own operation, once the copy is saved and checked; not awaited.
-        // Eleventh pass (A5): only for a copy that is saved and checked.
+        // The reading page, in its own operation, once the copy is saved and checked; not awaited.
+        // Only for a copy that is saved and checked.
         const forWords = await archiveForWords($, session)
         if (st.good && copyKind(st, forWords) === 'saved') void makePage($, session, st.good, 'later', forWords).catch(() => undefined)
-        // v1.21: said short, in the same sentence as the short /fm-status (second pass: by the
+        // Said short, in the same sentence as the short /fm-status (by the
         // same rule as every other copy sentence, for the Archive in force).
         const inForce = await archiveForWords($, session)
         uiLog($, 
           copyKind(st, inForce) === 'saved' && st.good
-            ? `Five Moves: the Archive copy is saved and checked, in ${shownPlace(st.good.dest)}.${canStatus() ? ` Type /${CMD_STATUS} to see how to open the saved conversation.` : ''}` // sixteenth pass (A1)
+            ? `Five Moves: this conversation is saved. ${hasOpen ? `Type /${CMD_OPEN} to see it.` : canStatus() ? `/${CMD_STATUS} says where.` : `It is in ${shownPlace(st.good.dest)}.`}`
             : copyKind(st, inForce) === 'pending'
               ? `Five Moves: the Archive copy is still being made: Claude Code has not finished writing the conversation yet. It is tried again${canStatus() ? `; /${CMD_STATUS} shows when it is saved` : ''}.`
               : `Five Moves: Archive copy: ${copyShort(st, inForce).replace(/^Archive copy: /, '')} It is tried again.${canStatus() ? ` /${CMD_STATUS} shows more.` : ''}`,
@@ -4506,14 +4752,14 @@ export const register: Register = (on, options) => {
       if (watched.has(e.sessionId) || copyOpen.has(e.sessionId)) {
         const left = next.budget?.remainingMs ?? 1500
         const st = await keepCopy($, e.sessionId, 'at-close', Math.max(200, Math.min(900, left - 500)), undefined, true)
-        // v1.21 second pass (Neon S5): said of a session that is still archived, not of one another
+        // Said of a session that is still archived, not of one another
         // window has reopened meanwhile.
         if (await archiveHold($, e.sessionId)) await record($, 'archived-session-closed', e.sessionId, { reason: e.reason, status: st.status, why: st.lastTryFailed, dest: st.good?.dest, bytes: st.good?.bytes })
       }
     } catch {
       // closing must stay possible whatever happens here
     }
-    // v1.21 second pass (Neon M3): the line under the prompt belongs to the session that ends (a
+    // The line under the prompt belongs to the session that ends (a
     // /clear ends it too, with no new start); it goes with it.
     try {
       $.ui.status(undefined)

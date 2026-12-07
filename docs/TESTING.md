@@ -14,7 +14,8 @@ your own Claude Code is read or changed.
 | `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22). |
 | `kit/drawn.py` | Plays what the app sends onto a terminal of its size, so that the cases read words as they were drawn, not only as sent (Claude Code 2.1.337 sends only the letters that changed; v1.22's fifteenth pass). A failed case keeps `drawn_<name>.txt` beside `screen_<name>.txt`. |
 | `kit/reading/` | The reading page's own tests (`test_reading.py`, Python alone) and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs them. |
-| `kit/offline.py` | Runs the offline tests (the main part's and the reading page's), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
+| `kit/agree.py` | Checks that the pages and files agree with each other: the plugin's version, the Claude Code version it was tested on (in the code, the workflow and the pages), the links between the pages, the command that turns the plugin off in every message that says work stays refused, and the commands on both front pages. Python alone; `offline.py test` runs it. |
+| `kit/offline.py` | Runs the offline tests (the main part's and the reading page's, and `kit/agree.py`), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
 | `kit/try_it.py` | A launcher for trying the install by hand: a shell of its own with an empty Claude Code, the stand-in, and a local copy of this repository behind the front page's install lines. |
 | `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2). Not plugins to install. |
 | `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. |
@@ -48,6 +49,9 @@ python3 -I -X utf8 kit/offline.py
 python3 -I realmodel/run.py --dry-run --claude "$(command -v claude)" --results realmodel/dry-run-new
 ```
 
+The dry run needs Claude Code 2.1.336 for Linux x64 itself: `--claude` must name that program (it is
+checked by its SHA-256 before anything starts, and any other build stops the run).
+
 `kit/cases.py P A` runs chosen groups (a name that is no group is an error, and nothing is run or
 removed); `--results FOLDER` puts the evidence elsewhere; `FM_SCRATCH` moves the test runs' own folders
 (by default `fm-kit-v1.22` in the system's temporary folder). `kit/offline.py test` or `validate` runs
@@ -65,13 +69,16 @@ On Windows: `WINDOWS.md`.
 - Mondays at 07:23 UTC, on the default branch, and by hand as "Linux full check": that, the whole kit,
   and the runner's dry run, on Linux.
 - By hand only: "Windows full check" (the offline part and the whole kit on Windows), "macOS release
-  trial" (the offline part and group R on a Mac), "Linux dry run only", and "Linux full check on the
+  trial" (the offline part and group R on a Mac), "macOS first start with Apple's Python" (Homebrew's,
+  python.org's and MacPorts' Pythons moved aside on GitHub's Mac, then the first start with no Python set:
+  case M1 checks that Apple's `/usr/bin/python3` is never started, and says what the plugin found), "Linux
+  dry run only", and "Linux full check on the
   newest Claude Code" and "Windows full check on the newest Claude Code" (the offline part and the whole
   kit, without the dry run).
-- **Which Claude Code.** Pushes, pull requests and the other choices use 2.1.336, the version the plugin was
-  tested on. The Monday run and the two "newest" choices use Anthropic's newest release, read at the run's
-  start, for the offline part and the cases; the dry run stays on 2.1.336, because the runner checks that
-  version's own file. So a red Monday run while the latest push is green points at a change in Claude Code,
+- **Which Claude Code.** Pushes, pull requests and the other choices use 2.1.337, the newest version the
+  plugin was tested on. The Monday run and the two "newest" choices use Anthropic's newest release, read at
+  the run's start, for the offline part and the cases; the dry run uses 2.1.336, the version of the
+  supervised real-model test, because the runner checks that version's own file. So a red Monday run while the latest push is green points at a change in Claude Code,
   and "Start here.txt" then says first that a newer Claude Code was used.
 - Every run downloads its Claude Code from Anthropic's release site and checks it against that release's
   own list (its version, size and SHA-256) before using it. No account, key or real model is used.
@@ -122,6 +129,45 @@ fourteenth):**
 
 ## Last full run (v1.22)
 
+**This build, v1.22 after its nineteenth pass** (`/fm-open` with the system's own opener and no test branch
+in the shipped helper; the four shorter screens; the reading pages' record keyed by the copy's own name; the
+fixes of the spot checks of 2026-12-06):
+
+- Kit, by the project manager on a frozen copy of this build, Linux, Claude Code 2.1.337: 215 cases, 196
+  passed, 18 known limits, 1 not run (U18, Windows only), 0 failed; 1597 of 1597 checks held. Validation of
+  the plugin and of the marketplace passed.
+- The same on Claude Code 2.1.336: 215 cases, 196 passed, 18 known limits, 1 not run, 0 failed; 1597 of 1597
+  checks held. The plugin's files were the same before and after both runs. The rehearsal of the supervised
+  test (dry run, no real model) on 2.1.336: ran to its end, no escape after a hold.
+- On GitHub (trial-19): the quick check passed (run 47756956602); the macOS first start with Apple's Python
+  passed (47756990660); the macOS release trial passed (47757002552); the Linux rehearsal of the supervised
+  test passed (in 47756967308). The Linux full check missed one check of U44, a fault of the kit's own
+  question (it asked the opener a second time without the desktop it had set for the first; GitHub's Linux
+  has no desktop); fixed in the kit, no plugin file changed.
+- On GitHub, Windows full check (47756978721): passed. 215 cases, 194 passed, 16 known limits, 5 not run on
+  Windows, 0 failed; 1525 of 1525 checks held.
+- After the kit's fix to U44: the helper group with no desktop set, by the project manager on Linux, 41
+  cases, 0 failed, 619 of 619 checks. GitHub's Linux full check was not run again on the fixed kit (GitHub
+  started no more runs for this private repository that day).
+- For information, not a pass: the helper's tests on GitHub's Mac (47757014755) miss in the same five
+  helper cases (U1, U5, U6, U22, U25) on the kit's own Python 3.13 (481 of 512 checks) as on Apple's 3.9.6
+  (479 of 512), so those misses are the Mac's, not Python 3.9's. The whole kit on Linux with Python 3.9 as
+  the plugin's Python, its lowest-version lines lowered in that runner's copy only (47757027855): 1596 of
+  1597, the only miss the same U44 check as on the regular Python. The lowest Python stays 3.10.
+- Changed in the eighteenth and nineteenth passes: T34 (the stand-in in the kit's own throwaway copy of the
+  plugin; the no-desktop step on the shipped plugin), U44 (new: the opener is fixed in the shipped helper),
+  U4 (the opener reads nothing that could name another program), U40 (the record found under any spelling
+  of the config folder; a record of the wrong shape), U41, M1, T21 (reads the plugin's own record).
+- New cases in the seventeenth pass: T34 (`/fm-open` in the real app: the first `/fm-status` after an Archive names
+  it, the opener is handed the list alone with the person's environment, `claude -p` is refused, a Linux
+  with no desktop and an opener that fails are said), T35 (an Archive released and later paused in another
+  window is not copied again), U40 to U43 (the list of saved conversations, the reading pages' record, the
+  second guard and `/fm-open`, no page from a copy that fails its check), and M1 (a Mac's first start with
+  only Apple's Python; it runs on GitHub's Mac job only). The offline part now also checks that the version
+  numbers, the tested version and the links between the pages agree (`kit/agree.py`, run by `offline.py test`).
+
+**Earlier builds of v1.22:**
+
 2026-12-06, 01:44 to 02:42 EST, Linux, Claude Code 2.1.337, by the project manager on a frozen copy of the
 build of v1.22's fifteenth pass (the plugin as after its fourteenth; the kit reads the screen as drawn, see
 `kit/drawn.py`):
@@ -139,8 +185,7 @@ plugin (v1.22's fourteenth pass; the kit then had 207 cases):
 
 - Kit: 207 cases (171 in the real app, 36 of the helper alone). 188 passed, 18 confirmed a known limit
   (all older ones; no v1.22 case is a limit), 0 failed, 1 not run (U18, Windows only). 1541 of 1541 checks held.
-  The first start after an install (T29), 40 times in all on this plugin: every round passed (see
-  `CHANGES_v1.22.md` for the orders seen). (An offline test also runs every order of the two loads' steps.)
+  The first start after an install (T29), 40 times in all on this plugin: every round passed. (An offline test also runs every order of the two loads' steps.)
 - Offline tests: 581 of 581, and the reading page's own tests 25 of 25. Validation of the plugin and of
   the marketplace: passed, no warning.
 - The same build, checked again on a frozen copy on Linux by the project manager (21:23 to 22:24): the

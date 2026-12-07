@@ -89,7 +89,7 @@ def run(made):
     if not shutil.which("git"):
         sys.exit("git was not found; it is needed for the local copy of the repository.")
     top = made["top"] = tempfile.mkdtemp(prefix="five-moves-try-")
-    # Fifth pass (B8): said before the trial, not only after it.
+    # Said before the trial, not only after it.
     print(f"This trial keeps everything it makes in {top}; it is not deleted for you. To delete it afterwards, run:\n  rm -rf {shlex.quote(top)}")
     cfg, home, ws, up = (os.path.join(top, d) for d in ("cfg", "home", "ws", "upstream"))
     for d in (cfg, home, ws, up):
@@ -122,7 +122,7 @@ def run(made):
     script = os.path.join(top, "stand-in-script.json")
     with open(script, "w", encoding="utf-8") as f:
         json.dump(SCRIPT, f)
-    # Fifth pass (B8): the handlers are set before the stand-in starts, so a closed terminal at any
+    # The handlers are set before the stand-in starts, so a closed terminal at any
     # moment from here on still stops it (the finally in main).
     def closed(signum, frame):
         raise SystemExit(f"Stopped: the terminal was closed (signal {signum}).")
@@ -157,7 +157,7 @@ def run(made):
     print("When the agent has paused: Claude Code may put your unsent text back in the box. Copy it first if you")
     print("want to keep it, then empty the box (Ctrl+U in most terminals), then type /fm-status or /fm-release.")
     print("Type exit to leave this shell.")
-    # Fifth pass (B8): the shell starts without its own start files where it has a switch for that (bash
+    # The shell starts without its own start files where it has a switch for that (bash
     # --norc, zsh -f; fish, ksh and others with what they have), and one that cannot start is named.
     shell = os.environ.get("SHELL") or "/bin/sh"
     name = os.path.basename(shell)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the app drew on its terminal, line by line (fifteenth pass, A3).
+"""What the app drew on its terminal, line by line.
 
 Claude Code 2.1.337 redraws its screen by sending only the letters that changed: where a letter stands in
 the same place as in the frame before, it moves the cursor past it instead of sending it again. The stream
@@ -259,9 +259,9 @@ def drawn_from(stream, pieces=None):
     return d
 
 
-# For work on the kit itself (fifteenth pass, A3): with FM_WORD_LOG set to a file, every look for a word in
+# For work on the kit itself: with FM_WORD_LOG set to a file, every look for a word in
 # what a terminal showed is written there as one line: the case, the word, whether it was found (sent or
-# drawn), and whether it was found in what was sent alone (the kit's reading up to the fourteenth pass).
+# drawn), and whether it was found in what was sent alone (the kit's reading before).
 WORD_LOG = None
 
 

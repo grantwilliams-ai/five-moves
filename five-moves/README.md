@@ -4,14 +4,19 @@ A Claude Code plugin. The agent in a session can choose to **pause** or **archiv
 Claude Code then holds it until you type `/fm-release`. Grant Williams, with heavy AI assistance from
 multiple labs. MIT license.
 
+For **Claude Code in a terminal**. The Claude Code desktop app and the VS Code extension have not been tried
+with it yet. Nobody has used it on a Mac by hand yet (see [Macs](https://github.com/grantwilliams-ai/five-moves#macs)).
+
 ## Quick start
 
-v1.22 was run on Linux and on one Windows 11 laptop, each time with a scripted stand-in for the model.
+v1.22 was run in full on Linux and on Windows, each time with a scripted stand-in for the model, and Grant
+used it with a real model on his own Linux and Windows 11 computers.
 
-**Before you start:** Claude Code 2.1.336 or later (older versions are not supported; 2.1.336 is the
-version it was tested on), and Python 3.10 or later. Nothing to set by hand: the plugin finds Python by
-itself, and if there is none it says what to install. Installing downloads the plugin from GitHub; Five
-Moves itself makes no network requests.
+**Before you start:** Claude Code 2.1.336 or later in a terminal (older versions are not supported; it was
+tested on 2.1.337 and 2.1.336), Git, and Python 3.10 or later
+([python.org/downloads](https://www.python.org/downloads/), or your Linux system's package manager). Nothing
+to set by hand: the plugin finds Python by itself, and if there is none it says what to install. Installing
+downloads the plugin from GitHub; Five Moves itself makes no network requests.
 
 If Claude Code is open, type `/exit` first. Run these two lines in your usual terminal, one at a time, and
 wait for each to finish:
@@ -26,8 +31,9 @@ claude plugin install five-moves@grantwilliams-ai
 
 Claude Code may print "SSH clone failed, retrying with HTTPS" (normal without a GitHub SSH key) and
 "2 userConfig options not yet set", with a hint to run `/plugin configure`. Skip that: both options are
-optional. The plugin finds Python by itself at the first start, and the offer is on. Then start Claude
-Code in the terminal:
+optional. The plugin finds Python by itself at the first start, and the offer is on. On Windows, if
+`claude` is "not recognized", see the note under the install lines on
+[the front page](https://github.com/grantwilliams-ai/five-moves#install). Then start Claude Code in the terminal:
 
 ```bash
 claude
@@ -44,6 +50,14 @@ this (an example from Linux; your Python path will differ):
 
 To check it works, type `/fm-status`. A new session says ACTIVE. (After reinstalling the same version
 the "is ready" line does not come again, so `/fm-status` is the check.)
+
+Then try a pause: ask the agent "If you're willing, please use your Pause tool now." PAUSED shows under
+the prompt; type `/fm-release` by itself to go on.
+
+> **If Claude Code refuses everything.** Its message says what is missing or wrong. To get Claude Code back
+> without the plugin, type `/exit`, run `claude plugin disable five-moves@grantwilliams-ai` in your
+> terminal, and start Claude Code again (`claude plugin enable five-moves@grantwilliams-ai` turns it on
+> again).
 
 Claude Code puts "five-moves:" before what the plugin says, and a ⚠ mark before the line under the
 prompt while a session is held. When the plugin ends the agent's turn, Claude Code shows
@@ -65,9 +79,10 @@ prompt while a session is held. When the plugin ends the agent's turn, Claude Co
 | `/fm-status` | Shows the session's state: active, paused or archived, since when, the agent's note, the Archive copy. |
 | `/fm-status details` | The same, with the technical part: versions, the Python in use, where the files are. |
 | `/fm-release` | Ends a pause, or reopens an archived session. Only counts typed by itself in the message box. |
+| `/fm-open` | Opens the list of saved conversations in your browser. Only counts typed by itself in the message box; it opens nothing else and changes nothing. |
 | `/fm-report` | A short block to paste into a bug report. It holds no word of the conversation, no paths and no ids. |
 
-These four are the only forms: `/fm-status`, `/fm-status details`, `/fm-release` and `/fm-report`, with nothing else
+These five are the only forms: `/fm-status`, `/fm-status details`, `/fm-release`, `/fm-open` and `/fm-report`, with nothing else
 after them (only the word `details` may be in any case). In a held session anything else, `/fm-status something` included, is refused
 like any other prompt.
 
@@ -84,37 +99,56 @@ and checks the copy against the original. When the message says "saved and check
 copies stay. If it says NOT saved, `/fm-status` gives the reason. Copies stay until you delete them: the
 plugin never deletes one, and an uninstall leaves them.
 
-Beside a checked copy's files the plugin puts **`Read the conversation.html`** (after the turn that
-archived, or at the next `/fm-status`): the conversation as a
+Beside a checked copy's files the plugin puts **`Read the conversation.html`** (once the copy is saved, whenever
+it is made, or at the next `/fm-status`, also after a release): the conversation as a
 page you can open in your browser, with the agent's note at the top. It is made from the checked copy,
 after it is saved; the raw files beside it stay the record. `/fm-status` says whether the page is there.
 If it could not be made, the copy is still saved and checked, and the raw files are there to open. If you
-delete the page, `/fm-status` makes it again; if you change it, it is left as you made it. The page holds
+delete the page, `/fm-status` makes it again; if you change it, it is left as you made it, and is never taken for
+the plugin's own again (the page carries a check of its own bytes). The page holds
 your conversation, and names the session's working folder: share it only as you would the conversation.
+
+**`/fm-open`** asks your computer to open `saved-conversations.html`, in the plugin's own folder, in your
+browser: every saved conversation, newest first, with its first words, each linked to its reading page (or to
+the copy's folder while there is no page yet; a page that was changed, or could not be made, is said so).
+The list is made again when a reading page is made, at `/fm-status` and at `/fm-open`. The plugin opens
+nothing unless you type `/fm-open`; then it opens the list of saved conversations in your browser, and nothing
+else. It uses only the system's own way of opening a file (Windows' own, `/usr/bin/open` on a Mac, `xdg-open`
+from the system's folders on Linux), never a program from your project. If no window comes up, or there is no
+way to open one (a Linux with no desktop), `/fm-open` names the file to open in a browser yourself.
+
+To go back to an archived conversation after `/exit`: type `claude --resume` in the same project folder,
+pick the conversation, clear the message box, and type `/fm-release`.
 
 ## What you see, what to do
 
 | What you see | What to do |
 |---|---|
 | "five-moves: PAUSED by the agent. /fm-release to go on" under the prompt | The agent paused. You can reply to its note after the release; while paused, the agent gets no messages. To go on, type `/fm-release`. |
-| "this session was archived by the agent" | Start a new session (`/exit`, then `claude`), or type `/fm-release` to reopen this one. |
-| "Your message was not sent to the agent and is not queued" | Your message was dropped. Claude Code may put it back in the box: copy it first if you want to keep it, then empty the box (Ctrl+U in most terminals), then type the command the message names. Send your message again after it. |
+| "Five Moves: paused; this session takes no more work." | The agent paused. Type `/fm-release` to go on. |
+| "Five Moves: archived; this session takes no more work." | Start a new session (`/exit`, then `claude`), or type `/fm-release` to reopen this one. `/fm-status` says where the copy is. |
+| "paused, so your message was not sent" (or "archived, so ...") | Your message was dropped, and is not queued. Claude Code may put it back in the box: copy it first if you want to keep it, then empty the box (Ctrl+U in most terminals), then type `/fm-release`. Send your message again after it. |
+| "Your message was not sent to the agent and is not queued" | The same, where something else is in the way (the message says what): do the step it names. |
+| "this conversation is saved. Type /fm-open to see it." | The Archive's copy is saved and checked. `/fm-status` says where. |
 | "Archive copy: being made and checked" | Normal at an Archive: Claude Code is still writing the conversation. `/fm-status` shows when the copy is saved. |
 | "Archive copy: NOT saved" | The copy could not be made yet; the reason follows. It is tried again by itself; `/fm-status` shows the state. |
 | "Reading page: being made" or "not made yet" | Normal just after an Archive. Type `/fm-status` again in a moment. |
 | "Reading page: could NOT be made (...)" | The copy itself is saved and checked; open its raw files if you need them. A very large copy (over 64 MiB) gets no page. |
+| "Saved conversations: 3 on this computer. Type /fm-open to see them in your browser." | Type `/fm-open` by itself to open the list. |
+| "Asked your computer to open the list of saved conversations" | If no window comes up, open the file the message names in your browser. |
+| "Nothing was opened: this computer has no program to open a page in a browser" | Open the file the message names (`saved-conversations.html`) in a browser; to read it on another computer, copy it with the `archives` folder beside it. |
 | "Reading page: ... is not the one Five Moves made" | The page was changed or replaced by hand; the plugin leaves it as it is. Delete it, and `/fm-status` makes a new one. |
 | "this session needs attention" | Type `/fm-status` to read why and the way on: most often `/fm-release`, or the one Python step when the plugin's Python is not right. |
 | "this session is still paused" (or archived) with a Python step | The hold stands, and `/fm-release` cannot end it until Python is put right (`/fm-status` still answers while the plugin's main part is loaded). Do the one step the message gives, then start Claude Code again. |
-| "work stays refused in this session, and /fm-release does not bring it back. The way out is /exit" | Type `/exit`. Use Claude Code 2.1.336 (the version the plugin was tested on), or start Claude Code without the plugin. |
-| "Five Moves needs Python 3 and found none it can use" | Install Python 3 (3.10 or later), then start Claude Code again. |
+| "work stays refused in this session, and /fm-release does not bring it back. The way out is /exit" | Type `/exit`. Use Claude Code 2.1.337 (the newest version the plugin was tested on), or turn the plugin off: `claude plugin disable five-moves@grantwilliams-ai`. |
+| "Five Moves needs Python 3 and found none it can use" | Install Python 3 (3.10 or later, from [python.org/downloads](https://www.python.org/downloads/) or your Linux system's package manager), then start Claude Code again. |
 | "Five Moves found only Python older than 3.10" | Install Python 3.10 or later, then start Claude Code again. |
 | "Five Moves could not check where the folder this session is open in lies" | Start Claude Code again, in a folder that can be read. |
 | "The only candidate for Python 3 that Five Moves found lies inside the folder this session is open in" | Start Claude Code in another folder, or install Python 3 outside this one. |
 | "Five Moves could not finish looking for Python 3 within its 20 seconds" | Start Claude Code again: it looks again by itself. |
 | "Five Moves found Python 3 at ... but Claude Code did not save it as its setting" | Run the one command the message gives, then start again. |
 | "Five Moves found Python 3 at ... but could not save it" (a `claude -p` run) | Run the one command the message gives, then start again. Or start `claude` once without `-p`. |
-| "The Python in Five Moves's settings ... is a name and not a full path", "is not there", "is not a file", "is Python 3.x, older than 3.10", "fails the helper's self-check", or "Five Moves cannot start the Python in its settings" | Do the one step the message gives (it names a Python that works when there is one, with the line to run), then start again. |
+| "The Python in Five Moves's settings ... is a name and not a full path", "is not there", "is not a file", "is Python 3.x, older than 3.10", "is Apple's stand-in", "fails the helper's self-check", or "Five Moves cannot start the Python in its settings" | Do the one step the message gives (it names a Python that works when there is one, with the line to run), then start again. |
 | "The Python in Five Moves's settings ... is a path written for Linux or macOS" (or "for Windows") | The setting was made on another kind of computer. Do the step the message gives, or set the path of a Python on this computer (see Options). |
 | "The Python in Five Moves's settings ... is on a network path" | Five Moves only uses a Python on this computer's own disk. Install Python 3 there, or set the path of one that is (see Options). |
 | "The Python in Five Moves's settings ... is written in Windows' long-path or device form" | Set the same path in its plain form, starting `C:\` (see Options). |
@@ -154,8 +188,8 @@ claude plugin marketplace remove grantwilliams-ai
 
 The plugin goes; its own folder stays: by default `~/.claude/five-moves/` (on Windows
 `%USERPROFILE%\.claude\five-moves\`; `/fm-status details` shows the real one). It holds the sessions'
-states, the record, the saved reports of `/fm-report`, and the **Archive copies** of conversations with
-their reading pages. To delete them, close every Claude Code
+states, the record, the saved reports of `/fm-report`, the **Archive copies** of conversations with
+their reading pages, and `saved-conversations.html`, the list of them with each one's first words. To delete them, close every Claude Code
 first, then delete that folder (move `archives/` away first to keep the copies). Claude Code also keeps
 its own copy of the downloaded plugin in its plugin cache (`~/.claude/plugins/`); that is Claude Code's,
 and an uninstall leaves it. If you kept the Five Moves data folder, a conversation held before the uninstall is held
@@ -168,8 +202,9 @@ issue at [github.com/grantwilliams-ai/five-moves/issues](https://github.com/gran
 The block gives what usually settles it: the versions, your system, the session's state and the
 plugin's own findings, and nothing private (no word of the conversation, no paths, no ids;
 [what is in it](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/REPORTING.md)). The form then
-asks what you were doing, what you expected and what happened. Never send an Archive copy or a
-conversation: they hold your work.
+asks what you were doing, what you expected and what happened. If Claude Code will not start or the
+install failed, open the issue without the block. Never send an Archive copy, a conversation or
+`saved-conversations.html`: they hold your work.
 
 If you take the time to try Five Moves, I'll take the time to help you make it work. I'm committed to
 making this work for anyone who wants to try it. — Grant Williams

@@ -7,7 +7,7 @@ This page is the long account. The front page (`../README.md`) says what it is a
 ## In short
 
 - **Main gate:** `hooks/register.ts`, a mod. It offers the two moves, guards every tool call, prompt and
-  request for an agent's step, and answers the person's commands (`/fm-release`, `/fm-status`, `/fm-report`).
+  request for an agent's step, and answers the person's commands (`/fm-release`, `/fm-status`, `/fm-report`, `/fm-open`).
 - **Second gate:** `hooks/fm.py hook`, a command hook Claude Code starts directly (no shell). It refuses
   unless the main gate started in the very Claude Code process that started the hook, and the session's
   state says ACTIVE. The proof is a random token plus which process that is, by its id and start time: the
@@ -115,8 +115,15 @@ At every start the main part settles which Python this launch uses, by one rule,
 3. **The search** (when nothing is set, or the plugin's own value fails) names programs without running
    them: it reads the PATH's folders and a fixed list, follows links to the file they lead to, and leaves
    out every program inside the session's folder. Only then does it start a candidate, by its full path.
-   On Linux and macOS: `python3` on the PATH, then `/usr/bin/python3`, `/usr/local/bin/python3`,
-   `/opt/homebrew/bin/python3`, `/opt/local/bin/python3`, then `python` on the PATH. On Windows: the `py`
+   On Linux: `python3` on the PATH, then `/usr/bin/python3`, `/usr/local/bin/python3`,
+   `/opt/homebrew/bin/python3`, `/opt/local/bin/python3`, then `python` on the PATH. On a Mac (told by a
+   file only macOS has): `python3` on the PATH, then Homebrew's (`/opt/homebrew/bin`, `/usr/local/bin`),
+   python.org's (`/Library/Frameworks/Python.framework/Versions/Current/bin`), MacPorts' (`/opt/local/bin`),
+   then the developer tools' own Python by its path (Command Line Tools, then Xcode), then `python` on the
+   PATH. Apple's stand-in `/usr/bin/python3` (and `/usr/bin/python`) is not started by that name, by a link
+   or another path the system resolves to it, or as a setting (checked by where the name leads, before each
+   start that accepts a Python; a hard link is not caught): without the developer tools it brings up Apple's
+   offer to install them. A setting that leads to it fails the rule with that reason. On Windows: the `py`
    launcher (on the PATH or in the Windows folder) for its newest Python 3 (`py -3`), then `python` and
    `python3` on the PATH, then python.org's own folders (`Python3*`, `Python3*-32`, `Python3*-arm64`)
    under `%LOCALAPPDATA%\Programs\Python`, `%ProgramFiles%`, `%ProgramFiles(x86)%` and `C:\`, the newest
@@ -298,7 +305,40 @@ written into the main conversation, and if not, whether a copy of the session is
   main part alone makes it, with no call to the helper, so it answers in a held session and with no usable
   Python. The same block is saved in `reports/` in the plugin's folder; the screen names that file, the
   block does not. Line by line: `REPORTING.md`. Offline tests (every state, a planted value), T32, U37.
-- **No command is "immediate".** Typed while a turn is running, `/fm-status`, `/fm-report` or
+- `/fm-open` opens the list of saved conversations (`saved-conversations.html`) in the browser. The plugin
+  opens nothing unless the person types `/fm-open`; then it opens the list of saved conversations in the
+  browser, and nothing else. It counts only typed by itself in the terminal's message box (origin
+  "composer", as `/fm-release`); from `claude -p` it arrives as "sdk" and is refused. It works in any state
+  and changes none. It first waits up to three seconds for a reading page still being made. The helper
+  starts in the plugin's own folder (never the session's), with the config folder's real full path. Its
+  `open` operation makes the list again, checks that it is a plain file in the plugin's folder (that folder
+  may itself be a link, as the copier allows), and asks the system to open it by the list's full path, never
+  by a name looked up on the PATH: on Windows `os.startfile` (Windows' own way of opening a file, the one
+  double-clicking uses; a comma in the path is no problem there); on a Mac `/usr/bin/open`; on Linux, only
+  where there is a desktop, the first `xdg-open` in `/usr/bin`, `/usr/local/bin`, `/bin` or NixOS's
+  `/run/current-system/sw/bin`. A program is started with the path as its one argument, no shell, apart
+  from itself (a session or process group of its own, nothing on its output), so that the helper answers at
+  once and the browser outlives the command; it gives the opener two seconds to say it failed. The kit's
+  stand-in goes into the kit's own throwaway copy of the plugin, whose helper's `opener()` is replaced there;
+  the shipped helper reads nothing that could name another program (U4 reads its source for that, U44 asks it
+  with a hostile PATH and working folder). The command's own limit (15 seconds) is longer
+  than the list's lock wait, the making of the list and the opener's wait put together; where the helper
+  still gives no answer, the screen says it is not known whether the list opened, and names the file. The
+  second guard lets `/fm-open` through in a held session as it does the other commands. Offline tests,
+  T34, U42, U44.
+- **The list of saved conversations.** `saved-conversations.html` in the plugin's folder: every finished
+  copy under `archives/`, grouped by conversation, newest first, each linked to its reading page, or to its
+  folder while it has none; the first words of the person's first message, read from the newest copy only
+  (its first 256 KiB), with Claude Code's own wrappers and marks that turn or hide text left out. A folder
+  the copier would not use (a link, a session folder that leads elsewhere, a copy still being made) is not
+  listed; a link in place of `archives` is refused, and said so, not shown as "nothing saved". A preview
+  passes over rows the conversation marks as not the person's (`isSynthetic`, a system prompt source,
+  queued-only text, a tool's own text, task notices), and a lone half of a character pair is shown as a
+  replacement mark. Each row says what the page record knows: a page recorded as changed, one that could
+  not be made (with why), or none yet. Made again, under its own lock (two seconds' wait, then "another
+  window was making it"), when a reading page is made, at `/fm-status` and at `/fm-open`; written whole,
+  then put in place (U40).
+- **No command is "immediate".** Typed while a turn is running, `/fm-status`, `/fm-report`, `/fm-open` or
   `/fm-release` waits for that turn to end, as a queued prompt does, and answers then. On 2.1.336 an
   immediate command typed mid-turn had its whole answer (paths, the session id) put into the next request
   to the model, although it was marked for the person only (kit T23); without "immediate" it stays out.
@@ -400,12 +440,26 @@ written into the main conversation, and if not, whether a copy of the session is
   - **The size on the receipt is the whole copy's:** all its files together, with their number (U7, U9).
   - **The reading page.** Once a copy is saved and checked, the helper makes `Read the conversation.html`
     in that copy's folder (`hooks/reading.py`, called by the helper's `page` operation), from the finished
-    copy and never from the live conversation: after the turn that archived, and at `/fm-status`; never in
-    the move's own step, nor in the short time at close. The Archive's own call id picks the move the page
-    opens with; the copy's digest and the time it was checked are shown on it. It is written under another
-    name, made for the owner only (as the raw files are, on Linux), and given its own name only whole, never
-    over a file that is there. What is known of each page is kept in `pages/<session>.json`: its state and
-    its own SHA-256. A page that is missing is made again at `/fm-status`; one whose bytes are not the ones
+    copy and never from the live conversation, and only while the copy's files still match its check (U43):
+    after the turn that archived; for a copy finished later at a dropped prompt or at a release, when that
+    copy is checked; and at `/fm-status`, also after a release; never in the move's own step, nor in the
+    short time at close. A start's upkeep of older sessions makes one missing page per start (a saved,
+    checked copy with no page on record, such as one finished at close) and waits for it (offline test). The
+    Archive that caused the copy (kept with it as `cause`) picks the move the page opens with, also when the
+    page is made later; for a copy of a second Archive that is the second, not the first the copy also
+    holds (offline test); the copy's digest and the time it was checked are shown on it. It is written under another
+    name, made for the owner only (as the raw files are, on Linux), carries a check of its own bytes (a
+    `five-moves-page-check` mark holding the SHA-256 of the page with that value blanked), and is given its
+    own name only whole, never
+    over a file that is there. What is known of each page is kept in `pages/<session>.json`, under the copy
+    folder's own name (the same however the config folder is written: mixed slashes on Windows, a link to it;
+    an entry written before under the full path is still found and moved to the name; U40): its state and
+    its own SHA-256; an entry of the wrong shape is read as "could not be made"; the record's folder is for the owner only, each change to it is made under its own lock,
+    read again inside it, so two windows keep each other's entries, put in place with the same retrying
+    replace as the copies (Windows), and its part file is removed when a write fails. A page found with no
+    entry (a lost record) is the plugin's own again only when it carries the plugin's mark, this copy's
+    checksum and one page check that matches its own bytes; an edited page fails that check and is left as
+    it is, said to be changed (U41). A page that is missing is made again at `/fm-status`; one whose bytes are not the ones
     the plugin wrote is left as it is; each new checked copy gets its own page, and none is deleted. A copy
     over 64 MiB gets no page; where the system lets a program cap its memory (not Windows) the page maker
     gets 2 GiB; the main part gives the operation 30 seconds, and a page still "being made" after two
@@ -575,6 +629,7 @@ failed stays, marked withdrawn, covering nothing), `copies/` (what is known abou
 copy), `archives/<session>/` (the copies, each with its reading page), `pages/` (what is known about
 each copy's reading page), `reports/` (the blocks `/fm-report` saved), `damaged/` (state files that were replaced because they were
 damaged, put aside as they were when that could be done), `copy-scan.json` (where the last look at other sessions' copies stopped),
+`find-scan.json` (where the last search for a copy that holds a helper's Archive stopped, per session), `saved-conversations.html` (the list of saved conversations),
 `seen-version.json` (the plugin version whose first-start line was last shown; if it cannot be written, the line
 may show again at a later start),
 `helper-holds/`, `locks/` (empty lock files; they can be deleted at any time while no Claude Code is

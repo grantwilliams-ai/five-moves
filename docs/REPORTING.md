@@ -21,7 +21,7 @@ quote something (an error, a reason, a path), it names a kind from a fixed list 
 |---|---|
 | `Five Moves report (format 1), made ... at <date and time> UTC.` | The block's format, and when it was made, in UTC (no time zone name). |
 | `It holds no word of the conversation, ...` | The promise, printed by the code that keeps it. |
-| `Five Moves <version>. Claude Code <version> ... System: <system>.` | The two versions, whether this Claude Code is the one the plugin was tested on, and Linux, macOS or Windows. |
+| `Five Moves <version>. Claude Code <version> ... System: <system>.` | The two versions, whether this Claude Code is one the plugin was tested on, and Linux, macOS or Windows. |
 | `Loaded from:` | A marketplace install, or a folder (`--plugin-dir`). |
 | `State:` | ACTIVE, PAUSED, ARCHIVED, needs attention, or not ready for work; for a hold, for how long, by whom (the agent, a helper agent, or a hold line), and whether the hold is saved to disk. |
 | `The agent's note:` | Only whether there is one ("given" or "none"), never its words. |
@@ -30,7 +30,7 @@ quote something (an error, a reason, a path), it names a kind from a fixed list 
 | `Python:` | Whether the plugin found it or the person set it, and its version. Never its path. |
 | `Second gate's proof of this launch:` | How the second guard knows this launch, as a kind. Never a process id. |
 | `Named rows:` | Whether this Claude Code keeps the plugin's rows in the conversation. |
-| `Commands made in this launch: ... Pause and Archive: ... The offer: ...` | Which of the three commands exist, whether the agent has both moves, and whether the offer is on. |
+| `Commands made in this launch: ... Pause and Archive: ... The offer: ...` | Which of the four commands exist (`/fm-release`, `/fm-status`, `/fm-report`, `/fm-open`), whether the agent has both moves, and whether the offer is on. |
 | `Archive copy:` | The copy's kind (for example "saved and checked" or "NOT saved"), and the checked copy's file count and size. Never its folder. |
 | `Flag:` | Any of a few fixed problems the plugin knows of (for example "the record of the move could not be written when it was made"). |
 | `Record:` | How many events of this session were written in this launch, the kinds of the last five, and how many could not be written. |

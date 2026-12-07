@@ -29,6 +29,66 @@ the Mac) and saying why when it does not start, and a real Python in I5's folder
 where group R then passed; `/fm-status details` says which Python a search found first; and, at Grant's
 word, every place the plugin says on Windows is spelled with backslashes throughout.
 
+**Fifteenth pass (2026-12-06), for Claude Code 2.1.337:** the kit reads the screen as Claude Code drew it
+(2.1.337 sends only the letters that changed), and the GitHub runs gained the Monday run and two choices
+on the newest Claude Code.
+
+**Sixteenth pass (2026-12-06), from Grant's own try with a real model on his Linux and Windows 11
+computers:** `saved-conversations.html`, the list of every saved conversation, and a short line in
+`/fm-status` to paste into another window that opened it; a note on the front page for Windows' "claude is
+not recognized".
+
+**Seventeenth pass (2026-12-06), from five full reviews of the whole repository** (Claude Opus 5.5,
+GPT-6.2 Astra, Gemini 4 Neon, Mistral Large 4 and Kimi K3.1 Pro, each separately; none found a fault in the
+holding itself):
+
+- **`/fm-open`** (Kimi's and Gemini's idea, Grant's decision) opens the list of saved conversations in the
+  browser, typed by the person only; it replaces the line to paste.
+- The list lists every checked copy, a page or not (Astra, Gemini), lives through any shape of row (Astra,
+  Gemini, Kimi), reads only the newest copy's start (Opus, Astra, Gemini, Kimi), and takes the copier's own
+  folder checks (Astra, Gemini); the reading pages' record is changed under a lock, and the plugin's own
+  page is known again by its mark (Kimi, Astra, Gemini, Mistral); a reading page links back to the list
+  (Gemini).
+- From Astra's reading of the Archive copy: a window that still followed an Archive released and later
+  paused in another window no longer copies the later work; an Archive the state alone still owes keeps the
+  copy owed, and a release writes that debt down where later runs find it; no reading page is made from a
+  copy that fails its check; the search for a helper's Archive goes on where it stopped.
+- The command that turns the plugin off is in every message that says work stays refused, and on both
+  front pages (Opus); `/fm-report` no longer withholds its own lines for a short user name (Gemini); on a
+  Mac, Apple's `/usr/bin/python3` is never started (Opus, Gemini); "tested on" is 2.1.337 and 2.1.336.
+- The front page in the order a newcomer needs it (all five). Reviewer and pass names left the code's
+  comments; the credit is here.
+
+**Eighteenth pass (2026-12-06), from three spot checks of the seventeenth** (GPT-6.2 Astra, Gemini 4 Neon
+and Kimi K3.1 Pro, each separately), **GitHub's Mac run, and Grant's "Yes, shorter":**
+
+- `/fm-open` asks the system's own way of opening a file, by a fixed full path, never a program found on
+  the PATH or in the session's folder; the helper starts in the plugin's folder (Astra, Gemini). It waits
+  for a page still being made (Gemini), its time limits add up, and it says it asked the computer to open
+  the list and names the file for when no window comes up (Astra, Gemini, Kimi).
+- A reading page carries a check of its own bytes, so an edited page is never taken back as the plugin's
+  own after its record is lost (Astra, Kimi); the record is private and written as the copies are
+  (Gemini); copies finished later, and released sessions, get their pages (Gemini, Astra); the list says
+  what the record knows, passes over rows that are not the person's and lives through a broken character
+  (Astra, Gemini), and a link in place of `archives` is refused, not read as nothing saved (Astra, Gemini).
+- A window that followed an Archive honors that Archive's recorded release, whatever state follows
+  (Astra); a copy still owed after an unreadable status is written down at release (Astra, Gemini).
+- On a Mac, Apple's stand-in is never started by the plugin by any name or setting; the pages say where
+  Claude Code itself starts the setting (Kimi, Astra). Case M1's own check fixed (Astra, GitHub's Mac).
+- The four main screens are shorter (Grant's decision), keeping "Work already running can finish." and
+  "clear the box"; what left them is in `/fm-status details`.
+
+**Nineteenth pass (2026-12-06), from three more spot checks** (GPT-6.2 Astra, Gemini 4 Neon and Kimi K3.1 Pro,
+each separately):
+
+- The kit's stand-in opener left the shipped plugin: it lives in the kit's own throwaway copy (all three).
+- No reading page is started at close; the next start makes a missing one (Kimi, Gemini, Astra). A second
+  Archive's page opens on that Archive (Astra). The pages' record is found however the config folder is
+  written (Gemini, Astra), and one record of the wrong shape no longer stops the list (Astra, Kimi).
+- A completed release is noted with its session, so another window's watch no longer depends on how many
+  releases came after it (Astra, Gemini, Kimi).
+- The screen for a message sent while held says to copy it first (Kimi's and Astra's point, Grant's decision).
+
 **What ran on the final build (2026-12-05), all with a scripted stand-in for the model, Claude Code
 2.1.336:** the whole kit on Linux (the project's own desktop computer, a frozen copy on it, and GitHub's Ubuntu 22.04: 207
 cases, 0 failed, 1541 of 1541 checks), on one Windows 11 laptop with Python 3.13.7 and 3.10.11 (the build before its last test-file
@@ -53,8 +113,8 @@ by itself.
   helper's entry for it, which stays.
 - **Files or options changed under an open session:** the hold stays; what the earlier load said, in the
   same words, is not said again (a line whose words changed, for example an Archive copy's result, is
-  said); and the earlier load's proof file is removed. On macOS, where no process can be named, a reload
-  is not known as one: the start lines are said again (see the limits).
+  said); and the earlier load's proof file is removed. On macOS, where no process can be named, a load
+  ties itself to the one before it by the launch token alone (written so, not run there; see the limits).
 - **Pages:** a short front page; the long material moved here, into `docs/`, kept.
 - **Words:** the conversation's copy is called the "Archive copy" everywhere; failures say "Repair or
   remove the plugin"; the helper's "not proven running" refusal is said plainly. The offer, the tool

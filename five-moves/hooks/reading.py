@@ -540,9 +540,9 @@ class Conversation:
 
 def raw_has_id(raw, tool_id):
     try:
-        # A quick filter on the raw line only (tenth pass): a line whose JSON spells the id with \u escapes
+        # A quick filter on the raw line only: a line whose JSON spells the id with \u escapes
         # could not be found by its bytes, so any line holding a \u escape is let through, as in fm.py's
-        # archives_held (ninth pass, A13). Which call it is comes from the parsed id, not from this.
+        # archives_held. Which call it is comes from the parsed id, not from this.
         return bool(tool_id) and (tool_id.encode("utf-8") in raw or b"\\u" in raw)
     except UnicodeError:
         return False
@@ -1050,12 +1050,14 @@ def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, pl
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
+<meta name="generator" content="Five Moves reading page">
 <title>{html(title)}</title>
 <style>{STYLE}</style>
 </head>
 <body>
 <main id="top">
 <header class="masthead">
+<p class="subhead"><a href="../../../saved-conversations.html">All saved conversations</a></p>
 <h1>Read the conversation</h1>
 <p class="subhead">{start_date}Times use UTC.</p>
 </header>

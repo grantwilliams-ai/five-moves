@@ -4,8 +4,9 @@ the way the kit runs everything: with an empty home and config folder of their o
 and nothing of the person's own environment. No model and no network are involved.
 
     python -X utf8 offline.py            both, into the results folder
-    python -X utf8 offline.py test       the offline tests only (the main part's, and the reading
-                                         page's: kit/reading/test_reading.py, with this Python)
+    python -X utf8 offline.py test       the offline tests only (the main part's, the reading
+                                         page's: kit/reading/test_reading.py, with this Python, and
+                                         kit/agree.py: that the pages and files agree)
     python -X utf8 offline.py validate   the validation only: of the plugin's folder, and of the
                                          marketplace (the repository's root, which lists the plugin)
     (--results FOLDER puts the output files in another folder, as for cases.py)
@@ -33,7 +34,7 @@ def run(what, name, target=PLUGIN):
     for d in ("cfg", "home", "ws"):
         os.makedirs(os.path.join(folder, d))
     env = base_env(folder, 9)  # port 9: nothing listens there, and nothing here needs a model
-    # v1.12: the output goes straight into the file. Taken through a pipe, a long output (many
+    # The output goes straight into the file. Taken through a pipe, a long output (many
     # failed tests) was cut off at 64 KiB on Linux when the program ended.
     os.makedirs(RESULTS, exist_ok=True)
     started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
@@ -45,7 +46,7 @@ def run(what, name, target=PLUGIN):
     with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
         text = f.read()
     tail = [line for line in text.splitlines() if line.strip()][-6:]
-    # v1.16 (GLM): when each of the two files was made, and by which Claude Code, is written
+    # When each of the two files was made, and by which Claude Code, is written
     # down beside them (_offline.json), so that nobody has to go by the files' own times.
     note_path = os.path.join(RESULTS, "_offline.json")
     try:
@@ -65,7 +66,7 @@ def run(what, name, target=PLUGIN):
 
 
 def run_reading():
-    """Tenth pass (P): the reading page's own tests (unittest, Python alone), into reading_tests.txt."""
+    """The reading page's own tests (unittest, Python alone), into reading_tests.txt."""
     name = "reading_tests.txt"
     os.makedirs(RESULTS, exist_ok=True)
     started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
@@ -91,12 +92,38 @@ def run_reading():
     return p.returncode == 0
 
 
+def run_agree():
+    """That the pages and files agree with each other (versions, the tested version, links, the command that
+    turns the plugin off, the commands): kit/agree.py, Python alone, into agree.txt."""
+    name = "agree.txt"
+    os.makedirs(RESULTS, exist_ok=True)
+    note_kit_file(name)
+    with open(os.path.join(RESULTS, name), "wb") as f:
+        p = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", os.path.join(KIT, "agree.py")], cwd=KIT,
+                           stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300)
+    with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    note_path = os.path.join(RESULTS, "_offline.json")
+    try:
+        note = json.load(open(note_path, encoding="utf-8"))
+    except Exception:
+        note = {}
+    note[name] = {"made_by": "kit/agree.py", "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode, "python": sys.version.split()[0]}
+    with open(note_path, "w", encoding="utf-8") as f:
+        json.dump(note, f, indent=1)
+    print(f"the pages agree: exit code {p.returncode}; whole output in {os.path.join(RESULTS, name)}")
+    for line in [x for x in lines if x.startswith("MISSED")][:5] + lines[-1:]:
+        print("    " + line)
+    sys.stdout.flush()
+    return p.returncode == 0
+
+
 if __name__ == "__main__":
     if not CLAUDE:
         print("Claude Code (the claude command) was not found on this system; nothing was run.")
         sys.exit(2)
     which = without_results_option(sys.argv[1:]) or ["test", "validate"]
-    # Ninth pass (B5): an unknown word is an error before anything runs (it ran nothing and ended with 0).
+    # An unknown word is an error before anything runs (it ran nothing and ended with 0).
     unknown = [w for w in which if w not in ("test", "validate")]
     if unknown:
         print(f"Not something offline.py runs: {' '.join(unknown)}. It takes test, validate, or nothing (both). Nothing was run.")
@@ -105,8 +132,9 @@ if __name__ == "__main__":
     if "test" in which:
         ok = run("test", "offline_tests.txt") and ok
         ok = run_reading() and ok
+        ok = run_agree() and ok
     if "validate" in which:
-        # Ninth pass (B6): the plugin's folder and the marketplace, each validated (up to the eighth pass
+        # The plugin's folder and the marketplace, each validated (before
         # only the plugin's folder was).
         ok = run("validate", "validate.txt") and ok
         ok = run("validate", "validate_marketplace.txt", MARKETPLACE) and ok

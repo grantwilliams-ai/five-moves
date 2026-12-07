@@ -1,5 +1,7 @@
 # Running the kit on Windows
 
+Five Moves, v1.22. Grant Williams, with heavy AI assistance from multiple labs.
+
 **Both steps on this page have run on Windows, on one laptop; the whole kit has also run on one of
 GitHub's Windows machines.** The plugin and the kit were built and run
 on Linux. The project manager ran both steps on Grant's laptop (Windows 11, NTFS; Python 3.13 and 3.10

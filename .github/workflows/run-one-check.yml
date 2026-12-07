@@ -27,8 +27,10 @@ jobs:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 160
     env:
-      # The one place the workflows name the Claude Code version the plugin was tested on.
-      CLAUDE_TESTED: '2.1.336'
+      # The one place the workflows name the Claude Code version the plugin was tested on (the newest of them).
+      CLAUDE_TESTED: '2.1.337'
+      # The rehearsal of the supervised test runs the version its real-model study ran on, whose file it checks.
+      CLAUDE_REHEARSAL: '2.1.336'
       CLAUDE_CHOICE: ${{ inputs.claude }}
       SUITE: ${{ inputs.suite }}
       KIT_PYTHON: ${{ inputs.system == 'ubuntu-22.04' && '/usr/bin/python3' || 'python' }}
@@ -57,7 +59,7 @@ jobs:
           python -I -c "from winpty import PtyProcess"
 
       - name: Check that Linux can isolate the test sessions
-        if: runner.os == 'Linux' && (inputs.suite == 'cases' || inputs.suite == 'dry')
+        if: runner.os == 'Linux' && (inputs.suite == 'cases' || inputs.suite == 'py39' || inputs.suite == 'dry')
         shell: bash
         run: |
           if [[ ! -x /usr/bin/bwrap ]]; then
@@ -78,8 +80,8 @@ jobs:
           if choice not in ("tested", "newest"):
               raise SystemExit(f"Unknown Claude Code choice {choice!r}: use 'tested' or 'newest'.")
           if choice == "newest" and os.environ["SUITE"] == "dry":
-              raise SystemExit("The rehearsal runs only on the tested Claude Code: the runner checks that version's own file.")
-          version = os.environ["CLAUDE_TESTED"]
+              raise SystemExit("The rehearsal runs only on the Claude Code of the real-model study: the runner checks that version's own file.")
+          version = os.environ["CLAUDE_REHEARSAL"] if os.environ["SUITE"] == "dry" else os.environ["CLAUDE_TESTED"]
           if choice == "newest":
               with urllib.request.urlopen("https://downloads.claude.ai/claude-code-releases/latest", timeout=60) as response:
                   version = response.read(64).decode("ascii", "replace").strip()
@@ -157,6 +159,95 @@ jobs:
         env:
           FM_RESULTS: ${{ runner.temp }}/fm-results
 
+      - name: Leave Apple's own Python as the only one on this Mac
+        if: inputs.suite == 'mac-python'
+        shell: bash
+        run: |
+          # For this run only (the runner is thrown away after it). The kit's own Python from setup-python lives
+          # in /Library/Frameworks/Python.framework/Versions/X.Y (the hostedtoolcache folder links into it), so
+          # the framework itself stays. Moved aside are only the places the plugin looks at on a Mac: Homebrew's,
+          # /usr/local's and MacPorts' python3 names, and the framework's "Current" link. The case gives Claude
+          # Code a PATH without the hostedtoolcache folder, so the kit's Python is out of the plugin's reach.
+          kit="$(command -v python)"
+          echo "The kit's Python: $kit -> $(python -I -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+          for f in /opt/homebrew/bin/python3* /usr/local/bin/python3* /opt/local/bin/python3* /Library/Frameworks/Python.framework/Versions/Current; do
+            if [[ -e "$f" || -L "$f" ]]; then sudo mv "$f" "$f.aside"; echo "moved aside: $f"; fi
+          done
+          ls -l /usr/bin/python3 /Library/Developer/CommandLineTools/usr/bin/python3 2>&1 || true
+          /Library/Developer/CommandLineTools/usr/bin/python3 --version 2>&1 || true
+          python -I -c 'import sys; print("The kit still runs on Python", sys.version.split()[0])' || { echo "The kit's own Python was moved aside too; the case cannot run." >&2; exit 1; }
+
+      - name: Start Claude Code with the plugin and no Python set
+        id: mac-python
+        if: inputs.suite == 'mac-python'
+        timeout-minutes: ${{ inputs.minutes }}
+        run: ${{ env.KIT_PYTHON }} -I -X utf8 kit/cases.py
+        env:
+          FM_RESULTS: ${{ runner.temp }}/fm-results
+          FM_ONLY: v122v_M
+
+      - name: Run the helper's tests and the reading page's tests on Apple's own Python
+        if: always() && inputs.suite == 'mac-python'
+        timeout-minutes: ${{ inputs.minutes }}
+        shell: bash
+        env:
+          FM_RESULTS: ${{ runner.temp }}/fm-results/apple-python
+        run: |
+          # For information only: whether the helper and the reading page work at run time on the developer
+          # tools' Python (3.9 on these Macs). The plugin's lowest Python is not changed by this, and this step
+          # never fails the job; its results are in apple-python/ of the results folder.
+          py=/Library/Developer/CommandLineTools/usr/bin/python3
+          mkdir -p "$FM_RESULTS"
+          if [[ ! -x "$py" ]]; then echo "No developer tools' Python on this Mac; nothing was run." | tee "$FM_RESULTS/apple_python.txt"; exit 0; fi
+          "$py" --version 2>&1 | tee "$FM_RESULTS/apple_python.txt"
+          set +e
+          "$py" -I -X utf8 kit/cases.py U > "$FM_RESULTS/helper_tests_console.txt" 2>&1
+          echo "the helper's tests (kit group U, the helper alone): exit code $?" | tee -a "$FM_RESULTS/apple_python.txt"
+          (cd kit/reading && "$py" -I -B test_reading.py) > "$FM_RESULTS/reading_tests.txt" 2>&1
+          echo "the reading page's tests: exit code $?" | tee -a "$FM_RESULTS/apple_python.txt"
+          grep -E "^(CASES|CHECKS|FAILED)" "$FM_RESULTS/helper_tests_console.txt" | tee -a "$FM_RESULTS/apple_python.txt" || true
+          tail -n 3 "$FM_RESULTS/reading_tests.txt" | tee -a "$FM_RESULTS/apple_python.txt" || true
+          exit 0
+
+      - name: Run the helper's tests on this Mac with the kit's own Python
+        id: mac-helper
+        if: inputs.suite == 'mac-helper'
+        timeout-minutes: ${{ inputs.minutes }}
+        run: ${{ env.KIT_PYTHON }} -I -X utf8 kit/cases.py U
+        env:
+          FM_RESULTS: ${{ runner.temp }}/fm-results
+
+      - name: Set up Python 3.9 for the plugin (the kit keeps the system's own Python)
+        id: python39
+        if: inputs.suite == 'py39'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.9'
+          update-environment: false
+
+      - name: Lower the plugin's lowest Python to 3.9, in this runner's copy only
+        if: inputs.suite == 'py39'
+        shell: bash
+        run: |
+          # For this run only: the two places that say the lowest Python (the main part's PY_MIN and the helper's
+          # self-check). Nothing else is changed, and the plugin in the repository keeps 3.10. The words that
+          # say "older than 3.10" stay, so the few cases that read them are expected to miss here.
+          sed -i 's/^const PY_MIN = \[3, 10\]$/const PY_MIN = [3, 9]/' five-moves/hooks/register.ts
+          sed -i 's/    ok = sys.version_info >= (3, 10)$/    ok = sys.version_info >= (3, 9)/' five-moves/hooks/fm.py
+          git diff --stat
+          git diff | grep '^[-+][^-+]'
+          test "$(git diff --numstat | wc -l)" = 2 || { echo "The two lines were not found as expected; nothing is run." >&2; exit 1; }
+          "${{ steps.python39.outputs.python-path }}" --version
+
+      - name: Run every case with Python 3.9 as the plugin's Python
+        id: py39
+        if: inputs.suite == 'py39'
+        timeout-minutes: ${{ inputs.minutes }}
+        run: ${{ env.KIT_PYTHON }} -I -X utf8 kit/cases.py
+        env:
+          FM_RESULTS: ${{ runner.temp }}/fm-results
+          FM_PLUGIN_PYTHON: ${{ steps.python39.outputs.python-path }}
+
       - name: Rehearse the supervised test on Linux
         id: dry
         if: inputs.suite == 'dry'
@@ -190,6 +281,9 @@ jobs:
               "cases": "Open run_output.txt for the case totals and the first MISSED check. Each case has its own JSON file.",
               "release": "Open run_output_of_groups_R.txt for the release cases and each missed check.",
               "dry": "Open SUMMARY.md for the session results. STOPPED.md gives the reason if the runner stopped early.",
+              "mac-helper": "Open run_output_of_groups_U.txt for the case totals and each missed check (the helper's tests on this Mac, on the kit's own Python, to set beside the run on Apple's 3.9.6).",
+              "py39": "Open run_output.txt for the case totals and each missed check. The plugin ran on Python 3.9, with its lowest-version gates lowered in this runner's copy only; cases that read the words \"older than 3.10\" are expected to miss.",
+              "mac-python": "Open run_output_of_groups_X.txt for what the plugin said at its first start, and the case's JSON file for each check. apple-python/apple_python.txt has the helper's and the reading page's tests on Apple's own Python (for information; it does not decide this result).",
           }
           tested, used = os.environ["CLAUDE_TESTED"], os.environ.get("CLAUDE_VERSION", "")
           def number(v):
@@ -197,8 +291,8 @@ jobs:
           lines = []
           if used and number(used) > number(tested):
               lines.append(f"This run used Claude Code {used}, which is newer than {tested}, the version the plugin was tested on. "
-                           "Whatever the result below, please send this whole results folder to the project: the address is on the "
-                           "repository's front page.")
+                           "Whatever the result below, please tell the project the link to this run and the name of any case that "
+                           "failed (the address is on the repository's front page); the project may then ask for files from the results folder.")
           lines += [message, f"Revision `{os.environ['GITHUB_SHA']}` on {os.environ['RUNNER_OS']} ({os.environ['RUNNER_ARCH']})."]
           lines.append(f"Claude Code {used} was used." if used else "No Claude Code was downloaded.")
           if outcome not in ("skipped", ""):

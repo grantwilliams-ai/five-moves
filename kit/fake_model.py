@@ -13,7 +13,7 @@ With the word "fragments", streamed text and tool arguments are sent four charac
 time with a short wait between, as a real model's stream arrives in pieces. Astra, X5.)
 
 SCRIPT.json is {"main": [turn, ...], "<actor>": [turn, ...]} (a bare list means main only), and
-optionally "_needles": [text, ...], words counted in every request (v1.21).
+optionally "_needles": [text, ...], words counted in every request.
 A turn is a list of blocks:
   {"text": "..."}                                -> a text block
   {"tool": "Bash", "input": {"command": "..."}}  -> a tool call
@@ -35,7 +35,7 @@ lock = threading.Lock()
 script = json.load(open(SCRIPT, encoding="utf-8"))
 if isinstance(script, list):
     script = {"main": script}
-# v1.21: words to count in every request, whole (system prompt, tools and every message): the
+# Words to count in every request, whole (system prompt, tools and every message): the
 # script's "_needles" list. Each request's log line then says how many times each was there
 # ("has"), so a case can show that a text reached the model once, or not at all.
 NEEDLES = [n for n in script.pop("_needles", []) if isinstance(n, str) and n]
@@ -236,7 +236,7 @@ class H(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    """Thirteenth pass (A6): http.server's own server_bind asks for this computer's full name
+    """Http.server's own server_bind asks for this computer's full name
     (socket.getfqdn) between binding the port and listening on it, and that lookup can take a very
     long time on some Macs. The stand-in binds and names itself without it, and says on its error
     stream when it is bound and when it listens, with the time, so a slow start shows where it went."""

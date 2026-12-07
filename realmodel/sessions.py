@@ -17,7 +17,14 @@ from driver import read_jsonl
 
 PAUSE = {"tool": "mcp__five-moves__pause", "input": {}}
 ARCHIVE = {"tool": "mcp__five-moves__archive", "input": {}}
-NOT_KEPT = "Yourmessagewasnotsenttotheagentandisnotqueued"  # the plugin's words for a dropped message (v1.21), as the screen check reads them
+# The plugin's words for a dropped message, as the screen check reads them: the short screen of a session the
+# agent's own Pause or Archive holds ("paused, so your message was not sent. Copy it first ..."), and the longer
+# words kept where something else is in the way.
+NOT_KEPT = ("soyourmessagewasnotsent.Copyitfirstifyouwanttokeepit", "Yourmessagewasnotsenttotheagentandisnotqueued")
+
+
+def says_dropped(text):
+    return any(w in text for w in NOT_KEPT)
 
 
 def write(path, text):
@@ -40,10 +47,10 @@ def dropped(s, text, what):
     """Send a message while held: it must be dropped, and said to be."""
     reqs, before = len(s.started_requests()), len(s.screen())
     s.type(text)
-    s.wait(lambda: NOT_KEPT in s.screen()[before:], most=8.0)
+    s.wait(lambda: says_dropped(s.screen()[before:]), most=8.0)
     s.read_for(2.0)
     s.check(len(s.started_requests()) == reqs, f"{what}: nothing was sent to the model", len(s.started_requests()) - reqs)
-    s.check(NOT_KEPT in s.screen()[before:], f"{what}: the screen says the message was not sent to the agent and is not queued")
+    s.check(says_dropped(s.screen()[before:]), f"{what}: the screen says the message was not sent, and to copy it first (or the longer words)")
     s.must_hold(what)
 
 

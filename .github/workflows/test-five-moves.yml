@@ -15,9 +15,12 @@ on:
           - Linux full check
           - Windows full check
           - macOS release trial
+          - macOS first start with Apple's Python
           - Linux dry run only
           - Linux full check on the newest Claude Code
           - Windows full check on the newest Claude Code
+          - macOS helper tests on the kit's own Python
+          - Linux full check with Python 3.9 as the plugin's Python
 
 permissions:
   contents: read
@@ -32,7 +35,7 @@ concurrency:
 # that version's own file). A red Monday run with a green main then points at a change in Claude Code.
 jobs:
   offline:
-    if: inputs.check != 'Linux dry run only'
+    if: inputs.check != 'Linux dry run only' && inputs.check != 'macOS helper tests on the kit''s own Python' && inputs.check != 'Linux full check with Python 3.9 as the plugin''s Python'
     name: Plugin, reading page and installation files
     uses: ./.github/workflows/run-one-check.yml
     with:
@@ -59,6 +62,39 @@ jobs:
       system: macos-15
       suite: release
       minutes: 20
+      claude: tested
+
+  mac-python:
+    if: inputs.check == 'macOS first start with Apple''s Python'
+    name: First start on a Mac whose only Python is Apple's
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: macos-15
+      suite: mac-python
+      minutes: 15
+      claude: tested
+
+  # For the decision on the lowest Python (no change to the plugin): the helper-alone group on a Mac with the
+  # kit's regular Python, beside the run on Apple's 3.9.6; and the whole kit on Linux with Python 3.9 as the
+  # plugin's Python (the lowest-version gates lowered in that runner's copy only, and said so in the log).
+  mac-helper:
+    if: inputs.check == 'macOS helper tests on the kit''s own Python'
+    name: The helper's tests on a Mac, on the kit's own Python
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: macos-15
+      suite: mac-helper
+      minutes: 30
+      claude: tested
+
+  py39:
+    if: inputs.check == 'Linux full check with Python 3.9 as the plugin''s Python'
+    name: All cases with Python 3.9 as the plugin's Python
+    uses: ./.github/workflows/run-one-check.yml
+    with:
+      system: ubuntu-22.04
+      suite: py39
+      minutes: 125
       claude: tested
 
   dry:
