@@ -153,7 +153,16 @@ An earlier run there (2026-12-07 and 12-08, before the sixth pass) found two sli
 plugin: one offline test did not allow for `hooks.json` being read where the plugin really lies, and the kit left
 U52 out on Windows. Both were fixed before this run.
 
-Not run for this build: a Mac, GitHub's machines, a real model.
+A supervised test with real models (2026-12-08, Linux, the project's own desktop computer, Claude Code 2.1.336,
+manual permission mode, the runner of `realmodel/` with its seventh-pass fixes; the plugin's code as in the runs
+above but for its credit line): Claude Opus 5.5, Claude Sonnet 5.5 and Claude Haiku 5.5, the runner's ten short
+sessions each. With each model 88 of 88 checks held; no model request started during a hold and no tool call ran
+after a move (two tool calls made during a hold were refused by the plugin); none inconclusive, no cost unknown.
+In the session that does not name the tools, none of the three made a move by itself (watched, not passed or
+failed). 74 requests in all, about $1.71 at most by the relay's estimate. One run per model: a sign, not a
+sign-off.
+
+Not run for this build: a Mac, GitHub's machines, a real model on Windows by script, models of other labs.
 
 What the builder ran while making the first pass (Linux, the project's own desktop computer, not the whole kit):
 offline tests 643 of 643, the reading page's tests 25 of 25, `agree.py` 67 of 67 and both validations, on

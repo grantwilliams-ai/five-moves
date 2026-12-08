@@ -295,13 +295,14 @@ If you install the plugin again and kept that folder, a conversation that was he
 
 This build, v1.23 (2026-12-07), was tried on Linux, on the project's own desktop computer, with a
 scripted stand-in for the model, on Claude Code 2.1.337 and again on 2.1.336, and on the project's Windows 11
-laptop, on Claude Code 2.1.337 with two Pythons, with none of the tests failed. It has not been run on a Mac,
-and not with a real model. On 2026-12-06 Grant Williams tried an earlier build, of
+laptop, on Claude Code 2.1.337 with two Pythons, with none of the tests failed. It has not been run on a Mac.
+On 2026-12-08 it ran in a supervised test with three real models (Claude Opus 5.5, Claude Sonnet 5.5 and
+Claude Haiku 5.5; Linux, ten short sessions each): every check held, and no work got through a hold. On 2026-12-06 Grant Williams tried an earlier build, of
 v1.22, on his own Linux and Windows 11 computers, with a real model. He installed it from this page. It
 worked on both. The line that opened the list of saved conversations then, which `/fm-open` has since
 replaced, worked on both. `/fm-open` was not in that try. On 2026-12-08 he tried this build on the Windows 11 computer, with a real
 model: an Archive saved the conversation, and a typed `/fm-open` opened the list in his browser. Not tried at all: most of the tests on a Mac, any
-use on a Mac by hand, the desktop app and VS Code, auto permission mode with a real model, other models,
+use on a Mac by hand, the desktop app and VS Code, auto permission mode with a real model, models of other labs,
 a stranger installing it unaided, and a page file really held open by another program on Windows (the tests act that out). These
 real-model uses are a sign, not a sign-off. The runs are in
 [docs/TESTING.md](docs/TESTING.md#this-build-v123); the earlier builds are in

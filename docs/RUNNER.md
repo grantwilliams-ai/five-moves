@@ -6,9 +6,11 @@ v1.22 (Claude Code 2.1.336, the plugin's words; see `HISTORY.md`).
 
 **The public command is the dry run** (`--dry-run`). It uses the stand-in, spends nothing, and needs no key. A real run (`--real`) spends money against Anthropic. The prices below are those assumed on 2026-12-03, not a current bill. A real run of this project is made only at Grant's word. Anyone with a key can still pass `--real`, and that spends money. The relay does not open a connection to an address off this computer unless `--real-run` is given, which a real run passes.
 
-**Where it stands.** Used once with a real model: v1.20, on 2026-12-03, Claude Opus 5.5, Claude Code
+**Where it stands.** Used twice with real models. v1.23, on 2026-12-08: Claude Opus 5.5, Claude Sonnet 5.5 and
+Claude Haiku 5.5, Claude Code 2.1.336, Linux, manual permission mode, supervised; every check held (88 of 88
+in ten short sessions, with each model), with the revised scoring. Before that v1.20, on 2026-12-03, Claude Opus 5.5, Claude Code
 2.1.335, Linux, manual permission mode, supervised; every check held (80 of 80 in ten short sessions).
-One test, not a sign-off: other models, auto mode, a supervised test on Windows, macOS and a stranger's
+Two tests, not a sign-off: models of other labs, auto mode, a supervised test on Windows, macOS and a stranger's
 install are untested by this runner. (Apart from this runner, Grant used an earlier build of v1.22 with a
 real model by hand on his own Linux and Windows 11 computers on 2026-12-06; that was his own use, not a
 supervised test with these checks.) For v1.21 and v1.22 it was run against the kit's stand-in only (a dry
