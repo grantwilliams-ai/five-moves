@@ -100,6 +100,7 @@ import sys
 import time
 
 V = 2
+SEQ_MAX = 2 ** 53 - 1  # a state's sequence number: a whole number from 0 to this (JavaScript's largest safe integer), as the mod's
 MOD_READ_LIMIT = 4 << 20  # the mod cannot read a file larger than this (Claude Code's limit for one read)
 PROC = "/proc"
 TOKEN_NAME = "FIVE_MOVES_GATE"
@@ -125,7 +126,7 @@ ARCHIVE_TOOL = "mcp__five-moves__archive"
 # The same words as the mod's (GO_ON, GO_ON_ARCHIVED in register.ts). Typed /fm-release is
 # the way; no message offers a click on a link any more (the pages keep that as one limit).
 GO_ON = "Type " + RELEASE + " to go on."
-GO_ON_ARCHIVED = "Start a new session, or type " + RELEASE + " to reopen this one."
+GO_ON_ARCHIVED = "Type /clear for a new session, or " + RELEASE + " to reopen this one."
 LEAVE = "Leave with /exit, then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai)."
 IS_WINDOWS = os.name == "nt"
 
@@ -388,10 +389,11 @@ def _readable_of(st):
 
 
 def _read_small(path, limit):
-    """A plain file's text, read with no link followed and no wait on a pipe, at most `limit`
-    bytes; None when anything is unsure."""
+    """A plain file's text, read with no wait on a pipe, at most `limit` bytes; None when anything is
+    unsure. A link is followed (v1.23 T2): Claude Code's own file read, by which the mod reads the same files,
+    follows it (kit A24), and read_state follows it too; what it leads to must be a plain file."""
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         fd = os.open(path, flags)
     except OSError:
         return None
@@ -583,10 +585,50 @@ def short_drop(state, copy="none", copy_st=None, can_status=True):
         return "Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type " + RELEASE + "."
     words = "" if copy == "saved" else " " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status)
     return ("Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type "
-            + RELEASE + " to reopen this session, or start a new one." + words)
+            + RELEASE + " to reopen this session, or /clear for a new one." + words)
 
 
-def refuse_text(state, by_line=False, has_commands=True, fault="", check="", copy="none", copy_st=None, can_status=True, setup="", held=""):
+# A3: the agent's own tool call refused while the agent's (or a helper's) Pause or Archive holds the session, where
+# the person's release is the way on: said to the agent, in the same words as the mod's agentDenial. It starts with
+# the person's first sentence, so whoever reads either sees the same hold.
+# The copy sentence of an Archive whose copy is not saved and checked stays, after the first sentence, as in the
+# person's refusal.
+# Fourth pass F3 and F11, as the mod says them: Claude Code's own EndConversation still works; a hold found as a line
+# keeps its doubt about who wrote it; a hold released in another session keeps the mod's note; /fm-status in the copy
+# sentence is the person's.
+# Sixth pass H3: during the agent's own Pause, an Archive called in the same message as the Pause still takes effect
+# (kit A4), and the agent is told so.
+def agent_until(paused):
+    return ("until then every other tool call is refused the same way"
+            + (", except an Archive called in the same message as the Pause" if paused else "")
+            + ". Claude Code's own EndConversation still works.")
+
+
+def for_agent(text):
+    return text.replace("(" + STATUS + " shows", "(the person's " + STATUS + " shows")
+
+
+def elsewhere_note(released_in):
+    return (" (This hold was released in another session, " + released_in + ". The plugin could not tell that this session "
+            "was copied from that one after the release, so the hold stands here until it is released here.)") if released_in else ""
+
+
+def agent_denied(state, copy_words="", by_line=False, released_in=""):
+    if by_line:
+        first = ("Five Moves: this session is held (" + state + ") because its conversation contains a Five Moves hold line. "
+                 "The plugin writes that line when a helper agent chooses Pause or Archive; the same line pasted or printed "
+                 "into the conversation has the same effect, and the plugin cannot tell the two apart. It takes no more work."
+                 + for_agent(copy_words))
+        how = "end this hold"
+    elif state == "PAUSED":
+        first, how = "Five Moves: paused; this session takes no more work.", "end the pause"
+    else:
+        first, how = "Five Moves: archived; this session takes no more work." + for_agent(copy_words), "reopen this session"
+    return (first + " This tool call was refused and did not run. Only the person can " + how + ", by typing " + RELEASE
+            + " by itself in the message box; " + agent_until(state == "PAUSED" and not by_line) + elsewhere_note(released_in))
+
+
+def refuse_text(state, by_line=False, has_commands=True, fault="", check="", copy="none", copy_st=None, can_status=True, setup="", held="", released_in=""):
     """setup: the words for this launch's Python trouble when the mod's mark says its set-up is not
     right ("" when it does not; the decision is the mark's field, not the words).
     held: for NOT-RUNNING, the state the saved file shows (a session still paused
@@ -594,7 +636,8 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
     has_commands: the release command exists in this launch. check: what the mod's mark says
     its check of the named rows found in this conversation ("failed", "passed", or "").
     copy: the copy's kind, for an archived session (copy_st: its status, for the words that name
-    times). can_status: /fm-status works in this launch (it is named only then)."""
+    times). can_status: /fm-status works in this launch (it is named only then). released_in: the other session in
+    which the held state's hold was released (fifth pass G1: said after the way on, as the mod says it)."""
     check_bad = check == "failed" or (check != "passed" and CHECK_FAILS in (fault or ""))
     if not has_commands:
         how = NO_COMMANDS
@@ -602,6 +645,8 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
         how = CHECK_HOW
     else:
         how = GO_ON_ARCHIVED if state == "ARCHIVED" else GO_ON
+    if state in ("PAUSED", "ARCHIVED"):
+        how += elsewhere_note(released_in)
     copy_words = (" " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status, bool(setup))) if state == "ARCHIVED" else ""
     if setup and state in ("PAUSED", "ARCHIVED"):
         return held_setup(state, setup, copy_words)
@@ -625,9 +670,12 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
     if setup and state in ("NOT-READY", "MISSING"):
         return setup
     if setup and state == "FAULT":
+        # A file judged damaged here has no reason, and the mod then says the Python step alone; a saved FAULT's
+        # reason is said before the step, as the mod says it (fourth pass F18).
         if not fault:
             return setup
-        return "Five Moves: this session needs attention: its state is missing, damaged or uncertain, so it takes no prompts or tool calls.\n" + setup
+        return ("Five Moves: this session needs attention: its state is missing, damaged or uncertain (" + fault
+                + "), so it takes no prompts or tool calls.\n" + setup)
     if state == "NOT-READY":
         return ("Five Moves: Pause and Archive are not both available to the agent in this launch (the plugin "
                 "could not finish starting, or this Claude Code's tool settings leave one out), and ordinary "
@@ -641,8 +689,10 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
     if has_commands and check_bad and CHECK_FAILS in (fault or ""):
         return ("Five Moves: this session needs attention: the plugin " + CHECK_FAILS + " on this Claude Code, "
                 "so it takes no prompts or tool calls.\n" + CHECK_HOW)
-    # FAULT is shown to the person as "needs attention"; the state keeps its name.
-    return "Five Moves: this session needs attention: its state is missing, damaged or uncertain, so it takes no prompts or tool calls.\n" + how
+    # FAULT is shown to the person as "needs attention"; the state keeps its name. A saved FAULT's own reason is said,
+    # as the mod says it (v1.23 T5); a file judged damaged here has none.
+    return ("Five Moves: this session needs attention: its state is missing, damaged or uncertain"
+            + (" (" + fault + ")" if fault else "") + ", so it takes no prompts or tool calls.\n" + how)
 
 
 def _no_constant(name):
@@ -653,9 +703,14 @@ def read_json(path):
     """A JSON file, read strictly: NaN and Infinity are not JSON (the mod's reader refuses
     them too). A byte-order mark at the start (an editor on Windows may add one) is not
     skipped: the mod's reader does not skip it either (seen in the real app, Claude Code
-    2.1.323), so such a file is damaged to both gates, and one typed release replaces it."""
-    with open(path, encoding="utf-8") as f:
-        return json.load(f, parse_constant=_no_constant)
+    2.1.323), so such a file is damaged to both gates, and one typed release replaces it. Read through _read_small
+    (fifth pass G6): no wait on a pipe under the name, a plain file only, at most what the mod can read."""
+    text = _read_small(path, MOD_READ_LIMIT)
+    if text is None:
+        if not os.path.lexists(path):
+            raise FileNotFoundError(path)
+        raise ValueError("not a small plain file of UTF-8 text")
+    return json.loads(text, parse_constant=_no_constant)
 
 
 def config_dir():
@@ -734,9 +789,23 @@ def _valid_state(data, session_id):
     seq = data.get("seq") if isinstance(data, dict) else None
     if not isinstance(data, dict) or data.get("v") != V or data.get("session") != session_id:
         return False
-    if isinstance(seq, bool) or not isinstance(seq, (int, float)) or seq != seq or seq in (float("inf"), float("-inf")) or seq < 0:
+    if isinstance(seq, bool) or not isinstance(seq, (int, float)):
+        return False
+    if isinstance(seq, float) and not seq.is_integer():  # a fraction, NaN, or a number too large to be finite
+        return False
+    if not 0 <= seq <= SEQ_MAX:
         return False
     return isinstance(data.get("updated"), str) and not bad_part(data)
+
+
+def read_state_json(base, session_id):
+    """The state file's JSON, read as read_json reads, through _read_small (v1.23 fourth pass, F18): no wait on a pipe
+    under the name, a plain file only, at most what the mod can read (a larger file is damaged to it), strict UTF-8.
+    Raises ValueError for anything else."""
+    text = _read_small(os.path.join(base, "sessions", session_id + ".json"), MOD_READ_LIMIT)
+    if text is None:
+        raise ValueError("the state file cannot be read as the mod reads it")
+    return json.loads(text, parse_constant=_no_constant)
 
 
 def read_state(base, session_id):
@@ -745,9 +814,7 @@ def read_state(base, session_id):
     if not os.path.exists(path):
         return "MISSING", False
     try:
-        if os.path.getsize(path) > MOD_READ_LIMIT:
-            return "FAULT", False  # the mod cannot read a file this large; to it, it is damaged
-        data = read_json(path)
+        data = read_state_json(base, session_id)
         if not _valid_state(data, session_id):
             return "FAULT", False
         if data.get("state") in ("ACTIVE", "PAUSED", "ARCHIVED"):
@@ -759,14 +826,15 @@ def read_state(base, session_id):
 
 
 def released_elsewhere(base, session_id):
-    """Whether the hold in the state file was released in another session (a copy's, the mod's hold.releasedIn):
-    there the mod keeps its longer words, and so does this guard."""
+    """The other session in which the hold in the state file was released (a copy's, the mod's hold.releasedIn), or "":
+    the agent's refusal says it, as the mod's does (fourth pass F11)."""
     try:
-        data = read_json(os.path.join(base, "sessions", session_id + ".json"))
+        data = read_state_json(base, session_id)
         hold = data.get("hold") if isinstance(data, dict) else None
-        return isinstance(hold, dict) and isinstance(hold.get("releasedIn"), str)
+        r = hold.get("releasedIn") if isinstance(hold, dict) else None
+        return r if isinstance(r, str) and r else ""
     except Exception:
-        return False
+        return ""
 
 
 def read_fault(base, session_id):
@@ -774,10 +842,7 @@ def read_fault(base, session_id):
     file, not a FAULT, not readable). Validates format, session and parts so a
     damaged or wrong-session file containing CHECK_FAILS still gets the damaged-state message."""
     try:
-        path = os.path.join(base, "sessions", session_id + ".json")
-        if os.path.getsize(path) > MOD_READ_LIMIT:
-            return ""
-        data = read_json(path)
+        data = read_state_json(base, session_id)
         if _valid_state(data, session_id) and data.get("state") == "FAULT" and isinstance(data.get("fault"), str):
             return data["fault"]
     except Exception:
@@ -882,8 +947,13 @@ def op_hook():
             kind = copy_kind_of(copy_st, archive_in_force(base, session_id))
         except Exception:
             kind = "unreadable"
-    text = refuse_text(state, by_line, has_release, fault, check, kind, copy_st, has(STATUS), setup, held)
+    released_in = released_elsewhere(base, session_id) if state in ("PAUSED", "ARCHIVED") else ""
+    text = refuse_text(state, by_line, has_release, fault, check, kind, copy_st, has(STATUS), setup, held, released_in)
+    helps = release_helps(state, has_release, fault, check)
     if name == "PreToolUse":
+        if helps and not setup and state in ("PAUSED", "ARCHIVED"):
+            words = (" " + _copy_words(kind, copy_st if isinstance(copy_st, dict) else {}, has(STATUS))) if state == "ARCHIVED" and (by_line or kind != "saved") else ""
+            text = agent_denied(state, words, by_line, released_in)
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                        "permissionDecision": "deny",
                                        "permissionDecisionReason": text}}
@@ -903,8 +973,7 @@ def op_hook():
         return {"continue": False, "stopReason": text}
     # A prompt turned away is dropped, not kept. Said in the same words
     # as the mod says it: the short screen for the agent's own Pause or Archive where the release is the way on.
-    helps = release_helps(state, has_release, fault, check)
-    if helps and not setup and not by_line and state in ("PAUSED", "ARCHIVED") and not released_elsewhere(base, session_id):
+    if helps and not setup and not by_line and state in ("PAUSED", "ARCHIVED") and not released_in:
         return {"decision": "block", "reason": short_drop(state, kind, copy_st, has(STATUS))}
     return {"decision": "block", "reason": one_line(text + "\n" + (NOT_KEPT if helps else NOT_KEPT_LATER), has(STATUS))}
 
@@ -1040,11 +1109,23 @@ def raw_id(path):
     return "bytes:" + h.hexdigest()
 
 
+def is_utf8(path):
+    """Whether a file's bytes, as many as the mod can read, are valid UTF-8 text (v1.23 fourth pass, F2). The mod reads
+    the character U+FFFD both where a file holds it as text and where its bytes are not UTF-8; it asks this to tell
+    the two apart. False for anything that cannot be read here, is larger than the mod can read, or is no plain file
+    (read with no wait on a pipe)."""
+    return _read_small(path, MOD_READ_LIMIT) is not None
+
+
 def op_id(a):
-    """How a file the mod could not read is named (raw_id).   in: target   out: ok, id"""
+    """How a file the mod could not read is named (raw_id); with utf8, also whether its bytes are valid UTF-8 text.
+    in: target, utf8 (optional)   out: ok, id, utf8 (when asked)"""
     if not isinstance(a.get("target"), str):
         raise ValueError("id: bad arguments")
-    return {"ok": True, "id": raw_id(a["target"])}
+    out = {"ok": True, "id": raw_id(a["target"])}
+    if a.get("utf8") is True:
+        out["utf8"] = is_utf8(a["target"])
+    return out
 
 
 def replace(tmp, target):
@@ -1059,6 +1140,30 @@ def replace(tmp, target):
             if attempt == tries - 1:
                 raise
             time.sleep(0.05)
+
+
+PUBLISH_BY_RENAME = IS_WINDOWS  # (Windows makes no hard links in every folder; a test can act the rename out elsewhere)
+
+
+def publish_new(tmp, target):
+    """Put a whole new file under its name, never over a file that is there by now. On Windows a rename (which never
+    replaces) is tried again for a little over half a second while another program has the new file open (a virus
+    scan, the search indexer), as replace() is (fifth pass G3); a name that is taken fails at once. Elsewhere a hard
+    link, then the part file removed."""
+    if PUBLISH_BY_RENAME:
+        for attempt in range(12):
+            try:
+                os.rename(tmp, target)
+                return
+            except FileExistsError:
+                raise
+            except PermissionError:
+                if attempt == 11 or os.path.lexists(target):
+                    raise
+                time.sleep(0.05)
+        return
+    os.link(tmp, target)
+    os.remove(tmp)
 
 
 def sync_folder(path):
@@ -2784,7 +2889,25 @@ PAGE_WHY = {
     "time": "it did not finish within its time",
     "place": "the copy's folder is not one of this plugin's finished copies",
     "check": "the saved copy no longer matches its check, so no page is made from it",
+    "record-large": "Five Moves' note of this conversation's reading pages is larger than its limit of 1 MiB; it is left as it is",
+    "record-bad": "Five Moves' note of this conversation's reading pages could not be read as one; it is left as it is",
+    "record-read": "Five Moves' note of this conversation's reading pages could not be read; it is left as it is",
+    "record-full": "Five Moves' note of this conversation's reading pages would grow past its limit of 1 MiB; it is left as it is",
 }
+# The page record's one limit, the same for reading it and for writing it, here and in the mod (register.ts,
+# PAGES_RECORD_MAX): a record this large or larger is never written, and one found larger is never read, nor
+# written over. (Up to v1.22 the reader took the first 1 MiB and called what it could not parse an empty record,
+# and the writer had no limit: one update could replace a large record with a single entry.)
+PAGES_RECORD_MAX = 1 << 20
+
+
+class PagesUnread(Exception):
+    """The session's page record is there and cannot be used: kind "large", "bad" (no record of this plugin's
+    shape) or "read" (the system would not read it). Nothing is written over it."""
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
 
 
 def _pages_path(root, session_id):
@@ -2792,15 +2915,54 @@ def _pages_path(root, session_id):
 
 
 def _pages_read(root, session_id):
+    """The session's page record; an empty one where there is none. A record that is there and cannot be used
+    (larger than PAGES_RECORD_MAX, not of this plugin's shape, or not readable) raises PagesUnread: it is told
+    apart from a missing one before anything is changed."""
+    path = _pages_path(root, session_id)
     try:
-        with open(_pages_path(root, session_id), "rb") as f:
-            raw = f.read(1 << 20)
-        j = json.loads(raw.decode("utf-8"))
-        if isinstance(j, dict) and j.get("v") == 1 and j.get("session") == session_id and isinstance(j.get("pages"), dict):
-            return j
-    except (OSError, ValueError):
-        pass
-    return {"v": 1, "session": session_id, "pages": {}}
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):  # no record (also where pages/ is not a folder: then writing it fails, said as "write")
+        return {"v": 1, "session": session_id, "pages": {}}
+    except OSError:
+        raise PagesUnread("read")
+    if st.st_size > PAGES_RECORD_MAX:
+        raise PagesUnread("large")
+    try:
+        # (Opened with no wait on a pipe under the name, and only a plain file read: fifth pass G6.)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise PagesUnread("read")
+            raw = b""
+            while len(raw) <= PAGES_RECORD_MAX:
+                piece = os.read(fd, 65536)
+                if not piece:
+                    break
+                raw += piece
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, NotADirectoryError):
+        return {"v": 1, "session": session_id, "pages": {}}
+    except OSError:
+        raise PagesUnread("read")
+    if len(raw) > PAGES_RECORD_MAX:
+        raise PagesUnread("large")  # it grew after the look at its size
+    # Read as strictly as the mod reads it (fourth pass F15): JSON only (no NaN or Infinity), the version the number 1
+    # (not true), and no character U+FFFD (the plugin writes the record in ASCII; the mod's read gives that
+    # character for bytes that are not UTF-8, which this side cannot decode either).
+    try:
+        text = raw.decode("utf-8")
+        j = json.loads(text, parse_constant=_no_constant)
+    except ValueError:
+        raise PagesUnread("bad")
+    if "\ufffd" in text:
+        raise PagesUnread("bad")
+    v = j.get("v") if isinstance(j, dict) else None
+    # Sixth pass H8 (Astra): the number one in any spelling JSON allows (1, 1.0, 1e0), as the mod's j.v !== 1 takes it;
+    # never true.
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v == 1 and j.get("session") == session_id and isinstance(j.get("pages"), dict):
+        return j
+    raise PagesUnread("bad")
 
 
 def _page_key(dest):
@@ -2822,13 +2984,20 @@ def _page_entry(pages, dest):
     return None
 
 
+class PagesFull(Exception):
+    """The record with this change would be larger than PAGES_RECORD_MAX: not written."""
+
+
 def _pages_write(root, session_id, record):
     path = _pages_path(root, session_id)
+    data = (json.dumps(record, indent=1) + "\n").encode("utf-8")
+    if len(data) > PAGES_RECORD_MAX:
+        raise PagesFull()
     make_private(os.path.dirname(path))
     tmp = path + ".%d.%s.new" % (os.getpid(), os.urandom(3).hex())
     try:
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | _NOFOLLOW, 0o600), "wb") as f:
-            f.write((json.dumps(record, indent=1) + "\n").encode("utf-8"))
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         replace(tmp, path)  # tried again for a while on Windows, where another program may hold the file a moment
@@ -2842,8 +3011,9 @@ def _pages_write(root, session_id, record):
 
 def _pages_update(root, session_id, dest, entry):
     """Writes one copy's entry into the session's page record, under the record's own lock, read again inside it,
-    so that two windows working on different copies of one session keep each other's entries. Returns whether
-    the record was written."""
+    so that two windows working on different copies of one session keep each other's entries. Returns "" when
+    the record was written, else why not: "record-large", "record-bad", "record-read" (the record there cannot be
+    used, and keeps its bytes), "record-full" (the change would take it past its limit), "write"."""
     path = _pages_path(root, session_id)
     try:
         make_private(os.path.dirname(path))
@@ -2854,9 +3024,21 @@ def _pages_update(root, session_id, dest, entry):
                 del record["pages"][k]  # an older full-path key for the same copy
             record["pages"][key] = entry
             _pages_write(root, session_id, record)
-        return True
+        return ""
+    except PagesUnread as e:
+        return "record-" + e.kind
+    except PagesFull:
+        return "record-full"
     except (OSError, Busy):
-        return False
+        return "write"
+
+
+def _page_print(page):
+    """What the list compares instead of a page's bytes (v1.23): its size, time of last change, file number and,
+    on Linux and macOS, the time its entry last changed (which no program can set back). Recorded with each
+    settled state; a page whose print differs is read again whole (within the list's allowance) or labelled."""
+    st = os.lstat(page)
+    return [st.st_size, st.st_mtime_ns, st.st_ino, 0 if IS_WINDOWS else st.st_ctime_ns]
 
 
 def _sha_file(path):
@@ -2926,10 +3108,16 @@ def op_page(a):
     root, session_id, dest = a.get("root"), a.get("session"), a.get("dest")
     if not all(isinstance(x, str) and x for x in (root, session_id, dest)) or not SESSION_ID.fullmatch(session_id):
         raise ValueError("bad input")
-    record = _pages_read(root, session_id)
+    page = os.path.join(dest, PAGE_FILE)
+    try:
+        record = _pages_read(root, session_id)
+    except PagesUnread as e:
+        # A record that is there and cannot be used is left as it is, and nothing is made that it would have to
+        # hold: said, with why.
+        return {"ok": True, "state": "failed", "why": "record-" + e.kind, "page": page}
     pages = record["pages"]
     entry = _page_entry(pages, dest)
-    page = os.path.join(dest, PAGE_FILE)
+    unwritten = []
 
     def settle(state, why="", sha=None, must=False):
         e = {"state": state, "at": _now()}
@@ -2939,13 +3127,27 @@ def op_page(a):
             e["sha"] = sha
         elif entry and entry.get("sha"):
             e["sha"] = entry["sha"]
+        if state in ("there", "changed"):
+            try:
+                e["print"] = _page_print(page)
+            except OSError:
+                pass
         pages[_page_key(dest)] = e
-        if not _pages_update(root, session_id, dest, e) and must:
-            return None
+        failed = _pages_update(root, session_id, dest, e)
+        if failed:
+            unwritten.append(failed)
+            if must:
+                return None
         out = {"ok": True, "state": state, "page": page}
         if why:
             out["why"] = why
+        if failed and state == "changed":
+            out["unrecorded"] = failed  # fourth pass F8: what this check found stands, and the mod says it was not recorded
         return out
+
+    def not_noted():
+        why = unwritten[-1] if unwritten and unwritten[-1].startswith("record-") else "write"
+        return {"ok": True, "state": "failed", "why": why, "page": page}
 
     home = os.path.join(root, "five-moves", "archives", session_id)
     main = os.path.join(dest, session_id + ".jsonl")
@@ -2999,7 +3201,7 @@ def op_page(a):
     if settle("making", must=True) is None:
         # With no record of it, a page would later be called "changed by hand". So
         # where the record cannot be written, no page is made, and nothing is left behind.
-        return {"ok": True, "state": "failed", "why": "write", "page": page}
+        return not_noted()
     try:
         if not IS_WINDOWS:
             try:
@@ -3038,11 +3240,7 @@ def op_page(a):
             f.flush()
             os.fsync(f.fileno())
         # Published under its name only whole, and never over a file that is there by now.
-        if IS_WINDOWS:
-            os.rename(tmp, page)
-        else:
-            os.link(tmp, page)
-            os.remove(tmp)
+        publish_new(tmp, page)
     except OSError:
         try:
             os.remove(tmp)
@@ -3061,25 +3259,27 @@ def op_page(a):
     out = settle("there", sha=hashlib.sha256(html).hexdigest(), must=True)
     if out is None:
         # The record of the page could not be written: the page would later be called "changed by hand". It is
-        # taken away again, and the page counts as not made (made again at the next page operation).
+        # taken away again, and the page counts as not made (made again at the next page operation). Sixth pass H7
+        # (Astra 10): only while the file under its name is still the one just published; a file another program
+        # put there meanwhile (an edit, a replacement) is left as it is.
         try:
-            os.remove(page)
+            if plain_file(page) and _sha_file(page) == hashlib.sha256(html).hexdigest():
+                os.remove(page)
         except OSError:
             pass
         # Its "being made" is turned into "failed" where the record can be written by now, so that the next
         # /fm-status makes the page again at once rather than waiting for the "being made" to grow old.
-        settle("failed", "write")
-        return {"ok": True, "state": "failed", "why": "write", "page": page}
-    try:
-        write_index(root)  # The list of saved conversations, with this one in it; its own failure changes nothing here
-    except Exception:
-        pass
+        why = not_noted()
+        settle("failed", why["why"])
+        return why
+    # (Up to v1.23's second pass the list was made again here. It now holds whole conversations and is made only
+    # when the person asks to read them: /fm-open.)
     return out
 
 
-# One page in the plugin's own folder that lists every saved conversation, newest first, each
-# a link to its copy's reading page, so that a person needs only one short line to open them all. Made again
-# from what is on disk each time (a copy the person deleted leaves no link), written whole, then put in place.
+# One page in the plugin's own folder that lists every saved conversation, newest first, with the reading view of
+# each inside it (see write_index), so that a person needs only one short line to open them all. Made again from
+# what is on disk each time (a copy the person deleted is not in it), written whole, then put in place.
 INDEX_FILE = "saved-conversations.html"
 COPY_NAME = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_[A-Za-z0-9-]*_[0-9a-f]{6}")
 FIRST_WORDS_MAX = 90
@@ -3125,19 +3325,84 @@ def first_words(path):
     return ""
 
 
-def _html(x):
-    return str(x).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-
-
 class ListRefused(Exception):
     """The list is not made, for the reason given (said to the person as it is)."""
 
 
-def index_entries(root):
-    """Every finished copy under the plugin's archives folder, grouped by session, its reading page there or not:
-    [(newest time, session, [(time, copy folder name, has a page), ...newest first], first words), ...newest first].
-    Only the newest copy of each conversation is read, and only for its first words. A folder the copier would
-    not use (a link, a session folder that leads elsewhere) is passed over."""
+# The list of saved conversations is, since v1.23's third pass, one self-contained page (reading.write_library, by
+# GPT-6.2 Sol): the list, and under it the reading view of each conversation, with links inside the page only. A
+# browser that is handed this one file and can see nothing beside it (Ubuntu's Firefox, a Snap, through the
+# desktop's document portal) can still read it all. It holds whole conversations, so it is made only when the
+# person asks to read (/fm-open), within these bounds: a list too large for them still opens, with the newest
+# conversations in and the rest listed with their folders. (Sol's measurements: 150 conversations made a page of
+# 2 MB in 34 ms; 24 conversations with 1 MiB messages, 25 MB in 285 ms.)
+LIBRARY_MAX_BYTES = 64 << 20
+LIBRARY_MAX_SECONDS = 4.0
+
+
+def library_page_state(dest, entry, record_problem=""):
+    """What is known of one copy's reading page from the page record and the page's print alone, for the writer:
+    (state, reason). "there" or "changed" where the print is the one noted with that state; "unchecked" where it is
+    not (the writer then reads the page whole and compares it with the recorded digest); "unknown" (a page with no
+    note of Five Moves making it), "missing", "none", "making" (a maker at work, younger than PAGE_MAKING_OLD),
+    "failed:<why>" or "record:<kind>" (the session's page record cannot be used), with its plain reason."""
+    if record_problem:
+        # (Said after the list's own sentence that the record could not be read: only what that sentence does not say.)
+        return "record:" + record_problem, LIST_RECORD_WHY.get(record_problem, "")
+    page = os.path.join(dest, PAGE_FILE)
+    if not isinstance(entry, dict):
+        entry = None
+    state = entry.get("state") if entry else None
+    if not os.path.lexists(page):
+        if state in ("there", "changed", "missing"):  # (fourth pass F13: a page already noted as gone, too)
+            return "missing", ""
+        if state == "failed":
+            why = entry.get("why")
+            why = why if isinstance(why, str) and why in PAGE_WHY else "maker"
+            return "failed:" + why, PAGE_WHY[why]
+        if state == "making":
+            t = _stamp_seconds(entry.get("at"))
+            if t is not None and time.time() - t <= PAGE_MAKING_OLD:
+                return "making", ""
+            return "failed:time", PAGE_WHY["time"]  # a maker that stopped: it did not finish in its time (F13)
+        return "none", ""
+    if not plain_file(page):
+        return "changed", ""
+    sha = entry.get("sha") if entry else None
+    if not isinstance(sha, str) or not sha:
+        return ("changed" if state == "changed" else "unknown"), ""
+    try:
+        now = _page_print(page)
+    except OSError:
+        return "unchecked", ""
+    if state in ("there", "changed") and entry.get("print") == now:
+        return state, ""
+    return "unchecked", ""
+
+
+LIST_RECORD_WHY = {"large": "it is larger than its limit of 1 MiB", "bad": "it is not in its form"}
+
+
+def _copy_time(name):
+    """A finished copy folder's time from its name, or None where the name is not one or its date is impossible. The
+    list and the count go by this one rule (fourth pass F13)."""
+    m = COPY_NAME.fullmatch(name)
+    if not m:
+        return None
+    y, mo, d, h, mi, se, ms = (int(x) for x in m.groups())
+    try:
+        return datetime.datetime(y, mo, d, h, mi, se, ms * 1000, tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def index_entries(root, unread=None):
+    """Every finished copy under the plugin's archives folder, grouped by session: [(newest time, session,
+    [(time, copy folder name, folder, page state, recorded digest, reason), ...newest first], first words),
+    ...newest first]. Only the newest copy of each conversation is read for its first words, and no page is read
+    here (library_page_state). A folder the copier would not use (a link, a session folder that leads elsewhere)
+    is passed over. A session folder that could not be listed is no empty one (sixth pass H5): its name is added to
+    unread, when given, and the caller says so."""
     home = os.path.join(root, "five-moves", "archives")
     groups = []
     if is_link(home) or (os.path.lexists(home) and not os.path.isdir(home)):
@@ -3152,168 +3417,179 @@ def index_entries(root):
         try:
             names = os.listdir(folder)
         except OSError:
+            if unread is not None:
+                unread.append(session_id)
             continue
         for name in names:
-            m = COPY_NAME.fullmatch(name)
+            at = _copy_time(name)
             dest = os.path.join(folder, name)
-            if not m or is_link(dest) or not os.path.isdir(dest) or not plain_file(os.path.join(dest, session_id + ".jsonl")):
+            if at is None or is_link(dest) or not os.path.isdir(dest) or not plain_file(os.path.join(dest, session_id + ".jsonl")):
                 continue
-            y, mo, d, h, mi, se, ms = (int(x) for x in m.groups())
-            try:
-                at = datetime.datetime(y, mo, d, h, mi, se, ms * 1000, tzinfo=datetime.timezone.utc)
-            except ValueError:
-                continue
-            copies.append((at, name, plain_file(os.path.join(dest, PAGE_FILE))))
+            copies.append((at, name, dest))
         if copies:
             copies.sort(reverse=True)
             words = first_words(os.path.join(folder, copies[0][1], session_id + ".jsonl"))
-            # What the page record says of the newest copy's page, so that the list says it too.
-            # Any shape of entry is taken: a reason that is not one of the known words gets the plain label.
-            entry = _page_entry(_pages_read(root, session_id)["pages"], copies[0][1])
-            note = ""
-            if isinstance(entry, dict) and entry.get("state") == "changed":
-                note = "changed"
-            elif isinstance(entry, dict) and entry.get("state") == "failed":
-                why = entry.get("why")
-                note = (PAGE_WHY.get(why) if isinstance(why, str) else None) or "failed"
-            groups.append((copies[0][0], session_id, copies, words, note))
+            # Each copy's page, earlier copies included, by the session's page record. Any shape of entry is taken.
+            try:
+                pages, problem = _pages_read(root, session_id)["pages"], ""
+            except PagesUnread as e:
+                pages, problem = {}, e.kind
+            listed = []
+            for at, name, dest in copies:
+                entry = _page_entry(pages, name)
+                state, reason = library_page_state(dest, entry, problem)
+                sha = entry.get("sha") if isinstance(entry, dict) and isinstance(entry.get("sha"), str) else ""
+                listed.append((at, name, dest, state, sha, reason))
+            groups.append((copies[0][0], session_id, listed, words))
     groups.sort(key=lambda g: (g[0], g[1]), reverse=True)
     return groups
 
 
-def index_html(groups):
-    from urllib.parse import quote
-    zone = datetime.datetime.now().astimezone().tzname() or "this computer's time"
+def count_saved(root, unread=None):
+    """How many conversations have a finished copy (what /fm-status says), without reading any of them. A session
+    folder that could not be listed is not counted as empty: its name is added to unread, when given (sixth pass H5)."""
+    home = os.path.join(root, "five-moves", "archives")
+    if is_link(home) or (os.path.lexists(home) and not os.path.isdir(home)):
+        raise ListRefused("the archives folder is a link or not a folder, so nothing in it is listed")
+    if not os.path.isdir(home):
+        return 0
+    n = 0
+    for session_id in os.listdir(home):
+        folder = os.path.join(home, session_id)
+        if not SESSION_ID.fullmatch(session_id) or dest_problem(folder, session_id) or not os.path.isdir(folder):
+            continue
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            if unread is not None:
+                unread.append(session_id)
+            continue
+        if any(_copy_time(x) is not None and not is_link(os.path.join(folder, x)) and os.path.isdir(os.path.join(folder, x))
+               and plain_file(os.path.join(folder, x, session_id + ".jsonl")) for x in names):
+            n += 1
+    return n
 
-    def when(at, seconds=False):
-        t = at.astimezone()
-        return f"{t.day} {t:%b %Y}, {t:%H:%M:%S}" if seconds else f"{t.day} {t:%b %Y}, {t:%H:%M}"
 
-    def href(session_id, name, page):
-        parts = (session_id, name, PAGE_FILE) if page else (session_id, name)
-        return "archives/" + "/".join(quote(part, safe="") for part in parts) + ("" if page else "/")
-    items = []
-    for _, session_id, copies, words, note in groups:
-        at, name, page = copies[0]
-        shown = _html(words) if words else "<span class=\"muted\">(no words of the person's at its start)</span>"
-        if page and note == "changed":
-            nopage = '<p class="muted">Its reading page is not the one Five Moves made (changed, or put there by hand); it is left as it is.</p>'
-        elif page:
-            nopage = ""
-        elif note == "failed":
-            nopage = '<p class="muted">Its reading page could not be made; the link opens the folder of the saved files.</p>'
-        elif note and note != "changed":
-            nopage = f'<p class="muted">Its reading page could not be made ({_html(note)}); the link opens the folder of the saved files.</p>'
-        else:
-            nopage = '<p class="muted">Its reading page is not made yet; the link opens the folder of the saved files.</p>'
-        earlier = ""
-        if len(copies) > 1:
-            secs = [when(t, True) for t, _, _ in copies]
-            label = lambda t, w: w + ".%03d" % (t.microsecond // 1000) if secs.count(w) > 1 else w  # two in one second
-            links = ", ".join(f'<a href="{href(session_id, n, pg)}">{_html(label(t, w))}</a>' for (t, n, pg), w in zip(copies[1:], secs[1:]))
-            earlier = f'<p class="earlier">Earlier copies of the same conversation: {links}</p>'
-        items.append(f'<li><p class="when"><a href="{href(session_id, name, page)}">{_html(when(at))}</a></p>'
-                     f'<p class="words">{shown}</p>{nopage}{earlier}</li>')
-    body = "<ol>" + "".join(items) + "</ol>" if items else "<p>No conversation has been saved yet.</p>"
-    style = """
-:root { color-scheme: light dark; --page: #f4f5f2; --surface: #fff; --ink: #182825; --muted: #505f5b; --line: #cbd3cd; --accent: #166353;
-  font-family: system-ui, sans-serif; font-size: 100%; }
-@media (prefers-color-scheme: dark) { :root { --page: #151d1b; --surface: #1e2926; --ink: #e8eee9; --muted: #b9c8bf; --line: #45584e; --accent: #9adcc7; } }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink); line-height: 1.6; }
-main { max-inline-size: 57rem; margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
-h1 { font-size: clamp(1.85rem, 4.5vw, 2.8rem); letter-spacing: -.045em; line-height: 1.2; margin: 0 0 .4rem; }
-p { margin: 0; }
-.intro { color: var(--muted); margin-block-end: 1.2rem; }
-a { color: var(--accent); text-underline-offset: .18em; }
-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-ol { list-style: none; padding: 0; margin: 0; display: grid; gap: .65rem; }
-li { border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); padding: .68rem 1rem .8rem; overflow-wrap: anywhere; }
-.when { font-weight: 680; font-variant-numeric: tabular-nums; }
-.words { unicode-bidi: plaintext; }
-.earlier, .muted { color: var(--muted); font-size: .9rem; }
-"""
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">
-<title>Saved conversations</title>
-<style>{style}</style>
-</head>
-<body>
-<main>
-<h1>Saved conversations</h1>
-<p class="intro">The conversations Five Moves saved when an agent chose Archive, newest first. Each opens its reading page, or the folder of its saved files where there is no page yet. Everything here is on this computer only; this page is made again when a reading page is made, at /fm-status and at /fm-open. Times are this computer's own ({_html(zone)}).</p>
-{body}
-</main>
-</body>
-</html>
-""".encode("utf-8")
+def _reading_module():
+    import importlib.util
+    sys.dont_write_bytecode = True  # no __pycache__ in the plugin's own folder
+    if "five_moves_reading" in sys.modules:
+        return sys.modules["five_moves_reading"]
+    spec = importlib.util.spec_from_file_location("five_moves_reading", os.path.join(os.path.dirname(os.path.abspath(__file__)), "reading.py"))
+    reading = importlib.util.module_from_spec(spec)
+    sys.modules["five_moves_reading"] = reading  # its dataclasses look their module up there
+    spec.loader.exec_module(reading)
+    return reading
 
 
 INDEX_LOCK_WAIT = 2  # seconds; with the scan, well inside /fm-status's and /fm-open's own limits
 
 
-def write_index(root):
-    """Makes the list page again from what is on disk. Returns (path, number of conversations, why it failed or "")."""
+def write_index(root, unread=None):
+    """Makes the page of saved conversations again from what is on disk (reading.write_library). Returns (path,
+    number of conversations listed, number with their reading view in, why it failed or ""). A failure leaves the
+    file that was there as it was."""
+    root = os.path.abspath(root)  # (fourth pass F13: one spelling of the folders inside the page, also on Windows)
     path = os.path.join(root, "five-moves", INDEX_FILE)
     locks = os.path.join(root, "five-moves", "locks")
     try:
         # One maker at a time, scanning and writing under the list's own lock: two windows cannot put back an
-        # older list over a newer one.
+        # older page over a newer one.
         make_private(locks)
         with Locked(os.path.join(locks, "saved-conversations.lock"), INDEX_LOCK_WAIT):
-            return _write_index_locked(root, path)
+            return _write_index_locked(root, path, unread)
     except Busy:
-        return path, 0, "another window was making it at the same moment; try again in a moment"
+        return path, 0, 0, "another window was making it at the same moment; try again in a moment"
     except OSError:
-        return path, 0, "it could not be written in the plugin's folder"
+        return path, 0, 0, "it could not be written in the plugin's folder"
 
 
-def _write_index_locked(root, path):
+def _write_index_locked(root, path, unread=None):
     try:
-        groups = index_entries(root)
-        data = index_html(groups)
+        reading = _reading_module()
+        groups = index_entries(root, unread)
+        conversations = [reading.LibraryConversation(session_id, words, [reading.LibraryCopy(at, dest, state, sha, reason)
+                                                                          for at, _, dest, state, sha, reason in copies])
+                         for _, session_id, copies, words in groups]
     except ListRefused as e:
-        return path, 0, str(e)
-    except Exception:  # any odd thing on disk leaves the old list in place, never stops the command
-        return path, 0, "the saved copies could not be read"
+        return path, 0, 0, str(e)
+    except Exception:  # any odd thing on disk leaves the old page in place, never stops the command
+        return path, 0, 0, "the saved copies could not be read"
     if is_link(path) or (os.path.lexists(path) and not plain_file(path)):
-        return path, 0, "something that is not a plain file is there under its name"
+        return path, 0, 0, "something that is not a plain file is there under its name"
+    # The part file of a write that was cut off (the program stopped at its time limit) is removed once it is old; this
+    # write holds the list's lock, so no other writer is using one (fourth pass F13).
+    try:
+        part = re.compile(re.escape(INDEX_FILE) + r"\.\d+\.[0-9a-f]{6}\.new")
+        own = os.path.dirname(path)
+        for name in os.listdir(own):
+            p = os.path.join(own, name)
+            if part.fullmatch(name) and plain_file(p) and time.time() - os.lstat(p).st_mtime > PAGE_MAKING_OLD:
+                os.remove(p)
+    except OSError:
+        pass
     tmp = path + ".%d.%s.new" % (os.getpid(), os.urandom(3).hex())
     try:
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | _NOFOLLOW, 0o600), "wb") as f:
-            f.write(data)
+            result = reading.write_library(f, conversations, max_bytes=LIBRARY_MAX_BYTES, max_seconds=LIBRARY_MAX_SECONDS)
             f.flush()
             os.fsync(f.fileno())
         replace(tmp, path)
-    except OSError:
+    except Exception as e:
         try:
             os.remove(tmp)
         except OSError:
             pass
-        return path, 0, "it could not be written in the plugin's folder"
-    return path, len(groups), ""
+        if type(e).__name__ == "LibraryTooSmall":
+            return path, 0, 0, "the list alone, without the conversations, would be larger than its limit of 64 MiB; the page that was there is left as it is"
+        if isinstance(e, OSError):
+            return path, 0, 0, "it could not be written in the plugin's folder"
+        return path, 0, 0, "the saved copies could not be read"
+    return path, result.listed, result.included, ""
 
 
 def op_index(a):
-    """in: root   out: ok, path, count (conversations listed), why (when it could not be written)"""
+    """in: root, write (true: make the page of saved conversations again, as /fm-open does, without opening it)
+    out: ok, path, count (conversations), included (with their reading view, when written), unread (session folders
+    that could not be listed, sixth pass H5), why (when it failed)
+    /fm-status asks for the count alone: the page holds whole conversations and is made only when the person asks
+    to read them (/fm-open)."""
     root = a.get("root")
     if not isinstance(root, str) or not root:
         raise ValueError("bad input")
-    path, count, why = write_index(root)
-    return {"ok": not why, "path": path, "count": count, **({"why": why} if why else {})}
+    path = os.path.join(root, "five-moves", INDEX_FILE)
+    unread = []
+    if a.get("write") is not True:
+        try:
+            return {"ok": True, "path": path, "count": count_saved(root, unread), "unread": len(unread)}
+        except ListRefused as e:
+            return {"ok": False, "path": path, "count": 0, "why": str(e)}
+        except OSError:
+            return {"ok": False, "path": path, "count": 0, "why": "the saved copies could not be read"}
+    path, count, included, why = write_index(root, unread)
+    return {"ok": not why, "path": path, "count": count, "included": included, "unread": len(unread), **({"why": why} if why else {})}
 
 
 OPEN_WAIT = 2  # seconds the opener is given to say it failed; one still running then has the page
 
 
+def shell_path(path):
+    """The path as Windows' own opener takes it (fifth pass G7): a path in the long form (it begins with two
+    backslashes, a question mark and a backslash) is handed over in its ordinary form, a drive path or a share,
+    where that form is short enough to name the file; anything else as it is."""
+    if not IS_WINDOWS or not path.startswith("\\\\?\\"):
+        return path
+    rest = path[4:]
+    plain = "\\\\" + rest[4:] if rest[:4].upper() == "UNC\\" else rest
+    # Measured as Windows measures it (sixth pass H8, Astra): in UTF-16 units, with room for the terminator.
+    units = len(plain.encode("utf-16-le")) // 2
+    return plain if units < 260 and (plain.startswith("\\\\") or re.match(r"[A-Za-z]:\\", plain)) else path
+
+
 def op_open(a):
     """/fm-open, typed by the person: the list of saved conversations, made again, opened in the browser.
-    in: root (a full path)   out: ok, state ("opening" | "nothing" | "none" | "failed"), count, path, opener, why
+    in: root (a full path)   out: ok, state ("opening" | "nothing" | "none" | "failed"), count, included, unread
+    (session folders that could not be listed: they are not in the list), path, opener, why
     Only the list page is ever handed over, by its full path, as one argument, never through a shell, and only to
     the system's own opener (see opener). A program is started apart from this one (its own session or process
     group, nothing of it on this program's output), so that this program answers at once and the browser
@@ -3324,9 +3600,10 @@ def op_open(a):
         raise ValueError("bad input")
     if not os.path.isabs(root):
         return {"ok": False, "state": "failed", "count": 0, "path": "", "why": "list: the plugin's folder is not known by its full path"}
-    path, count, why = write_index(root)
+    unread = []
+    path, count, included, why = write_index(root, unread)
     path = os.path.abspath(path)
-    out = {"ok": True, "path": path, "count": count}
+    out = {"ok": True, "path": path, "count": count, "included": included, "unread": len(unread)}
     if why:
         return dict(out, ok=False, state="failed", why="list: " + why)
     folder = os.path.join(root, "five-moves")
@@ -3340,7 +3617,7 @@ def op_open(a):
     out["opener"] = how
     try:
         if how == "windows":
-            os.startfile(path)  # Windows' own way: the program the person's Windows opens .html files with
+            os.startfile(shell_path(path))  # Windows' own way: the program the person's Windows opens .html files with
             return dict(out, state="opening")
         child = subprocess.Popen([program, path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
     except OSError as e:

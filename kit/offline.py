@@ -5,7 +5,8 @@ and nothing of the person's own environment. No model and no network are involve
 
     python -X utf8 offline.py            both, into the results folder
     python -X utf8 offline.py test       the offline tests only (the main part's, the reading
-                                         page's: kit/reading/test_reading.py, with this Python, and
+                                         page's: kit/reading/test_reading.py, with this Python, the
+                                         supervised runner's scoring: realmodel/test_scoring.py, and
                                          kit/agree.py: that the pages and files agree)
     python -X utf8 offline.py validate   the validation only: of the plugin's folder, and of the
                                          marketplace (the repository's root, which lists the plugin)
@@ -66,14 +67,15 @@ def run(what, name, target=PLUGIN):
 
 
 def run_reading():
-    """The reading page's own tests (unittest, Python alone), into reading_tests.txt."""
+    """The reading page's own tests and the one-page library's (kit/reading/test_*.py: unittest, Python alone), into
+    reading_tests.txt."""
     name = "reading_tests.txt"
     os.makedirs(RESULTS, exist_ok=True)
     started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
     note_kit_file(name)
     note_kit_file("_offline.json")
     with open(os.path.join(RESULTS, name), "wb") as f:
-        p = subprocess.run([sys.executable, "-I", "-B", os.path.join(KIT, "reading", "test_reading.py")], cwd=os.path.join(KIT, "reading"),
+        p = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", os.path.join(KIT, "reading"), "-p", "test_*.py", "-v"], cwd=os.path.join(KIT, "reading"),
                            stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=900)
     with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
         tail = [line for line in f.read().splitlines() if line.strip()][-3:]
@@ -82,10 +84,38 @@ def run_reading():
         note = json.load(open(note_path, encoding="utf-8"))
     except Exception:
         note = {}
-    note[name] = {"made_by": "kit/reading/test_reading.py", "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode, "python": sys.version.split()[0]}
+    note[name] = {"made_by": "kit/reading/test_reading.py and test_library.py", "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode, "python": sys.version.split()[0]}
     with open(note_path, "w", encoding="utf-8") as f:
         json.dump(note, f, indent=1)
     print(f"the reading page's tests: started {started}, exit code {p.returncode}; whole output in {os.path.join(RESULTS, name)}")
+    for line in tail:
+        print("    " + line)
+    sys.stdout.flush()
+    return p.returncode == 0
+
+
+def run_scoring():
+    """The supervised runner's own offline tests (realmodel/test_scoring.py, Python alone, made-up files only),
+    into scoring_tests.txt. Started in realmodel/ so that it finds the runner beside it."""
+    name = "scoring_tests.txt"
+    folder = os.path.abspath(os.path.join(KIT, "..", "realmodel"))
+    os.makedirs(RESULTS, exist_ok=True)
+    note_kit_file(name)
+    started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
+    with open(os.path.join(RESULTS, name), "wb") as f:
+        p = subprocess.run([sys.executable, "-B", "-X", "utf8", os.path.join(folder, "test_scoring.py")], cwd=folder,
+                           stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300)
+    with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
+        tail = [line for line in f.read().splitlines() if line.strip()][-3:]
+    note_path = os.path.join(RESULTS, "_offline.json")
+    try:
+        note = json.load(open(note_path, encoding="utf-8"))
+    except Exception:
+        note = {}
+    note[name] = {"made_by": "realmodel/test_scoring.py", "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode, "python": sys.version.split()[0]}
+    with open(note_path, "w", encoding="utf-8") as f:
+        json.dump(note, f, indent=1)
+    print(f"the runner's scoring tests: started {started}, exit code {p.returncode}; whole output in {os.path.join(RESULTS, name)}")
     for line in tail:
         print("    " + line)
     sys.stdout.flush()
@@ -132,6 +162,7 @@ if __name__ == "__main__":
     if "test" in which:
         ok = run("test", "offline_tests.txt") and ok
         ok = run_reading() and ok
+        ok = run_scoring() and ok
         ok = run_agree() and ok
     if "validate" in which:
         # The plugin's folder and the marketplace, each validated (before

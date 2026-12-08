@@ -1,6 +1,6 @@
 # Reporting a problem
 
-Five Moves, v1.22. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
 
 Type `/fm-report` by itself in Claude Code's message box. The plugin shows a block of fifteen to twenty
 lines (sixteen for an ordinary held session; its last line gives the count), saves the same block as a file in its own folder (the screen says where), and sends
@@ -21,7 +21,7 @@ quote something (an error, a reason, a path), it names a kind from a fixed list 
 |---|---|
 | `Five Moves report (format 1), made ... at <date and time> UTC.` | The block's format, and when it was made, in UTC (no time zone name). |
 | `It holds no word of the conversation, ...` | The promise, printed by the code that keeps it. |
-| `Five Moves <version>. Claude Code <version> ... System: <system>.` | The two versions, whether this Claude Code is one the plugin was tested on, and Linux, macOS or Windows. |
+| `Five Moves <version>, build <12 letters and digits>. Claude Code <version> ... System: <system>.` | The two versions, the plugin's build (the first 12 characters of a SHA-256 of its five working files: the same on every computer with the same build, so it is nothing private; "not known" where they could not be read), whether this Claude Code is one the plugin was tested on, and Linux, macOS or Windows. |
 | `Loaded from:` | A marketplace install, or a folder (`--plugin-dir`). |
 | `State:` | ACTIVE, PAUSED, ARCHIVED, needs attention, or not ready for work; for a hold, for how long, by whom (the agent, a helper agent, or a hold line), and whether the hold is saved to disk. |
 | `The agent's note:` | Only whether there is one ("given" or "none"), never its words. |
@@ -51,7 +51,8 @@ quote something (an error, a reason, a path), it names a kind from a fixed list 
   to you, leave that line out.
 
 What the block does not cover: what you write in the other boxes of the form. That is your choice of
-what to tell. Never paste an Archive copy or a conversation: they hold your work.
+what to tell. Never paste an Archive copy, a conversation, or `saved-conversations.html`: they hold your work.
+A vulnerability is not a public issue: [SECURITY.md](../SECURITY.md).
 
 If Claude Code does not start, or `/fm-report` gives no block, write "no block" in the first box and
 describe what you saw in the others.

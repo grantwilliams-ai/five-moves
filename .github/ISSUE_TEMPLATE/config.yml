@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability in private
+    url: https://github.com/grantwilliams-ai/five-moves/security/advisories/new
+    about: Do not open a public issue for a vulnerability. Do not paste a conversation or an Archive copy.

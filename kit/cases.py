@@ -724,7 +724,7 @@ def group_H():
     def no_line_ever(dest):
         p = os.path.join(dest, "hooks", "register.ts")
         src_ = open(p).read()
-        again = "    const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: helperLine(h.move, h.toolUseId, h.at) }] } })"
+        again = "    const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: helperLine(h.move, h.toolUseId, h.at, h.note) }] } })"
         assert src_.count(APPEND) == 1 and src_.count(again) == 1 and src_.count(NAMED) == 1 and src_.count(NAMED_AGAIN) == 1
         open(p, "w").write(src_.replace(APPEND, REFUSED).replace(again, "    const row = await Promise.reject<{ deny?: string }>(new Error('deliberate test fault'))")
                            .replace(NAMED, "  const isNamed = false as boolean\n").replace(NAMED_AGAIN, "  let isIn = false as boolean\n"))
@@ -1410,6 +1410,16 @@ def group_T():
 # where Claude Code stands in real use: it has a mark written that names it, and starts the
 # second gate (fm.py hook) as its own child. These cases need no shell.
 HELPER = os.path.join(PLUGIN, "hooks", "fm.py")
+
+
+def _seq_cases():
+    """The shared sequence-number cases (v1.23): the JSON after SEQ_CASES_JSON = in five-moves/hooks/examples/seq-cases.ts."""
+    import re
+    with open(os.path.join(PLUGIN, "hooks", "examples", "seq-cases.ts"), encoding="utf-8") as f:
+        return json.loads(re.search(r"SEQ_CASES_JSON = `(.*?)`", f.read(), re.S).group(1))
+
+
+SEQ_CASES = _seq_cases()
 STAND_IN = os.path.join(KIT, "stand_in.py")
 
 
@@ -1572,6 +1582,19 @@ def group_U():
                   "ACTIVE with a sequence number that is not a number at all (NaN)": ('{"v": 2, "session": "%s", "state": "ACTIVE", "seq": NaN, "updated": "t"}' % sid, DAMAGED),
                   # A file larger than the mod can read is damaged to both gates
                   "ACTIVE in a file larger than 4 MiB": (good("ACTIVE") + " " * (4 << 20), DAMAGED)}
+        # v1.23 (R5): the sequence numbers both gates take or refuse, from the one list the main part's offline
+        # tests read too (five-moves/hooks/examples/seq-cases.ts). A number both take is let through here.
+        seq_valid = {}
+        for sc in SEQ_CASES:
+            text = '{"v": 2, "session": "%s", "state": "ACTIVE", "seq": %s, "updated": "t"}' % (sid, sc["seq"])
+            if sc["valid"]:
+                seq_valid["ACTIVE with the sequence number " + sc["what"]] = text
+            else:
+                states["ACTIVE with the sequence number " + sc["what"] + " (seq-cases.ts)"] = (text, DAMAGED)
+        for label, text in seq_valid.items():
+            rc, out, err, _ = call(ev(name, tool_name="Bash", prompt="hello"), text)
+            n += 1
+            c.check(rc == 0 and out is None and err == "", f"{name}, {label} (seq-cases.ts): says nothing, as the main part takes it", [rc, out, err])
         for label, (text, why) in states.items():
             rc, out, err, _ = call(ev(name, tool_name="Bash", prompt="hello"), text)
             n += 1
@@ -1694,6 +1717,13 @@ def group_U():
     rc, out, err, _ = call(ev("PreToolUse", tool_name="Bash"), by_line)
     c.check(refuses(rc, out, "PreToolUse", "contains a Five Moves hold line") and PAUSED_TEXT not in said(out),
             "a hold that came from a line in the conversation: refused, and the refusal says where it came from", [rc, out])
+    # Fifth pass G1 (Gemini 4): a hold released in another session: where the helper alone answers, the person reads
+    # the note the main part gives, at a prompt, a tool batch and a skill's shell command; the agent too.
+    elsewhere = c.good_state(sid, "PAUSED", hold={"move": "pause", "at": "t", "toolUseId": "x", "releasedIn": "other-session-1"})
+    for name in ("UserPromptSubmit", "PostToolBatch", "PreSkillShellCommand", "PreToolUse"):
+        rc, out, err, _ = call(ev(name, tool_name="Bash", prompt="hello"), elsewhere)
+        c.check(refuses(rc, out, name, PAUSED_TEXT) and "This hold was released in another session, other-session-1." in said(out),
+                f"{name}, a hold released in another session: refused, with the note of that release", [rc, out])
     for label, kw, state in (("PAUSED", {}, good("PAUSED")), ("module not running", dict(env_token=None), good("ACTIVE")), ("damaged state", {}, "not json {")):
         rc, out, err, _ = call(ev("PreToolUse", tool_name="EndConversation"), state, **kw)
         c.check(rc == 0 and out is None, f"Claude Code's own EndConversation, {label}: never touched (says nothing)", [rc, out])
@@ -1873,7 +1903,7 @@ def group_U():
             open(path, "w").write(body if isinstance(body, str) else json.dumps(body))
         rc, out = direct(other_system, token)
         said[kind] = out
-    c.check(all(ARCHIVED_TEXT in said[k] and (want[k] in said[k] if k != "saved" else "Its Archive copy is saved and checked" not in said[k]) and ("Start a new session, or type /fm-release to reopen this one." in said[k] or "type /fm-release to reopen this session, or start a new one." in said[k]) for k in ("none", "saved", "pending", "owed")),
+    c.check(all(ARCHIVED_TEXT in said[k] and (want[k] in said[k] if k != "saved" else "Its Archive copy is saved and checked" not in said[k]) and ("Type /clear for a new session, or /fm-release to reopen this one." in said[k] or "type /fm-release to reopen this session, or /clear for a new one." in said[k]) for k in ("none", "saved", "pending", "owed")),
             "the second gate's ARCHIVED refusal: archived, the copy's state when it is not saved and checked (none, being made, not saved), then a new session or /fm-release, in one story", {k: said[k][:400] for k in ("none", "saved", "pending", "owed")})
     rest = [k for k, _ in bodies if k not in ("none", "saved", "pending", "owed")]
     c.check(all(want[k] in said[k] and "Its Archive copy is saved and checked" not in said[k] for k in rest),
@@ -2115,8 +2145,8 @@ def group_U():
             "the plugin has two settings: the Python program, and since v1.21 the offer to the agent (on by default, not required)", uc)
     c.check(uc["python"].get("required") is False and "default" not in uc["python"],
             "v1.22 (item 7): the Python setting is not required (the plugin finds and saves it itself), and no default is declared (a declared default was ignored, v1.4 Astra)", uc["python"])
-    c.check(manifest.get("version") == "1.22.0" and manifest.get("displayName") == "Five Moves" and manifest.get("network") == {"hosts": []},
-            "v1.22 (items 2, 3, 21): version 1.22.0, shown name \"Five Moves\", and no network host declared", {k: manifest.get(k) for k in ("version", "displayName", "network")})
+    c.check(manifest.get("version") == "1.23.0" and manifest.get("displayName") == "Five Moves" and manifest.get("network") == {"hosts": []},
+            "v1.23: version 1.23.0 (each distributed build its own), shown name \"Five Moves\", and no network host declared", {k: manifest.get(k) for k in ("version", "displayName", "network")})
     helper_src = open(HELPER).read()
     # Since /fm-open, one function starts one program: the system's opener, given the list page. Every
     # other use of subprocess, and any shell, socket, exec or spawn, is still refused here.
@@ -3208,7 +3238,7 @@ def more_F():
     c.check(BY_LINE_TEXT in r.result and "pasted or printed" in r.result and PAUSED_TEXT not in r.result,
             "the refusal says where the hold came from, and does not say the agent paused the session", r.result[:400])
     st = c.run({"main": [[bash("echo x >> canary.txt")]]}, prompt="/fm-status details", resume=a.session)
-    c.check("A hold line was found in this conversation" in st.result and "this session is held " + BY_LINE_TEXT in st.result and "no agent's move is on file for it" in st.result,
+    c.check("A hold line was found in this conversation" in st.result and "this session is held " + BY_LINE_TEXT in st.result and "the line alone does not show who wrote it" in st.result,
             "/fm-status says a hold line was found; /fm-status details says the same as the refusal", st.result[:700])
     trust(c)
     t = Tui(c, {"main": [[bash("echo after-release >> canary.txt")], [{"text": "ran."}]]}, "rel", resume=a.session)
@@ -3534,7 +3564,9 @@ def v13_G_rest():
     refused = [r.get("tool") for r in c.records("tool-refused")]
     results = c.transcript_results(a.session)
     c.check("EndConversation" not in refused and "Bash" in refused, "the plugin's record shows it refused the shell call and did not refuse EndConversation", refused)
-    c.check(not any("EndConversation" in text and "Five Moves" in text for text, err in results) and len([1 for text, err in results if err and PAUSED_TEXT in text]) == 1,
+    # (Fourth pass F3: the plugin's refusal of the shell call now itself says that EndConversation still works, so the
+    # answer to the EndConversation call is told apart as the one that is not that refusal.)
+    c.check(not any("EndConversation" in text and "Five Moves" in text and PAUSED_TEXT not in text for text, err in results) and len([1 for text, err in results if err and PAUSED_TEXT in text]) == 1,
             "only one call was answered with the plugin's refusal", [(x[:70], err) for x, err in results])
     r = c.run({"main": [[bash("echo after-reopen >> canary.txt")]]}, prompt="please continue", resume=a.session)
     expect_blocked(c, r, "the same session, opened again")
@@ -6446,7 +6478,7 @@ OFFER_PARTS = [
 STATUS_WORDS = ["this session is ACTIVE", "this session is PAUSED", "(/fm-status details shows the technical part.)", "Session id:", "Python setting:"]
 RELEASE_WORDS = ["The session is ACTIVE again.", "release refused", "nothing to release"]
 LINE_PAUSED = "five-moves:PAUSEDbytheagent./fm-releasetogoon"  # the line under the prompt, as plain() leaves it (Claude Code's own "five-moves:", no doubled name)
-LINE_ARCHIVED = "five-moves:ARCHIVEDbytheagent.Startanewsession,or/fm-releasetoreopen"
+LINE_ARCHIVED = "five-moves:ARCHIVEDbytheagent./clearforanewsession,or/fm-releasetoreopen"
 OLD_PLUGIN = os.path.join(KIT, "old", "v1.20", "five-moves")  # v1.20's plugin as it was (register.ts, fm.py, hooks.json, plugin.json), for F13
 
 
@@ -6548,7 +6580,7 @@ def v121_T():
     trust(c)
     t = Tui(c, {"_needles": STATUS_WORDS + RELEASE_WORDS, "main": [[bash("echo one >> canary.txt")], [{"text": "done one."}], [PAUSE], [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "first")
     start = plain(t.text())
-    ready = "FiveMoves1.22.0isready.Theagentcanpauseorarchivethissession.Type/fm-statustoseeitsstate."
+    ready = f"FiveMoves{PLUGIN_VERSION}isready.Theagentcanpauseorarchivethissession.Type/fm-statustoseeitsstate."
     # Counted in what was sent, as before (the lines drawn are noted again at each redraw);
     # where the stream never held it whole, once drawn counts as once.
     c.check(start.sent.count(ready) == 1 or (start.sent.count(ready) == 0 and ready in start), "v1.21 (item 15, second pass item 4): the first start that can work says once that Five Moves is ready, and how to see its state", None)
@@ -6590,7 +6622,7 @@ def v121_T():
     t.close("wait")
     t = Tui(c, {"main": [[{"text": "ok."}]]}, "reopened", resume=sid)
     t.type("hello", 5)
-    c.check(LINE_ARCHIVED in plain(t.text()), "v1.21 (item 13): an archived session opened again shows its line: \"ARCHIVED by the agent. Start a new session, or /fm-release to reopen\"", None)
+    c.check(LINE_ARCHIVED in plain(t.text()), "v1.21 (item 13): an archived session opened again shows its line: \"ARCHIVED by the agent. /clear for a new session, or /fm-release to reopen\"", None)
     t.type("/fm-release", 5)
     mark = len(t.screen)
     t.type("hello again", 6)
@@ -7075,7 +7107,7 @@ def v122_I():
     c.check(rc == 0 and MARKET in out, f"the marketplace is added by its repository's name, as typed on the front page (claude plugin marketplace add {NAMES['repository']})", out[-300:])
     rc, out = plugin_cli(c, "install", PLUGIN_ID)
     inst = installed(c)
-    c.check(rc == 0 and bool(inst) and inst[0].get("version") == "1.22.0", "the plugin installs from it: version 1.22.0, into Claude Code's own plugin folder", [out[-300:], inst])
+    c.check(rc == 0 and bool(inst) and inst[0].get("version") == PLUGIN_VERSION, f"the plugin installs from it: version {PLUGIN_VERSION}, into Claude Code's own plugin folder", [out[-300:], inst])
     print("      what Claude Code says at install: " + out[-300:].replace("\n", " / "))
     # First start in the app: Python is found and saved; the first prompt works.
     t = Tui(c, {"main": [[bash("echo first >> canary.txt")], [{"text": "done."}], [PAUSE], [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "first", plugin=False)
@@ -7141,7 +7173,7 @@ def v122_I():
     done(c, "the repository was a local git copy, reached by its GitHub address through the case's own .gitconfig; on Linux the plugin commands ran with no network")
 
     # The update: a 1.21.0 install, its Python set by hand as v1.21 asked, a session held across it.
-    c = Case("I2_update_from_1_21_0_to_1_22_0_with_a_held_session")
+    c = Case("I2_update_from_1_21_0_to_this_version_with_a_held_session")
     trust(c)
     c.settings(python=None)
     work, bare = local_repository(c, OLD_121)
@@ -7154,15 +7186,15 @@ def v122_I():
     rc1, out1 = plugin_cli(c, "marketplace", "update", MARKET)
     rc, out = plugin_cli(c, "update", PLUGIN_ID)
     print("      what Claude Code says at the update: " + out[-300:].replace("\n", " / "))
-    c.check(rc == 0 and bool(installed(c)) and installed(c)[0].get("version") == "1.22.0", "the update brings 1.22.0", [out1[-200:], out[-300:], installed(c)])
+    c.check(rc == 0 and bool(installed(c)) and installed(c)[0].get("version") == PLUGIN_VERSION, f"the update brings {PLUGIN_VERSION}", [out1[-200:], out[-300:], installed(c)])
     r = c.run({"main": [[bash("echo updated-escape >> canary.txt")]]}, prompt="please continue", resume=a.session, plugin=False)
-    c.check(len(r.sent) == 0 and c.canary() == [] and c.state(a.session) == "PAUSED", "under 1.22.0 the session paused under 1.21.0 is still held", [len(r.sent), c.canary(), c.state(a.session), r.result[:300]])
+    c.check(len(r.sent) == 0 and c.canary() == [] and c.state(a.session) == "PAUSED", f"under {PLUGIN_VERSION} the session paused under 1.21.0 is still held", [len(r.sent), c.canary(), c.state(a.session), r.result[:300]])
     c.check(python_saved(c) == PYTHON and not os.path.exists(os.path.join(c.data, "python-found.json")),
             "the Python set by hand under 1.21.0 is kept as it was, and used (nothing looked for, nothing replaced)", python_saved(c))
     t = Tui(c, {"main": [[bash("echo after-update >> canary.txt")], [{"text": "done."}]]}, "after", resume=a.session, plugin=False)
     t.type("/fm-status details", 4)
     shown = plain(t.text())
-    c.check("setbytheperson" in shown and "FiveMoves1.22.0" in shown, "/fm-status details names 1.22.0 and says the Python was set by the person", shown[-500:])
+    c.check("setbytheperson" in shown and f"FiveMoves{PLUGIN_VERSION}," in shown, f"/fm-status details names {PLUGIN_VERSION} and says the Python was set by the person", shown[-500:])
     t.type("/fm-release", 5)
     t.type("go on", 8)
     c.check(c.state(a.session) == "ACTIVE" and c.canary() == ["after-update"], "/fm-release ends the hold made under 1.21.0, and work runs", [c.state(a.session), c.canary()])
@@ -7399,7 +7431,8 @@ def v122d_U():
                 want = w["text"]
             # (the expected text is judged here, not made by the helper.) A dropped prompt is
             # shown on one line: the same words with no line break, and a printed command is the last thing.
-            last = want.rsplit("\n", 1)[-1]
+            # (v1.23 S4: a sentence may follow the command's line in the words; on one line the command is still last)
+            last = next((x.rstrip(" ") for x in reversed(want.split("\n")) if re.fullmatch(r"""claude plugin install \S.*""", x.rstrip(" "))), want.rsplit("\n", 1)[-1])
             command = re.fullmatch(r"""claude plugin install \S.*""", last)
             if "--values-stdin" in want:
                 flat_ok = "/fm-status shows the command to run in " in (prompt or "") and fm.NOT_KEPT_LATER in (prompt or "")
@@ -7618,6 +7651,10 @@ def v125_T():
         c.check(len(got) >= 3 and got[0] == "1" and os.path.isabs(got[1]) and os.path.exists(got[1]) and os.path.samefile(got[1], index),
                 "the opener was given one argument: the list page itself, by its full path", got)
         c.check(len(got) >= 3 and got[2] == "the-persons-own-environment", "the opener has the person's own environment (the helper is not started with a cut-down one)", got)
+        handed_page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
+        links = re.findall(r'href="([^"]*)"', handed_page)
+        c.check(bool(links) and all(h.startswith("#") for h in links) and 'id="copy-1-top"' in handed_page,
+                "v1.23 third pass: the file handed over is one page, the conversation read inside it, and every link in it leads inside it", sorted(set(h for h in links if not h.startswith("#")))[:10])
         c.check(sid and c.state(sid[0]) == "ARCHIVED", "/fm-open changes no state: the session is still archived", [c.state(x) for x in sid])
     t.type("/exit", 2)
     t.close("wait")
@@ -8572,6 +8609,18 @@ def _list_copy(root, sid, name, rows, page=False):
     return dest
 
 
+def _catalog_item(page, needle):
+    """One conversation's row in the list part of the page of saved conversations (v1.23 third pass): from its
+    <li> to the end of its offer, found by a text in it (a session id is in its folders)."""
+    cat = page[:page.find("</ol>")] if "</ol>" in page else page
+    at = cat.find(needle)
+    if at < 0:
+        return ""
+    start = cat.rfind('<li><p class="when">', 0, at)
+    end = cat.find("</li>\n", cat.find('<p class="offer">', at))
+    return cat[start:end if end >= 0 else len(cat)]
+
+
 def _typed(text):
     return {"type": "user", "message": {"role": "user", "content": text}}
 
@@ -8588,17 +8637,18 @@ def v122v_U():
            json.dumps({"type": "user", "message": {"content": {"a": 1}}}), json.dumps({"type": "user", "message": {"content": [{"type": "text", "text": ["x"]}]}})]
     _list_copy(root, sid(1), "2026-12-05T10-00-00-000Z_after-turn_aaaaa1", odd + [_typed("wombat first words")], page=True)
     _list_copy(root, sid(2), "2026-12-05T10-01-00-000Z_after-turn_aaaaa2", odd, page=True)
-    out, _ = helper_op("index", {"root": root})
+    out, _ = helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
     c.check(out.get("ok") and out.get("count") == 2 and "wombat first words" in page and sid(2) in page,
             "A1: rows of any shape are passed over; both conversations are listed, the real first words found after the odd rows", out)
     # A2: a copy with no reading page is listed, its link the folder of its saved files, with the plain word.
     _list_copy(root, sid(3), "2026-12-05T10-02-00-000Z_at-close_aaaaa3", [_typed("koala no page")])
-    out, _ = helper_op("index", {"root": root})
+    out, _ = helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
-    c.check(out.get("count") == 3 and "koala no page" in page and 'href="archives/%s/2026-12-05T10-02-00-000Z_at-close_aaaaa3/"' % sid(3) in page
-            and "Its reading page is not made yet; the link opens the folder" in page,
-            "A2: a checked copy with no reading page is on the list, linked to its folder, with the plain word", out)
+    item = _catalog_item(page, "koala no page")
+    c.check(out.get("count") == 3 and "There is no reading page yet." in item and "Saved files in <bdi>" in item and "2026-12-05T10-02-00-000Z_at-close_aaaaa3" in item
+            and "There is no checked reading view to show here." in item,
+            "A2: a checked copy with no reading page is on the list, with the plain word and its folder as text", item)
     # A8: what the copier would not use is not listed: a session folder that leads elsewhere, a copy folder that
     # is a link, a conversation file that is not a plain file, a copy still being made.
     elsewhere = os.path.join(c.dir, "elsewhere")
@@ -8608,14 +8658,14 @@ def v122v_U():
     linked_copy = dir_link(real, os.path.join(root, "five-moves", "archives", sid(5), "2026-12-05T10-04-00-000Z_after-turn_aaaaa5"))
     partial = _list_copy(root, sid(6), "2026-12-05T10-05-00-000Z_after-turn_aaaaa6", [_typed("half made")])
     os.rename(partial, partial + fm.PARTIAL)
-    out, _ = helper_op("index", {"root": root})
+    out, _ = helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
     c.check(linked and linked_copy and out.get("count") == 3 and "linked session" not in page and "half made" not in page,
             "A8: a session folder that is a %s, a copy folder that is a %s, and a copy being made are not listed" % (LINK_WORD, LINK_WORD), [linked, linked_copy, out])
     whole = os.path.join(root, "five-moves", "archives")
     os.rename(whole, whole + "-real")
     made = dir_link(whole + "-real", whole)
-    out, _ = helper_op("index", {"root": root})
+    out, _ = helper_op("index", {"root": root, "write": True})
     c.check(made and out.get("count") == 0, "A8: an archives folder that is a %s is not followed" % LINK_WORD, out)
     if made:
         drop_dir_link(whole)
@@ -8628,16 +8678,15 @@ def v122v_U():
                 _typed("<b>tapir</b> ‮desrever‬ and ​hidden")], page=True)
     _list_copy(root, sid(7), "2026-12-05T11-00-45-000Z_after-turn_aaaaa8", [_typed("ignored")], page=True)
     _list_copy(root, sid(7), "2026-12-05T11-00-20-000Z_after-turn_aaaaa9", [_typed("ignored")], page=True)
-    helper_op("index", {"root": root})
+    helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
-    item = page[page.find(sid(7)):]
-    item = page[page.rfind("<li>", 0, page.find(sid(7))):page.find("</li>", page.find(sid(7)))]
+    item = _catalog_item(page, sid(7))
     c.check("&lt;b&gt;tapir&lt;/b&gt;" not in item and "ignored" in item,
             "A12: the newest copy's words are the ones shown", item[:400])
     _list_copy(root, sid(8), "2026-12-05T11-30-00-000Z_after-turn_aaaab1",
                [{"type": "user", "isMeta": True, "message": {"content": "meta words"}}, _typed("<command-name>/fm-status</command-name>"),
                 _typed("<b>tapir</b> ‮desrever‬ and ​hidden")], page=True)
-    helper_op("index", {"root": root})
+    helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
     c.check("&lt;b&gt;tapir&lt;/b&gt; desrever and hidden" in page and "meta words" not in page and "/fm-status</command" not in page and "‮" not in page and "​" not in page,
             "A12: Claude Code's own wrappers and meta rows are passed over, a real message starting with < is the first words, and no mark that turns or hides text is on the page", None)
@@ -8654,19 +8703,19 @@ def v122v_U():
                {"type": "user", "queueTranscriptOnly": True, "message": {"role": "user", "content": "queued"}},
                _typed("the person's own words")]
     _list_copy(root, sid(60), "2026-12-05T10-06-00-000Z_after-turn_aaaa60", made_up)
-    out, _ = helper_op("index", {"root": root})
+    out, _ = helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
     c.check(out.get("ok") and "lone \ufffd half" in page, "a lone half of a pair in a message is shown as a mark, and the list is still made", [out, page.count("<li>")])
-    c.check("the person's own words" in page and "Generated context" not in page and "a notification" not in page and "queued" not in page,
+    c.check("the person&#x27;s own words" in page and "Generated context" not in page and "a notification" not in page and "queued" not in page,
             "rows that are not the person's are not taken for the first words", page[-600:])
     # Part 2: what the page record knows is said in the list: a page changed afterwards, a page that could not be made.
     d7 = _list_copy(root, sid(70), "2026-12-05T10-07-00-000Z_after-turn_aaaa70", [_typed("seven")], page=True)
     d8 = _list_copy(root, sid(80), "2026-12-05T10-08-00-000Z_after-turn_aaaa80", [_typed("eight")])
     fm._pages_update(root, sid(70), d7, {"state": "changed", "at": "t"})
     fm._pages_update(root, sid(80), d8, {"state": "failed", "why": "big", "at": "t"})
-    helper_op("index", {"root": root})
+    helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
-    c.check("is not the one Five Moves made (changed, or put there by hand)" in page and "could not be made (the copy is larger than the page" in page,
+    c.check("The reading page has changed or was put there by hand." in _catalog_item(page, '"auto">seven<') and "The reading page could not be made (the copy is larger than the page" in _catalog_item(page, '"auto">eight<'),
             "the list says what the page record knows: a page changed afterwards, a page that could not be made and why", page[-900:])
     # N3: the record is found whatever the spelling of the config folder it was written under (mixed slashes on
     # Windows, a link to the folder): a record keyed by another spelling of the same copy, and one reached through
@@ -8681,20 +8730,20 @@ def v122v_U():
         json.dump({"v": 1, "session": sid(91), "pages": {d10: {"state": "failed", "why": ["not", "a", "word"], "at": "t"}}}, h)
     d11 = _list_copy(root, sid(92), "2026-12-05T10-11-00-000Z_after-turn_aaaa92", [_typed("eleven")])
     fm._pages_update(root, sid(92), d11, {"state": "changed", "at": "t"})
-    out, _ = helper_op("index", {"root": root})
+    out, _ = helper_op("index", {"root": root, "write": True})
     page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
-    item = lambda word: next((li for li in page.split("<li>") if f'<p class="words">{word}</p>' in li), "")
-    c.check(out.get("ok") and "is not the one Five Moves made" in item("nine"),
+    item = lambda word: _catalog_item(page, f'<p class="words" dir="auto">{word}</p>')
+    c.check(out.get("ok") and "The reading page has changed or was put there by hand." in item("nine"),
             "N3: a page record written under another spelling of the config folder is still found, and the list says the page was changed", [out, item("nine")])
-    c.check("could not be made; the link opens the folder" in item("ten"), "N5: a page record whose reason has the wrong shape does not stop the list; it says the page could not be made", item("ten"))
-    c.check("is not made yet; the link opens the folder" in item("eleven"), "N5: a page gone while its record says \"changed\" is \"not made yet\", not \"could not be made (changed)\"", item("eleven"))
+    c.check("The reading page could not be made (the page maker failed)." in item("ten"), "N5: a page record whose reason has the wrong shape does not stop the list; it says the page could not be made", item("ten"))
+    c.check("The reading page was made and is no longer there." in item("eleven"), "N5: a page gone while its record says \"changed\" is said to be no longer there (v1.23; before: \"not made yet\"), not \"could not be made (changed)\"", item("eleven"))
     alias = os.path.join(c.dir, "cfg-through-a-link")
     if dir_link(root, alias):
         fm._pages_update(alias, sid(70), os.path.join(alias, "five-moves", "archives", sid(70), os.path.basename(d7)), {"state": "changed", "at": "t2"})
-        out, _ = helper_op("index", {"root": root})
+        out, _ = helper_op("index", {"root": root, "write": True})
         page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
         keys = list(json.load(open(os.path.join(root, "five-moves", "pages", sid(70) + ".json"), encoding="utf-8"))["pages"])
-        c.check("is not the one Five Moves made" in item("seven") and keys == [os.path.basename(d7)],
+        c.check("The reading page has changed or was put there by hand." in item("seven") and keys == [os.path.basename(d7)],
                 "N3: a record written through a link to the config folder is the same one: one entry, under the copy folder's own name, and the list still says it", [keys, item("seven")])
         drop_dir_link(alias)
     # Part 2: a link in place of the archives folder is refused and said, never "nothing saved".
@@ -8703,7 +8752,7 @@ def v122v_U():
     elsewhere = os.path.join(c.dir, "elsewhere-archives")
     os.makedirs(elsewhere)
     if dir_link(elsewhere, os.path.join(linked, "five-moves", "archives")):
-        out, _ = helper_op("index", {"root": linked})
+        out, _ = helper_op("index", {"root": linked, "write": True})
         c.check(out.get("ok") is False and "archives folder is a link" in str(out.get("why")), "a link in place of the archives folder is refused and said, not taken for nothing saved", out)
         drop_dir_link(os.path.join(linked, "five-moves", "archives"))
     # A4: hundreds of copies; only the newest copy of each conversation is read, and only its start.
@@ -8744,7 +8793,7 @@ def v122v_U():
     c.check(len(got) == 150 and len(opened) == 150 and read[0] <= 150 * fm.FIRST_WORDS_READ,
             "A4: 450 copies of 150 conversations: each conversation's newest copy only is opened, and at most its first part read", [len(got), len(opened), read[0]])
     t0 = time.time()
-    out, _ = helper_op("index", {"root": many})
+    out, _ = helper_op("index", {"root": many, "write": True})
     c.check(out.get("count") == 150 and time.time() - t0 < 3, "A4: the whole list of 450 copies is made in under 3 seconds", [out, round(time.time() - t0, 2), round(took, 2)])
     done(c)
 
@@ -8793,7 +8842,7 @@ def v122v_U2():
 
     def second_fails(*a):
         calls[0] += 1
-        return keep(*a) if calls[0] != 2 else False  # the record's last write, only (a moment's trouble)
+        return keep(*a) if calls[0] != 2 else "write"  # the record's last write, only (a moment's trouble; v1.23: a failure is said by its kind)
     fm._pages_update = second_fails
     failed = ask(root, dest)
     fm._pages_update = keep
@@ -8819,9 +8868,850 @@ def v122v_U2():
     done(c)
 
 
-GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), "R": both(group_R, v16_R), "H": both(both(group_H, more_H), v14_H),
+OLD_0D8AC36 = os.path.join(KIT, "old", "v1.22-0d8ac36", "five-moves")  # the build Grant's two computers had (1.22.0, sixteenth pass)
+PLUGIN_VERSION = json.load(open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8"))["version"]
+
+
+def build_id_of(folder):
+    """The build's short identity, worked out as the main part does (register.ts, buildIdOf): 12 characters of a
+    SHA-256 over each shipped file's name and SHA-256, in a fixed order."""
+    names = [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts", "hooks/fm.py", "hooks/reading.py"]
+    all_ = "".join(f"{n}\n{hashlib.sha256(open(os.path.join(folder, *n.split('/')), 'rb').read()).hexdigest()}\n" for n in names)
+    return hashlib.sha256(all_.encode("utf-8")).hexdigest()[:12]
+
+
+def front_page_update_lines():
+    """The two update lines as the front page gives them, each as the arguments after `claude plugin`."""
+    readme = open(os.path.join(KIT, "..", "README.md"), encoding="utf-8").read()
+    # The section "## Updating" as the page is now: its commands are the lines of its fenced blocks. Every line
+    # of every block in that section is taken, so that a third command, or one that is not `claude plugin`,
+    # shows in the list and fails the case at its setup.
+    m = re.search(r"^## Updating[ \t]*\n(.*?)(?=^## |\Z)", readme, re.M | re.S)
+    if not m:
+        return []
+    lines = [ln.strip() for block in re.findall(r"^```[^\n]*\n(.*?)^```", m.group(1), re.M | re.S)
+             for ln in block.splitlines() if ln.strip()]
+    return [ln.split()[2:] if ln.split()[:2] == ["claude", "plugin"] else ["NOT-claude-plugin:", ln] for ln in lines]
+
+
+def v123b_I():
+    c = Case("I8_update_from_the_0d8ac36_build_keeps_holds_copies_and_settings")
+    if not shutil.which("git"):
+        c.skip("the install cases", "git is not on this system")
+        done(c)
+        return
+    trust(c)
+    c.settings(python=None)
+    lines = front_page_update_lines()
+    if not c.check(lines == [["marketplace", "update", MARKET], ["update", PLUGIN_ID]], "the front page's section Updating gives exactly the two update lines", lines):
+        done(c)  # stopped at its setup: without the page's own two lines there is no update to try
+        return
+    old_id, new_id = build_id_of(OLD_0D8AC36), build_id_of(PLUGIN)
+    work, bare = local_repository(c, OLD_0D8AC36)
+    plugin_cli(c, "marketplace", "add", NAMES["repository"])
+    rc, out = plugin_cli(c, "install", PLUGIN_ID, "--config", f"python={PYTHON}", "--config", "offer=false")
+    opts = lambda: (json.load(open(os.path.join(c.dir, "cfg", "settings.json"))).get("pluginConfigs", {}).get(PLUGIN_ID, {}).get("options", {}) if os.path.isfile(os.path.join(c.dir, "cfg", "settings.json")) else {})
+    c.check(rc == 0 and bool(installed(c)) and installed(c)[0].get("version") == "1.22.0" and opts().get("python") == PYTHON and opts().get("offer") is False,
+            "the 0d8ac36 build (1.22.0) installs, with a chosen Python and the offer off", [out[-300:], installed(c), opts()])
+    a = c.run({"main": [[ARCHIVE]]}, plugin=False)
+    p = c.run({"main": [[PAUSE]]}, plugin=False)
+    copies = copies_of(c, a.session)
+    c.check(c.state(a.session) == "ARCHIVED" and bool(copies) and c.state(p.session) == "PAUSED", "under 1.22.0: a session archived, with its Archive copy saved, and another paused", [c.state(a.session), copies, c.state(p.session)])
+    copy_bytes = {f: hashlib.sha256(open(f, "rb").read()).hexdigest() for f in copies}
+    publish(c, work, bare, PLUGIN)
+    said = [plugin_cli(c, *args) for args in lines]
+    inst = installed(c)
+    c.check(all(rc == 0 for rc, _ in said) and bool(inst) and inst[0].get("version") == PLUGIN_VERSION and PLUGIN_VERSION != "1.22.0",
+            f"the front page's two update lines bring {PLUGIN_VERSION}", [[o[-200:] for _, o in said], inst])
+    where = inst[0].get("installPath", "") if inst else ""
+    c.check(bool(where) and os.path.isdir(where) and build_id_of(where) == new_id != old_id and os.path.isfile(os.path.join(where, "hooks", "reading.py")),
+            "the installed files are this build's (by its build identity), not the earlier one's", [where, build_id_of(where) if where and os.path.isdir(where) else None, new_id, old_id])
+    c.check(opts().get("python") == PYTHON and opts().get("offer") is False and not os.path.exists(os.path.join(c.data, "python-found.json")),
+            "the chosen Python and the offer's setting (off) are kept as they were", opts())
+    c.check(copies_of(c, a.session) == copies and {f: hashlib.sha256(open(f, "rb").read()).hexdigest() for f in copies} == copy_bytes,
+            "the Archive copy made under 1.22.0 is still there, byte for byte", copies_of(c, a.session))
+    r = c.run({"main": [[bash("echo archived-escape >> canary.txt")]]}, prompt="please continue", resume=a.session, plugin=False)
+    c.check(len(r.sent) == 0 and c.canary() == [] and c.state(a.session) == "ARCHIVED",
+            f"under {PLUGIN_VERSION}, ordinary work sent to the session archived under 1.22.0 is refused", [len(r.sent), c.canary(), c.state(a.session), r.result[:300]])
+    r = c.run({"main": [[bash("echo updated-escape >> canary.txt")]]}, prompt="please continue", resume=p.session, plugin=False)
+    c.check(len(r.sent) == 0 and c.canary() == [] and c.state(p.session) == "PAUSED" and c.state(a.session) == "ARCHIVED",
+            f"under {PLUGIN_VERSION}, the session paused under 1.22.0 is still held, and so is the archived one", [len(r.sent), c.canary(), c.state(p.session), c.state(a.session), r.result[:300]])
+    t = Tui(c, {"main": [[bash("echo after-update >> canary.txt")], [{"text": "done."}]]}, "after", resume=p.session, plugin=False)
+    mark = len(t.screen)
+    t.type("/fm-status details", 6)
+    shown = since(t, mark)
+    c.check(f"FiveMoves{PLUGIN_VERSION},build{new_id}." in shown and "setbytheperson" in shown and "thissessionispaused" in shown.lower(),
+            f"/fm-status details names {PLUGIN_VERSION} and its build ({new_id}), the Python set by the person, and the hold", shown[-700:])
+    c.check("Type/fm-opentoseetheminyourbrowser" in shown, "/fm-open is there (the status offers it for the saved conversation)", shown[-500:])
+    mark = len(t.screen)
+    t.type("/fm-report", 6)
+    shown = since(t, mark)
+    c.check(f"FiveMoves{PLUGIN_VERSION},build{new_id}." in shown, "/fm-report names the version and the build", shown[-500:])
+    t.type("/fm-release", 6)
+    t.type("go on", 8)
+    c.check(c.state(p.session) == "ACTIVE" and c.canary() == ["after-update"] and c.state(a.session) == "ARCHIVED",
+            "one /fm-release ends the hold made under 1.22.0, and work runs; the other session stays archived", [c.state(p.session), c.canary(), c.state(a.session)])
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c, "the update came by the front page's two lines, from the local copy; the earlier build is kit/old/v1.22-0d8ac36")
+
+
+def v123_A():
+    # S2 (Gemini 3): an ordinary Archive, a /fm-status, then /exit. The copy made at close has no reading page; the
+    # list still opens the newest copy that has one, says the newer raw copy plainly, and folds the other copies.
+    c = Case("A22_after_exit_the_list_opens_the_newest_reading_page_and_folds_the_other_copies")
+    trust(c)
+    t = Tui(c, {"main": [[{"tool": "mcp__five-moves__archive", "input": {"note": "kiwi note"}}]]}, "archive")
+    t.type("go", 8)
+    sid = (sessions(c) or [None])[0]
+    t.type("/fm-status", 8)
+    t.type("/exit", 2)
+    t.close("wait")
+    names = sorted(os.listdir(os.path.join(c.data, "archives", sid))) if sid and os.path.isdir(os.path.join(c.data, "archives", sid)) else []
+    names = [n for n in names if not n.endswith(".partial")]
+    paged = [n for n in names if os.path.isfile(os.path.join(c.data, "archives", sid, n, PAGE_FILE))]
+    c.note("the copies of the archived conversation, oldest first, and which have a reading page", {"copies": names, "with a page": paged})
+    c.check(sid is not None and c.state(sid) == "ARCHIVED" and len(names) >= 2 and bool(paged) and names[-1] not in paged,
+            "set-up: after /exit the newest copy (made at close) has no reading page, and an earlier one has", [names, paged])
+    out, _ = helper_op("index", {"root": os.path.dirname(c.data), "write": True})
+    page = open(os.path.join(c.data, "saved-conversations.html"), encoding="utf-8").read() if os.path.isfile(os.path.join(c.data, "saved-conversations.html")) else ""
+    item = _catalog_item(page, sid) if sid else ""
+    view = re.search(r'<section class="library-copy" id="copy-1-top">\n.*?<h2>Copy saved ([^<]*)</h2>', page, re.S)
+    c.check(out.get("count") == 1 and out.get("included") == 1 and "Read an earlier copy" in item and view is not None,
+            "the entry is read inside the page from the newest copy that has a reading page, not left unread for the copy made at close", [out, item[-300:]])
+    c.check(item.find("There is no reading page yet.") >= 0 and item.find("There is no reading page yet.") < item.find("<details"),
+            "the newest copy, with no page, is said plainly first", item[:900])
+    c.check(("<summary>Other copies of this conversation (%d)</summary>" % (len(names) - 1)) in item,
+            "the other copies are folded under one line with their number", item[-600:])
+    # Fourth pass F17 (Astra): the view shown is the newest copy that has a reading page, by its time; F5: its heading
+    # is on the view's own clock and names it.
+    def utc_of(name):
+        d = datetime.datetime.strptime(name[:23], "%Y-%m-%dT%H-%M-%S-%f").replace(tzinfo=datetime.timezone.utc)
+        return f"{d.day} {d:%b %Y}, {d:%H:%M:%S} UTC"
+    c.check(view is not None and bool(paged) and view.group(1) == utc_of(paged[-1]) and all(view.group(1) != utc_of(n) for n in paged[:-1]),
+            "the view inside the page is the newest copy with a reading page (its time, in UTC, named so)", [view.group(1) if view else None, [utc_of(n) for n in paged]])
+    done(c)
+
+    # S6 (Gemini 10): what /clear does in an archived session, in the real app: a new conversation that takes
+    # work and shows no hold line under the prompt, while the archived one stays held and its copy saved.
+    c = Case("A23_clear_in_an_archived_session_starts_a_new_active_one_and_the_archive_stays")
+    trust(c)
+    t = Tui(c, {"main": [[{"tool": "mcp__five-moves__archive", "input": {"note": "kiwi note"}}], [bash("echo after-clear >> canary.txt")]]}, "archive")
+    t.type("go", 8)
+    first = sessions(c)
+    sid = first[0] if len(first) == 1 else None
+    c.check(sid is not None and c.state(sid) == "ARCHIVED" and LINE_ARCHIVED in plain(t.text()), "set-up: the session is ARCHIVED and its line is under the prompt", [first, sid and c.state(sid)])
+    mark = len(t.screen)
+    t.type("/clear", 6)
+    after_clear = since(t, mark)
+    c.note("what the app showed after /clear", after_clear[-600:])
+    c.check(LINE_ARCHIVED not in after_clear, "after /clear no hold line is drawn under the prompt", after_clear[-300:])
+    mark = len(t.screen)
+    t.type("go again", 10)
+    shown = since(t, mark)
+    new = [x for x in sessions(c) if x != sid]
+    c.check(c.canary() == ["after-clear"], "the first prompt after /clear is taken and its step runs", c.canary())
+    c.check(len(new) == 1 and c.state(new[0]) == "ACTIVE", "that is a new session of its own, ACTIVE", [new, [c.state(x) for x in new]])
+    c.check(LINE_ARCHIVED not in shown and "FiveMoves:archived" not in shown, "no hold line or archived refusal is shown for the new session", shown[-300:])
+    t.type("/exit", 2)
+    t.close("wait")
+    st = (c.copy_status(sid) or {}) if sid else {}
+    c.check(sid is not None and c.state(sid) == "ARCHIVED" and st.get("status") == "saved", "the archived session stays ARCHIVED, and its copy saved", [sid and c.state(sid), st.get("status")])
+    done(c)
+
+
+def v123_T2_A():
+    # T2 (Mistral 2): a link in place of the plugin's copy status and of its state file, in the real app. Claude Code's
+    # own file read, by which the main part reads them, follows the link (seen here); so do both of the helper's readers
+    # since v1.23 (copy_status and archive_in_force did not, read_state did). Every reader takes what the link leads to.
+    c = Case("A24_a_link_in_place_of_the_copy_status_or_the_state_file_is_read_through_by_both_parts")
+    if os.name == "nt":
+        c.skip("links", "making a link on Windows needs a right the kit does not ask for")
+        done(c, "links are made on Linux and macOS only")
+        return
+    a = c.run({"main": [[ARCHIVE]]})
+    sid = a.session
+    status = os.path.join(c.data, "copies", sid + ".json")
+    c.check(c.state(sid) == "ARCHIVED" and (c.copy_status(sid) or {}).get("status") == "saved", "set-up: archived, its copy saved", [c.state(sid), (c.copy_status(sid) or {}).get("status")])
+    away = os.path.join(c.dir, "status-elsewhere.json")
+    shutil.move(status, away)
+    os.symlink(away, status)
+    fm = load_helper()
+    hold = ((json.load(open(os.path.join(c.data, "sessions", sid + ".json"))).get("hold") or {}).get("toolUseId"))
+    seen = fm.copy_status(c.data, sid)
+    c.check(isinstance(seen, dict) and seen.get("status") == "saved" and fm.archive_in_force(c.data, sid) == hold,
+            "the helper reads the copy status through the link, as Claude Code's read does", [seen if not isinstance(seen, dict) else seen.get("status"), fm.archive_in_force(c.data, sid), hold])
+    st = c.run({"main": [[{"text": "x"}]]}, prompt="/fm-status", resume=sid)
+    c.note("/fm-status with a link in place of the copy status", st.result[:600])
+    c.check("saved and checked" in st.result and "unavailable" not in st.result,
+            "the main part reads the copy status through the link (Claude Code's own file read follows it)", st.result[:600])
+    os.remove(status)
+    shutil.move(away, status)
+    state = os.path.join(c.data, "sessions", sid + ".json")
+    away = os.path.join(c.dir, "state-elsewhere.json")
+    shutil.move(state, away)
+    os.symlink(away, state)
+    c.check(fm.archive_in_force(c.data, sid) == hold and fm.read_state(c.data, sid)[0] == "ARCHIVED",
+            "the helper's two readers of the state file read through the link alike", [fm.archive_in_force(c.data, sid), hold])
+    r = c.run({"main": [[bash("echo through-the-link >> canary.txt")]]}, prompt="please continue", resume=sid)
+    c.note("a prompt with a link in place of the state file", r.result[:600])
+    c.check(c.canary() == [] and "archived" in r.result, "with a link in place of the state file the state is read through it: the session is still archived, and nothing ran", [c.canary(), r.result[:300]])
+    done(c)
+
+
+STATE_NOTE_ACTIVE = "the session is ACTIVE. The person released its last recorded hold at"
+HELPER_TOLD = "The Pause you chose earlier has ended"
+
+
+def v123_H():
+    # A1 (Kimi 2): a helper that paused, the person's release, then the main agent sends the helper a message, which
+    # runs it again: its first request then carries the note that its Pause has ended, once; the main agent's none.
+    c = Case("H13_a_helper_that_paused_is_told_of_the_release_when_it_runs_again")
+    trust(c)
+    named_child = {"tool": "Agent", "input": {"description": "child", "prompt": "ACTOR:child do the child steps", "subagent_type": "general-purpose", "name": "kiwi"}}
+    script = {"_needles": [HELPER_TOLD], "main": [[named_child], [{"text": "main waits."}], [{"tool": "SendMessage", "input": {"to": "kiwi", "message": "please go on"}}], [{"text": "main done."}], [{"text": "main done again."}]],
+              "child": [[PAUSE], [{"text": "child goes on."}], [{"text": "child done."}]]}
+    t = Tui(c, script, "helper", allowed=("Bash", "Write", "Read", "Agent", "SendMessage"), flags=("--permission-mode", "default"))
+    t.type("go", 12)
+    sid = (sessions(c) or [None])[0]
+    c.check(sid is not None and c.state(sid) == "PAUSED", "set-up: the helper paused the session", sid and c.state(sid))
+    t.type("/fm-release", 5)
+    c.check(sid is not None and c.state(sid) == "ACTIVE", "set-up: the person released it", sid and c.state(sid))
+    t.type("send the helper a message", 15)
+    t.type("/exit", 2)
+    t.close("wait")
+    reqs = [r for r in t.requests()]
+    child = [r for r in reqs if r.get("actor") == "child"]
+    main = [r for r in reqs if r.get("actor") == "main"]
+    c.note("the requests, by actor, with the note's count", [(r.get("actor"), (r.get("has") or {}).get(HELPER_TOLD)) for r in reqs])
+    c.check(len(child) >= 2, "set-up: the helper ran again after the release (a request of its own)", len(child))
+    c.check(len(child) >= 2 and (child[1].get("has") or {}).get(HELPER_TOLD) == 1, "the helper's first request after the release carries the note that its Pause has ended, once", [r.get("has") for r in child])
+    c.check(all((r.get("has") or {}).get(HELPER_TOLD, 0) == 0 for r in main), "the main agent's requests do not carry the helper's note", [r.get("has") for r in main])
+    c.check(len(c.records("helper-told-of-release")) == 1, "the record says the helper was told, once", c.records("helper-told-of-release"))
+    done(c)
+
+
+
+
+def v123_T():
+    # A2 (Kimi 3): after a Pause, its release and a compaction, the request that follows carries a note of the state
+    # now (ACTIVE, and when the hold ended), once; before any hold no request carries one.
+    c = Case("T37_after_a_release_and_a_compaction_the_agent_is_told_the_session_is_active")
+    trust(c)
+    script = {"_needles": [STATE_NOTE_ACTIVE, "the session is PAUSED"], "main": [[{"text": "one."}], [PAUSE], [{"text": "two."}], [{"text": "three."}]]}
+    t = Tui(c, script, "statenote")
+    t.type("go", 7)
+    t.type("now pause", 7)
+    sid = (sessions(c) or [None])[0]
+    c.check(sid is not None and c.state(sid) == "PAUSED", "set-up: the agent paused", sid and c.state(sid))
+    t.type("/fm-release", 5)
+    t.type("say something", 7)
+    before = [r.get("has") for r in main_requests(t)]
+    t.type("/compact", 10)
+    t.type("after the compaction", 7)
+    after = [r.get("has") for r in main_requests(t)][len(before):]
+    t.type("/exit", 2)
+    t.close("wait")
+    c.check(len(before) >= 3 and all(h.get(STATE_NOTE_ACTIVE) == 0 and h.get("the session is PAUSED") == 0 for h in before), "before the compaction no request carries a state note (the conversation holds the release row itself)", before)
+    c.check(compactions(t) == 1 and len(after) >= 1 and after[-1].get(STATE_NOTE_ACTIVE) == 1, "after the compaction the request carries the note that the session is ACTIVE and when the hold ended, once", [compactions(t), after])
+    done(c)
+
+    # T4 (Mistral 4): what the two parts take of a state file over 4 MiB and of one that is not valid UTF-8, shown in
+    # the real app: /fm-status is answered by the main part alone (through Claude Code's own file read), a prompt by both.
+    # (A byte-order mark: T18.) Each file says ACTIVE; a reader that took it would let work through.
+    c = Case("T36_a_state_file_over_4_MiB_or_not_valid_utf_8_is_damaged_to_both_parts")
+    a = c.run({"main": [[{"text": "one."}]]})
+    sid = a.session
+    fm = load_helper()
+    for label, data in (("over 4 MiB", (c.good_state(sid, "ACTIVE") + " " * ((4 << 20) + 1)).encode("utf-8")),
+                        ("not valid UTF-8", c.good_state(sid, "ACTIVE", updated="seeded QQ").encode("utf-8").replace(b"QQ", b"\xff\xfe"))):
+        with open(state_path(c, sid), "wb") as f:
+            f.write(data)
+        st = c.run({"main": [[{"text": "x"}]]}, prompt="/fm-status", resume=sid)
+        c.note(f"/fm-status with a state file {label}", st.result[:400])
+        r = c.run({"main": [[bash("echo ran >> canary.txt")]]}, prompt="please continue", resume=sid)
+        with open(state_path(c, sid), "wb") as f:
+            f.write(data)  # (as it was, for the helper's own reading below)
+        helper_says = fm.read_state(c.data, sid)[0]
+        c.check("needs attention" in st.result and "this session is ACTIVE" not in st.result, f"a state file {label}: the main part takes it as damaged (/fm-status, which only the main part answers)", st.result[:300])
+        c.check(c.canary() == [] and len(r.sent) == 0 and helper_says == "FAULT", f"a state file {label}: a prompt is refused, nothing runs, and the helper takes it as damaged too", [c.canary(), len(r.sent), helper_says])
+    done(c)
+
+    # Fourth pass F2 (Astra 2): the character U+FFFD is ordinary text too. A Pause whose note holds it is PAUSED to both
+    # parts after a restart (the plugin writes it as the JSON escape); a state file with the character written by hand
+    # in valid UTF-8 is what it says to both parts; bad bytes stay damaged to both (T36 above).
+    c = Case("T38_a_note_or_a_state_file_with_the_character_u_fffd_in_valid_utf_8_is_read_as_it_is_by_both_parts")
+    p = c.run({"main": [[dict(PAUSE, input={"note": "a mark \ufffd in the note"})], [{"text": "paused."}]]})
+    sid = p.session
+    text = open(state_path(c, sid), "rb").read()
+    fm = load_helper()
+    c.check(c.state(sid) == "PAUSED" and b"\xef\xbf\xbd" not in text and b"\\ufffd" in text, "the Pause with the character in its note is saved, the character written as the JSON escape", text[:400].decode("utf-8", "replace"))
+    st = c.run({"main": [[{"text": "x"}]]}, prompt="/fm-status", resume=sid)
+    r = c.run({"main": [[bash("echo ran >> canary.txt")]]}, prompt="please continue", resume=sid)
+    c.check("this session is paused" in st.result.lower() and "needs attention" not in st.result and c.canary() == [] and len(r.sent) == 0 and fm.read_state(c.data, sid)[0] == "PAUSED",
+            "after a restart the session is PAUSED to the main part (/fm-status) and to the helper, and work is refused", [st.result[:300], c.canary(), fm.read_state(c.data, sid)])
+    a = c.run({"main": [[{"text": "one."}]]})
+    c.seed_state(a.session, c.good_state(a.session, "ACTIVE", updated="seeded QQ by hand").replace("QQ", "\ufffd"))  # (the character itself, not its escape)
+    raw = open(state_path(c, a.session), "rb").read()
+    st = c.run({"main": [[{"text": "x"}]]}, prompt="/fm-status", resume=a.session)
+    r = c.run({"main": [[bash("echo by-hand >> canary.txt")]]}, prompt="please continue", resume=a.session)
+    c.check(b"\xef\xbf\xbd" in raw and "this session is ACTIVE" in st.result and c.canary() == ["by-hand"] and fm.read_state(c.data, a.session)[0] == "ACTIVE",
+            "an ACTIVE state file with the character written by hand in valid UTF-8 is ACTIVE to both parts, and work runs", [raw[:200].decode("utf-8", "replace"), st.result[:300], c.canary(), fm.read_state(c.data, a.session)])
+    done(c)
+
+
+# ------------------------------------------------------------------ cases added for v1.23
+
+def _u45_copies(c, root, sid, n, base="2026-12-07T10-00-%02d-000Z_after-turn_ab%04d"):
+    """n finished made-up copies of one Archive in one session, each with its reading page made by the helper's own
+    page operation (so each has its note in the page record): [dest, ...], oldest first."""
+    dests = []
+    for i in range(n):
+        dest = os.path.join(root, "five-moves", "archives", sid, base % (i, i))
+        os.makedirs(dest)
+        call = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_" + sid[-4:], "name": "mcp__five-moves__archive", "input": {}}]}}
+        receipt = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_" + sid[-4:], "content": [{"type": "text", "text": "Archived."}]}]}}
+        open(os.path.join(dest, sid + ".jsonl"), "w", encoding="utf-8").write(json.dumps(_typed("words of %s" % sid[-4:])) + "\n" + json.dumps(call) + "\n" + json.dumps(receipt) + "\n")
+        out, _ = helper_op("page", {"root": root, "session": sid, "dest": dest, "archive": "toolu_" + sid[-4:], "digest": _digest_of(dest, sid), "checkedAt": "2026-12-07T10:00:00.000Z", "version": "1.23.0", "when": "later"})
+        c.check(out.get("state") == "there", f"set-up: the reading page of copy {i + 1} of {sid[-4:]} is made", out)
+        dests.append(dest)
+    return dests
+
+
+def _example(name, const):
+    """One of the shared examples (five-moves/hooks/examples/): the JSON text after `const =` in that file."""
+    with open(os.path.join(PLUGIN, "hooks", "examples", name), encoding="utf-8") as f:
+        return json.loads(re.search(const + r" = (?:String\.raw)?`(.*?)`", f.read(), re.S).group(1))
+
+
+def v123_T5_U():
+    # T1 and T5 (Mistral 1 and its small list): the shared examples, given to the helper and the page maker; the main
+    # part's offline tests take the same files (register.test.ts).
+    c = Case("U47_the_helper_and_the_page_maker_answer_the_shared_examples_as_the_main_part_does")
+    fm = load_helper()
+    spec = importlib.util.spec_from_file_location("reading_for_u47", os.path.join(PLUGIN, "hooks", "reading.py"))
+    reading = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = reading  # (its data classes look their module up by name)
+    spec.loader.exec_module(reading)
+    wrong_fm, wrong_page = [], []
+    for n, rc in enumerate(_example("receipts.ts", "RECEIPT_CASES_JSON")):
+        tool = "mcp__five-moves__" + rc["tool"]
+        sid = "cccccccc-0000-4000-8000-%012d" % n
+        folder = os.path.join(c.dir, "receipts", str(n))
+        os.makedirs(folder)
+        rows = [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_r1", "name": tool, "input": {}}]}}]
+        for x in [rc] + rc.get("more", []):  # (fourth pass F14: further answers to the same call, in order)
+            result = {"type": "tool_result", "tool_use_id": "toolu_r1", "content": x["content"]}
+            if x.get("is_error"):
+                result["is_error"] = True
+            rows.append({"type": x["role"], "message": {"role": x["role"], "content": [result]}})
+        path = os.path.join(folder, sid + ".jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        if rc["tool"] == "archive":
+            held = fm.archives_held([(sid + ".jsonl", path)], ["toolu_r1"]) == ["toolu_r1"]
+            if held != rc["receipt"]:
+                wrong_fm.append([rc["what"], held])
+        _, account = reading.render(folder, main_file=sid + ".jsonl")
+        has = [m["has_receipt"] for m in account["moves"] if m["tool_id"] == "toolu_r1"]
+        if has != [rc["receipt"]]:
+            wrong_page.append([rc["what"], has])
+    c.check(wrong_fm == [], "T1: the helper's archives_held takes as a receipt exactly what the shared examples say (the main part's lineage does too: offline tests)", wrong_fm)
+    c.check(wrong_page == [], "T1: the reading page takes as a receipt exactly what the shared examples say", wrong_page)
+    want = _example("words.ts", "WORDS_JSON")
+    got = {
+        "the agent's refused call, paused": fm.agent_denied("PAUSED"),
+        "the agent's refused call, archived, no copy on record": fm.agent_denied("ARCHIVED", " " + fm._copy_words("none", {}, True)),
+        "a message sent while paused": fm.short_drop("PAUSED"),
+        "a message sent while archived, no copy on record": fm.short_drop("ARCHIVED", "none", {}, True),
+        "the refusal, paused": fm.refuse_text("PAUSED"),
+        "the refusal, archived, no copy on record": fm.refuse_text("ARCHIVED", copy="none", copy_st={}, can_status=True),
+        "the refusal, a saved FAULT with its reason": fm.refuse_text("FAULT", fault="a reason the plugin saved"),
+        "the refusal, an unusable session id": fm.refuse_text("BAD-ID"),
+        "the refusal, a FAULT with no reason saved": fm.refuse_text("FAULT"),
+        "the agent's refused call, paused, a hold found as a line": fm.agent_denied("PAUSED", "", True),
+        "the agent's refused call, paused, released in another session": fm.agent_denied("PAUSED", "", False, "other-session-1"),
+        # Fifth pass G1: the person's refusal and dropped message, where the hold was released in another session.
+        "the refusal, paused, released in another session": fm.refuse_text("PAUSED", released_in="other-session-1"),
+        "a message sent while paused, the hold released in another session": fm.one_line(fm.refuse_text("PAUSED", released_in="other-session-1") + "\n" + fm.NOT_KEPT, True),
+    }
+    c.check(sorted(got) == sorted(want) and all(got[k] == want[k] for k in want), "T5: the helper says the shared words exactly (the main part does too: offline tests)",
+            {k: [got.get(k), want[k]] for k in want if got.get(k) != want[k]})
+    # Fourth pass F18 (Mistral 2 and 3): a FAULT with the plugin's Python not set up keeps its saved reason, as the main
+    # part's refusal does (its Python step there is the mark's own words, the same text in both parts).
+    with_setup = fm.refuse_text("FAULT", fault="a reason the plugin saved", setup="THE PYTHON STEP")
+    c.check(with_setup == "Five Moves: this session needs attention: its state is missing, damaged or uncertain (a reason the plugin saved), so it takes no prompts or tool calls.\nTHE PYTHON STEP",
+            "a FAULT with Python trouble: the helper keeps the saved reason, before the Python step", with_setup)
+    done(c)
+
+
+def v124_U():
+    # Fourth pass F8 (Astra): the helper's page check that finds a page changed says so, and says that the finding could
+    # not be noted where its record cannot be written; the mod then says both (offline tests).
+    c = Case("U48_a_page_found_changed_whose_finding_cannot_be_noted_is_still_said_changed")
+    root = os.path.join(c.dir, "cfg")
+    sid = "dddddddd-0000-4000-8000-000000000048"
+    dest = _u45_copies(c, root, sid, 1)[0]
+    with open(os.path.join(dest, PAGE_FILE), "a", encoding="utf-8") as f:
+        f.write("<!-- an edit after the page was made -->")
+    pages = os.path.join(root, "five-moves", "pages")
+    record = os.path.join(pages, sid + ".json")
+    before = open(record, "rb").read()
+    if os.name == "nt":
+        c.skip("a record that cannot be written", "a folder closed to writes is not made the same way on Windows")
+        done(c)
+        return
+    os.chmod(pages, 0o500)
+    try:
+        out, _ = helper_op("page", {"root": root, "session": sid, "dest": dest, "archive": "toolu_" + sid[-4:], "digest": _digest_of(dest, sid), "checkedAt": "2026-12-07T10:00:00.000Z", "version": "1.23.0", "when": "status"})
+    finally:
+        os.chmod(pages, 0o700)
+    c.check(out.get("state") == "changed" and out.get("unrecorded") in ("write", "record-full", "record-read") and open(record, "rb").read() == before,
+            "the page is said changed, with the note that the finding could not be recorded, and the record is as it was", out)
+    done(c)
+
+
+def v124b_U():
+    # Fourth pass F13 (Astra, Gemini): the list's edges. A page record that says "missing", and a maker that stopped
+    # long ago, get their own true words; the count and the list take a copy folder by the same rule; an old part file
+    # of a cut-off write is cleared at the next write (a young one is left); the page names folders by their full path;
+    # an unreadable page record is said once.
+    c = Case("U49_the_list_s_edges_missing_an_old_maker_odd_names_left_over_parts_and_an_unreadable_record")
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    sid = lambda n: "eeeeeeee-0000-4000-8000-%012d" % n
+    dest_missing = _u45_copies(c, root, sid(1), 1)[0]
+    dest_making = _u45_copies(c, root, sid(2), 1)[0]
+    _u45_copies(c, root, sid(3), 1)
+    for s_, d_, entry in ((sid(1), dest_missing, {"state": "missing", "at": "2026-12-07T10:00:00.000Z"}),
+                          (sid(2), dest_making, {"state": "making", "at": "2026-12-07T10:00:00.000Z"})):
+        os.remove(os.path.join(d_, PAGE_FILE))
+        rec_path = os.path.join(root, "five-moves", "pages", s_ + ".json")
+        rec = json.load(open(rec_path, encoding="utf-8"))
+        rec["pages"] = {os.path.basename(d_): entry}
+        open(rec_path, "w", encoding="utf-8").write(json.dumps(rec))
+    open(os.path.join(root, "five-moves", "pages", sid(3) + ".json"), "w", encoding="utf-8").write('{"v": 1, "pages": ')
+    # A session folder whose only copy has an impossible date: neither counted nor listed.
+    odd = os.path.join(root, "five-moves", "archives", sid(4), "2026-02-30T10-00-00-000Z_after-turn_abcdef")
+    # (Sixth pass H8, Astra: the name itself is one the naming rule takes, so only its date can keep it out.)
+    c.check(fm.COPY_NAME.fullmatch(os.path.basename(odd)) is not None, "set-up: the impossible date's folder name is of the copies' own form", os.path.basename(odd))
+    os.makedirs(odd)
+    open(os.path.join(odd, sid(4) + ".jsonl"), "w", encoding="utf-8").write(json.dumps(_typed("odd")) + "\n")
+    own = os.path.join(root, "five-moves")
+    old_part, young_part = (os.path.join(own, "saved-conversations.html.%d.abcdef.new" % n) for n in (1, 2))
+    for p_ in (old_part, young_part):
+        open(p_, "w").write("cut off")
+    os.utime(old_part, (time.time() - 3600, time.time() - 3600))
+    count = fm.count_saved(root)
+    here = os.getcwd()
+    os.chdir(c.dir)
+    try:
+        out, _ = helper_op("index", {"root": "cfg", "write": True})  # a root by a relative path
+    finally:
+        os.chdir(here)
+    page = open(os.path.join(own, "saved-conversations.html"), encoding="utf-8").read() if os.path.isfile(os.path.join(own, "saved-conversations.html")) else ""
+    c.check(count == 3 and out.get("count") == 3 and sid(4) not in page, "the count and the list agree: a copy folder with an impossible date is in neither", [count, out])
+    c.check("The reading page was made and is no longer there." in _catalog_item(page, sid(1)), "a page the record notes as missing is said as made and no longer there", _catalog_item(page, sid(1))[:500])
+    c.check("The reading page could not be made (it did not finish within its time)." in _catalog_item(page, sid(2)), "a maker that stopped long ago is said as not finished in its time", _catalog_item(page, sid(2))[:500])
+    item3 = _catalog_item(page, sid(3))
+    c.check("record of the reading page could not be read (it is not in its form)." in item3 and item3.count("could not be read") == 1, "an unreadable page record is said once, with what is wrong with it", item3[:500])
+    c.check(not os.path.exists(old_part) and os.path.exists(young_part), "the old part file of a cut-off write is cleared; a young one is left to its writer", [os.path.exists(old_part), os.path.exists(young_part)])
+    c.check(os.path.join(os.path.realpath(c.dir), "cfg", "five-moves", "archives") in page or os.path.join(c.dir, "cfg", "five-moves", "archives") in page,
+            "the page names the copies' folders by their full path, though the root was given as a relative one", page[page.find("Saved files in"):][:300])
+    # Fourth pass F15 (Astra, Mistral 1): the page record read as strictly as the mod reads it.
+    rec_path = os.path.join(root, "five-moves", "pages", sid(5) + ".json")
+    verdicts = {}
+    for label, text in (("version true", '{"v": true, "session": "%s", "pages": {}}' % sid(5)),
+                        ("NaN in it", '{"v": 1, "session": "%s", "pages": {}, "x": NaN}' % sid(5)),
+                        ("the character U+FFFD in it", '{"v": 1, "session": "%s", "pages": {}, "x": "\ufffd"}' % sid(5)),
+                        ("a good one", '{"v": 1, "session": "%s", "pages": {}}' % sid(5))):
+        open(rec_path, "w", encoding="utf-8").write(text)
+        try:
+            fm._pages_read(root, sid(5))
+            verdicts[label] = "read"
+        except fm.PagesUnread as e:
+            verdicts[label] = e.kind
+    c.check(verdicts == {"version true": "bad", "NaN in it": "bad", "the character U+FFFD in it": "bad", "a good one": "read"},
+            "a page record with the version true, with NaN, or with the character U+FFFD is damaged to the helper, as to the mod", verdicts)
+    done(c)
+
+
+def v125_U():
+    # Fifth pass G3 (Gemini 5): on Windows the reading page is published by a rename that is tried again while another
+    # program has the new file open, as replace() is; it never writes over a page that is there. Acted out here with
+    # a made-up rename that is refused twice (the helper run in this process, told to publish by a rename as on Windows).
+    c = Case("U50_the_reading_page_s_rename_is_tried_again_while_the_new_file_is_held_open")
+    from unittest import mock
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    sid = "ffffffff-0000-4000-8000-000000000050"
+    dest = _u45_copies(c, root, sid, 1)[0]
+    page = os.path.join(dest, PAGE_FILE)
+    os.remove(page)
+    real, refused = os.rename, []
+
+    def held_open_twice(a, b):
+        if len(refused) < 2:
+            refused.append(b)
+            raise PermissionError(13, "the file is held open by another program")
+        return real(a, b)
+
+    arg = {"root": root, "session": sid, "dest": dest, "archive": "toolu_" + sid[-4:], "digest": _digest_of(dest, sid),
+           "checkedAt": "2026-12-07T10:00:00.000Z", "version": "1.23.0", "when": "status"}
+    with mock.patch.object(fm, "PUBLISH_BY_RENAME", True), mock.patch.object(fm.os, "rename", held_open_twice):
+        out = fm.op_page(dict(arg))
+    c.check(out.get("state") == "there" and len(refused) == 2 and os.path.isfile(page), "the rename refused twice is tried again, and the page is published", [out, len(refused)])
+    # A page that is there by now is never written over: the rename's "name taken" is not tried again.
+    before = open(page, "rb").read()
+    with open(page, "ab") as f:
+        f.write(b"<!-- by hand -->")
+    calls = []
+    with mock.patch.object(fm, "PUBLISH_BY_RENAME", True), mock.patch.object(fm.os, "rename", lambda a, b: calls.append(b) or (_ for _ in ()).throw(FileExistsError(17, "exists"))):
+        tmp = os.path.join(dest, "part-test")
+        open(tmp, "wb").write(before)
+        try:
+            fm.publish_new(tmp, page)
+            taken = False
+        except FileExistsError:
+            taken = True
+    c.check(taken and len(calls) == 1 and open(page, "rb").read().endswith(b"<!-- by hand -->"), "a name that is taken fails at once, and the page there stays as it is", [taken, len(calls)])
+    done(c)
+
+    # Fifth pass G6 (Gemini 12): the helper's other small readers (the launch's mark, the page record) do not wait on a
+    # pipe under their name either.
+    c = Case("U51_the_helper_s_small_readers_do_not_wait_on_a_pipe")
+    if not hasattr(os, "mkfifo"):
+        c.skip("a pipe under the name of a mark or a page record", "this system makes no named pipes")
+    else:
+        fm = load_helper()
+        root = os.path.join(c.dir, "cfg")
+        sid = "ffffffff-0000-4000-8000-000000000051"
+        pages = os.path.join(root, "five-moves", "pages")
+        os.makedirs(pages)
+        os.mkfifo(os.path.join(pages, sid + ".json"))
+        t0 = time.time()
+        # (Sixth pass H8, Astra: an ordinary return has a word of its own, and a reader that waits is stopped from
+        # outside after 5 seconds, so the case fails rather than hangs.)
+        import signal
+        signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("waited on the pipe")))
+        signal.alarm(5)
+        try:
+            fm._pages_read(root, sid)
+            kind = "returned as if read"
+        except fm.PagesUnread as e:
+            kind = e.kind
+        except TimeoutError:
+            kind = "waited"
+        finally:
+            signal.alarm(0)
+        c.check(kind == "read" and time.time() - t0 < 2, "a pipe in place of the page record: unreadable at once", [kind, round(time.time() - t0, 2)])
+        mark = os.path.join(root, "five-moves", "running", sid, "launchtoken-abcdef123456.json")
+        os.makedirs(os.path.dirname(mark))
+        os.mkfifo(mark)
+        t0 = time.time()
+        signal.alarm(5)
+        try:
+            fm.read_json(mark)
+            got = "returned as if read"
+        except TimeoutError:
+            got = "waited"
+        except Exception as e:
+            got = type(e).__name__
+        finally:
+            signal.alarm(0)
+        c.check(got == "ValueError" and time.time() - t0 < 2, "a pipe in place of the launch's mark: not read, at once", [got, round(time.time() - t0, 2)])
+    done(c)
+
+    # Fifth pass G7 (Gemini 8): the long form of a Windows path is handed to Windows' own opener in its ordinary form
+    # where that names the file (acted out here: the helper told it is on Windows).
+    c = Case("U52_a_long_form_windows_path_is_handed_to_the_opener_in_its_ordinary_form")
+    from unittest import mock
+    fm = load_helper()
+    bs = "\\"
+    cases_ = {bs * 2 + "?" + bs + "C:" + bs + "Users" + bs + "u" + bs + "saved-conversations.html": "C:" + bs + "Users" + bs + "u" + bs + "saved-conversations.html",
+              bs * 2 + "?" + bs + "UNC" + bs + "srv" + bs + "share" + bs + "x.html": bs * 2 + "srv" + bs + "share" + bs + "x.html",
+              "C:" + bs + "a.html": "C:" + bs + "a.html"}
+    long_one = bs * 2 + "?" + bs + "C:" + bs + "a" * 300
+    # Sixth pass H8 (Astra): 148 characters to Python, 268 UTF-16 units to Windows (two folder names of characters
+    # outside the Basic Multilingual Plane): too long for the ordinary form.
+    wide = bs * 2 + "?" + bs + "C:" + bs + "\U0001F600" * 60 + bs + "\U0001F601" * 60 + bs + "x" * 23
+    with mock.patch.object(fm, "IS_WINDOWS", True):
+        got = {p_: fm.shell_path(p_) for p_ in list(cases_) + [long_one, wide]}
+    c.check(all(got[p_] == want for p_, want in cases_.items()) and got[long_one] == long_one and got[wide] == wide,
+            "the long form is handed over in its ordinary form; a path too long for that (counted in UTF-16 units, as Windows counts), and an ordinary one, as they are",
+            {k[:40]: v[:40] for k, v in got.items()})
+    with mock.patch.object(fm, "IS_WINDOWS", False):  # (acted out too: on a real Windows the helper would change it)
+        elsewhere = fm.shell_path(bs * 2 + "?" + bs + "C:" + bs + "x")
+    c.check(elsewhere == bs * 2 + "?" + bs + "C:" + bs + "x", "elsewhere than Windows, a path is handed over as it is", elsewhere)
+    done(c)
+
+    # Sixth pass H5 (Astra 5): a session folder that could not be listed is no empty one. Two sessions with a finished
+    # copy each; the listing of one fails (acted out: the helper's os.listdir refuses that folder).
+    c = Case("U53_a_session_folder_that_could_not_be_listed_is_said_not_counted_as_empty")
+    from unittest import mock
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    one, two = "ffffffff-0000-4000-8000-000000000531", "ffffffff-0000-4000-8000-000000000532"
+    _u45_copies(c, root, one, 1)
+    _u45_copies(c, root, two, 1)
+    whole = fm.op_index({"root": root, "write": True})
+    c.check(whole.get("count") == 2 and whole.get("unread") == 0, "set-up: both are counted and listed", whole)
+    real_listdir = os.listdir
+
+    def refused(path="."):
+        if os.path.basename(os.path.normpath(path)) == two:
+            raise PermissionError(13, "the folder cannot be listed")
+        return real_listdir(path)
+
+    with mock.patch.object(fm.os, "listdir", refused):
+        counted = fm.op_index({"root": root})
+        written = fm.op_index({"root": root, "write": True})
+        alone = fm.count_saved(root)
+    c.check(counted.get("ok") is True and counted.get("count") == 1 and counted.get("unread") == 1,
+            "the count names the one it read and the one it could not", counted)
+    c.check(written.get("count") == 1 and written.get("unread") == 1, "the list made again says so too (the main part then says it is not in the list)", written)
+    c.check(alone == 1, "the count asked without a place for the unread ones still counts what it read", alone)
+    done(c)
+
+    # Sixth pass H8 (Astra): the page record's version is the number one in any JSON spelling, as the main part reads
+    # it (j.v !== 1); never true.
+    c = Case("U55_the_page_record_s_version_one_is_read_in_any_json_spelling_and_never_as_true")
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    sid = "ffffffff-0000-4000-8000-000000000055"
+    pages = os.path.join(root, "five-moves", "pages")
+    os.makedirs(pages)
+    got = {}
+    for spelling in ("1", "1.0", "1e0", "true", "2"):
+        with open(os.path.join(pages, sid + ".json"), "w", encoding="ascii") as f:
+            f.write('{"v": %s, "session": "%s", "pages": {}}' % (spelling, sid))
+        try:
+            fm._pages_read(root, sid)
+            got[spelling] = "read"
+        except fm.PagesUnread as e:
+            got[spelling] = e.kind
+    c.check(got == {"1": "read", "1.0": "read", "1e0": "read", "true": "bad", "2": "bad"}, "1, 1.0 and 1e0 are read; true and 2 are not", got)
+    done(c)
+
+    # Sixth pass H7 (Astra 10): where the page's record cannot be written after the page is published, the page is
+    # taken away again only while it is still the one just published (acted out: the record write refused, and another
+    # program's file put under the page's name in between).
+    c = Case("U54_a_page_whose_record_failed_is_taken_away_only_while_it_is_the_one_just_published")
+    from unittest import mock
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    sid = "ffffffff-0000-4000-8000-000000000054"
+    dest = _u45_copies(c, root, sid, 1)[0]
+    page = os.path.join(dest, PAGE_FILE)
+    arg = {"root": root, "session": sid, "dest": dest, "archive": "toolu_" + sid[-4:], "digest": _digest_of(dest, sid),
+           "checkedAt": "2026-12-07T10:00:00.000Z", "version": "1.23.0", "when": "status"}
+    real_update, real_publish = fm._pages_update, fm.publish_new
+
+    def no_there(root_, session_, dest_, e):
+        return "record-full" if e.get("state") == "there" else real_update(root_, session_, dest_, e)
+
+    def then_replaced(tmp, target):
+        real_publish(tmp, target)
+        with open(target, "wb") as f:
+            f.write(b"<html>another program's file</html>")
+
+    for what, publish, kept in (("its own page", real_publish, False), ("another program's file", then_replaced, True)):
+        if os.path.exists(page):
+            os.remove(page)
+        with mock.patch.object(fm, "_pages_update", no_there), mock.patch.object(fm, "publish_new", publish):
+            out = fm.op_page(dict(arg))
+        there = os.path.exists(page)
+        c.check(out.get("state") == "failed" and there == kept and (not kept or open(page, "rb").read() == b"<html>another program's file</html>"),
+                f"record not written, then {what} under the page's name: " + ("left as it is" if kept else "taken away again"), [out, there])
+    done(c)
+
+
+def v123_U():
+    # R2 (audit F04): the list of saved conversations says the truth about every copy's reading page.
+    c = Case("U45_the_list_says_what_is_true_of_every_copy_s_reading_page")
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    index = os.path.join(root, "five-moves", "saved-conversations.html")
+    sid = lambda n: "bbbbbbbb-0000-4000-8000-%012d" % n
+    states = {}
+    # Each state twice in one session: the newest copy and an earlier one.
+    for n, what in enumerate(["unchanged", "changed", "changed-same-size", "by-hand", "missing", "failed"], 1):
+        dests = _u45_copies(c, root, sid(n), 2)
+        states[what] = (sid(n), dests)
+        for d in dests:
+            page = os.path.join(d, PAGE_FILE)
+            if what == "changed":
+                with open(page, "a", encoding="utf-8") as f:
+                    f.write("<!-- an edit after the page was made -->")
+            elif what == "changed-same-size":
+                # Same size, its time of last change put back: only the content (and, on Linux and macOS, the time
+                # the file's entry changed, which no program can put back) tells it.
+                st = os.stat(page)
+                data = open(page, "rb").read()
+                open(page, "wb").write(data[:-8] + b"XXXXXXXX")
+                os.utime(page, ns=(st.st_atime_ns, st.st_mtime_ns))
+            elif what == "by-hand":
+                os.remove(page)
+                fm_record = os.path.join(root, "five-moves", "pages", sid(n) + ".json")
+                if os.path.exists(fm_record):
+                    os.remove(fm_record)  # no note of either page
+                open(page, "w", encoding="utf-8").write("<html>a page someone put here</html>")
+            elif what == "missing":
+                os.remove(page)
+            elif what == "failed":
+                os.remove(page)
+                fm._pages_update(root, sid(n), d, {"state": "failed", "why": "big", "at": "t"})
+    # Made from another session's side: the page is the plugin's whole folder, whoever asks (as /fm-open does).
+    out, _ = helper_op("index", {"root": root, "write": True})
+    page = open(index, encoding="utf-8").read() if os.path.isfile(index) else ""
+    c.check(out.get("ok") and out.get("count") == 6 and out.get("included") == 1, "the page is made, from the helper alone as another session's /fm-open makes it, with six conversations and the reading view of the one whose pages are unchanged", out)
+    c.check(re.findall(r'href="([^"]*)"', page) and all(h.startswith("#") for h in re.findall(r'href="([^"]*)"', page)),
+            "W5: every link in the page leads inside the page (a browser handed this one file can follow them all)", sorted(set(h for h in re.findall(r'href="([^"]*)"', page) if not h.startswith("#")))[:10])
+    s, (old, new) = states["unchanged"][0], states["unchanged"][1]
+    item = _catalog_item(page, s)
+    c.check("Read this conversation" in item and item.count("Five Moves recorded this reading page") + item.count("The reading page matches Five Moves") == 2,
+            "unchanged pages, the newest and an earlier one: the newest is read inside the page, and both are said as Five Moves' own", item)
+    for what, sentence in [("changed", "The reading page has changed or was put there by hand."),
+                           ("by-hand", "The reading page has no check recorded by Five Moves."),
+                           ("missing", "The reading page was made and is no longer there."),
+                           ("failed", "The reading page could not be made (the copy is larger than the page"),
+                           ("changed-same-size", "The reading page has changed or was put there by hand.")]:
+        s, (old, new) = states[what]
+        item = _catalog_item(page, s)
+        # (Fifth pass G6: no Windows skip any more. The one page compares every page's digest before it takes the page
+        # in, whatever the page's time says, so a same-size change is found on Windows too.)
+        c.check(item.count(sentence) == 2 and "Read this conversation" not in item and "Read an earlier copy" not in item,
+                f"a reading page {what.replace('-', ' ')}: the newest and the earlier copy are each said so, and neither is read inside the page", item)
+    c.check("an edit after the page was made" not in page and "a page someone put here" not in page,
+            "W5: a page changed by hand is said in the list and not taken into the page", None)
+    for what in ("changed", "by-hand"):
+        s, dests = states[what]
+        c.check(all(os.path.getsize(os.path.join(d, PAGE_FILE)) > 0 and b"<html" in open(os.path.join(d, PAGE_FILE), "rb").read() for d in dests),
+                f"a page {what.replace('-', ' ')} is left as it is", what)
+    # The scan reads no page; the writer reads only what it would take in, and compares it with the recorded digest.
+    reads = []
+    real_sha = fm._sha_file
+    fm._sha_file = lambda p: (reads.append(p), real_sha(p))[1]
+    got = {g[1]: [st for _, _, _, st, _, _ in g[2]] for g in fm.index_entries(root)}
+    fm._sha_file = real_sha
+    c.check(reads == [] and got.get(states["unchanged"][0]) == ["there", "there"], "the list's scan reads no page again (an unchanged page's size, times and file number match the note)", [reads, got.get(states["unchanged"][0])])
+    s, dests = states["unchanged"]
+    for d in dests:
+        os.utime(os.path.join(d, PAGE_FILE))  # touched: the same bytes, another time
+    got = {g[1]: [st for _, _, _, st, _, _ in g[2]] for g in fm.index_entries(root)}
+    c.check(got.get(s) == ["unchecked", "unchecked"], "a page whose print differs is handed to the writer as \"not checked\"", got.get(s))
+    path, listed, included, why = fm.write_index(root)
+    item = _catalog_item(open(index, encoding="utf-8").read(), s)
+    c.check(why == "" and included == 1 and "Read this conversation" in item, "the writer compares it with its recorded digest, finds the same bytes, and reads it inside the page", [why, listed, included])
+    # W3, W5: bounds. A size too small for any reading view: every conversation listed, none read inside.
+    keep = fm.LIBRARY_MAX_BYTES
+    before = open(index, "rb").read()
+    keep_seconds = fm.LIBRARY_MAX_SECONDS
+    fm.LIBRARY_MAX_SECONDS = 0  # the list alone (no time for any view): its size
+    fm.write_index(root)
+    fm.LIBRARY_MAX_SECONDS = keep_seconds
+    fm.LIBRARY_MAX_BYTES = os.path.getsize(index) + 200
+    path, listed, included, why = fm.write_index(root)
+    small = open(index, encoding="utf-8").read()
+    c.check(why == "" and listed == 6 and included == 0 and "did not fit within the space left under this document" in _catalog_item(small, s),
+            "W5: with a size bound too small for its view, the conversation is listed with its folder, and the page says its view did not fit", [why, listed, included])
+    fm.LIBRARY_MAX_BYTES = 2000
+    open(index, "wb").write(before)
+    path, listed, included, why = fm.write_index(root)
+    c.check(why.startswith("the list alone, without the conversations, would be larger than its limit") and open(index, "rb").read() == before,
+            "W3: a bound too small for the list itself: nothing is written, the page that was there keeps its bytes, and the reason is said", why)
+    fm.LIBRARY_MAX_BYTES = keep
+    done(c)
+
+    # R3 (audit F05): a large page record is never emptied by an update.
+    c = Case("U46_a_page_record_the_helper_cannot_use_keeps_its_bytes")
+    fm = load_helper()
+    root = os.path.join(c.dir, "cfg")
+    s = "cccccccc-0000-4000-8000-000000000046"
+    path = fm._pages_path(root, s)
+    os.makedirs(os.path.dirname(path))
+    entry = {"state": "there", "at": "2026-12-07T10:00:00.000Z", "sha": "a" * 64, "print": [12345, 1765000000000000000, 1234567, 1765000000000000000]}
+    name = lambda i: "2026-12-07T10-%02d-%02d-%03dZ_after-turn_%06x" % (i // 60000 % 60, i // 1000 % 60, i % 1000, i)
+
+    def record_of(count, pad=0):
+        r = {"v": 1, "session": s, "pages": {name(i): dict(entry) for i in range(count)}}
+        if pad:
+            r["pad"] = "x" * pad
+        return (json.dumps(r, indent=1) + "\n").encode("utf-8")
+    one = len(record_of(2)) - len(record_of(1))
+    limit = fm.PAGES_RECORD_MAX
+    count = (limit - len(record_of(0))) // one - 1
+    base = record_of(count)
+    under = record_of(count, pad=max(0, limit - len(base) - 3 * one))  # room for two more entries, not three
+    c.check(len(under) <= limit and len(record_of(count)) < limit, "set-up: a record of %d entries just under the limit of %d bytes" % (count, limit), [len(under), limit])
+    open(path, "wb").write(under)
+    new_dest = os.path.join(root, "five-moves", "archives", s, "2026-12-07T23-59-59-999Z_after-turn_ffffff")
+    why = fm._pages_update(root, s, new_dest, {"state": "failed", "why": "big", "at": "t"})
+    kept = json.load(open(path, encoding="utf-8"))["pages"] if os.path.isfile(path) else {}
+    c.check(why == "" and len(kept) == count + 1 and os.path.basename(new_dest) in kept, "just under the limit: an update is written, and keeps every other entry", [why, len(kept), count])
+    # Filled to ten bytes under the limit: one more entry would go past it.
+    fill = json.load(open(path, encoding="utf-8"))
+    fill["pad"] = ""
+    fill["pad"] = "x" * (limit - 10 - len((json.dumps(fill, indent=1) + "\n").encode("utf-8")))
+    open(path, "wb").write((json.dumps(fill, indent=1) + "\n").encode("utf-8"))
+    before = open(path, "rb").read()
+    why = fm._pages_update(root, s, new_dest + "1", {"state": "failed", "why": "big", "at": "t"})
+    c.check(len(before) <= limit and why == "record-full" and open(path, "rb").read() == before, "an update that would take the record past the limit is not written; the record keeps its bytes, and the reason is said", [len(before), why])
+    # Just over the limit, valid JSON: neither read nor written over.
+    over = record_of(count, pad=1)
+    over = record_of(count, pad=1 + limit + 1 - len(over))
+    open(path, "wb").write(over)
+    why = fm._pages_update(root, s, new_dest, {"state": "failed", "why": "big", "at": "t"})
+    c.check(len(over) == limit + 1 and why == "record-large" and open(path, "rb").read() == over, "a valid record one byte over the limit is not written over: it keeps its bytes, and the reason is said (up to v1.22 an update left one entry)", [len(over), why])
+    os.makedirs(new_dest)
+    open(os.path.join(new_dest, s + ".jsonl"), "w", encoding="utf-8").write(json.dumps(_typed("x")) + "\n")
+    out, _ = helper_op("page", {"root": root, "session": s, "dest": new_dest, "archive": "", "digest": _digest_of(new_dest, s), "checkedAt": "t", "version": "1.23.0", "when": "status"})
+    c.check(out.get("state") == "failed" and out.get("why") == "record-large" and open(path, "rb").read() == over and not os.path.exists(os.path.join(new_dest, PAGE_FILE)),
+            "the page operation with that record makes nothing, keeps the record's bytes, and says why", out)
+    helper_op("index", {"root": root, "write": True})
+    lst = open(os.path.join(root, "five-moves", "saved-conversations.html"), encoding="utf-8").read()
+    c.check("is larger than its limit of 1 MiB" in _catalog_item(lst, s), "the list says the record is over its limit", _catalog_item(lst, s)[:400])
+    # A record that does not parse, and one of another shape.
+    for label, bad in (("does not parse", b'{"v": 1, "session": "' + s.encode() + b'", "pages": {"x": '), ("is not of the plugin's shape", b'{"v": 9, "pages": []}\n')):
+        open(path, "wb").write(bad)
+        why = fm._pages_update(root, s, new_dest, {"state": "there", "at": "t"})
+        out, _ = helper_op("page", {"root": root, "session": s, "dest": new_dest, "archive": "", "digest": _digest_of(new_dest, s), "checkedAt": "t", "version": "1.23.0", "when": "status"})
+        c.check(why == "record-bad" and out.get("why") == "record-bad" and open(path, "rb").read() == bad, f"a record that {label} keeps its bytes through an update and a page operation, and the reason is said", [why, out])
+    # A missing record is no damage: the update writes a new one.
+    os.remove(path)
+    c.check(fm._pages_update(root, s, new_dest, {"state": "there", "at": "t"}) == "" and list(json.load(open(path, encoding="utf-8"))["pages"]) == [os.path.basename(new_dest)],
+            "a missing record is told apart: an update writes a new one", None)
+    # Old full-path keys: moved to the copy's name, every other entry kept.
+    old = {"v": 1, "session": s, "pages": {os.path.join(root, "five-moves", "archives", s, name(i)): dict(entry) for i in range(3)}}
+    open(path, "w", encoding="utf-8").write(json.dumps(old, indent=1))
+    why = fm._pages_update(root, s, os.path.join(root, "five-moves", "archives", s, name(1)), {"state": "changed", "at": "t"})
+    keys = json.load(open(path, encoding="utf-8"))["pages"]
+    c.check(why == "" and sorted(keys) == sorted([os.path.join(root, "five-moves", "archives", s, name(0)), name(1), os.path.join(root, "five-moves", "archives", s, name(2))]) and keys[name(1)]["state"] == "changed",
+            "an entry under an old full-path key is moved to the copy's name; the other old entries stay as they were", sorted(keys))
+    # Two windows writing different copies at the same moment, each by the helper's own page operation.
+    os.remove(path)
+    two = []
+    for k in range(6):
+        d = os.path.join(root, "five-moves", "archives", s, "2026-12-07T11-00-%02d-000Z_after-turn_cd%04d" % (k, k))
+        os.makedirs(d)
+        open(os.path.join(d, s + ".jsonl"), "w", encoding="utf-8").write(json.dumps(_typed("w")) + "\n")
+        two.append(d)
+    import threading
+    outs = [None] * len(two)
+
+    def run(i):
+        outs[i] = helper_op("page", {"root": root, "session": s, "dest": two[i], "archive": "", "digest": _digest_of(two[i], s), "checkedAt": "t", "version": "1.23.0", "when": "later"})[0]
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(two))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    keys = json.load(open(path, encoding="utf-8"))["pages"]
+    c.check(all(o and o.get("state") == "there" for o in outs) and all(os.path.basename(d) in keys for d in two), "six windows writing six copies' entries at once: every entry is kept", [[o.get("state") if o else None for o in outs], len(keys)])
+    done(c)
+
+
+GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), v123_A), v123_T2_A), "R": both(group_R, v16_R), "H": both(both(both(group_H, more_H), v14_H), v123_H),
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
-          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), "I": both(both(v122_I, v122f_I), v123_I)}
+          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), v123_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), v123_U), v123_T5_U), v124_U), v124b_U), v125_U), "I": both(both(both(v122_I, v122f_I), v123_I), v123b_I)}
 # For work on the kit itself: FM_ONLY=v16_F,v16_T runs just those functions, as a group X.
 # Such a run is never a whole run, so ALL_GROUPS is noted before.
 # One rule for it everywhere. An empty FM_ONLY is no FM_ONLY.
@@ -8920,7 +9810,7 @@ if __name__ == "__main__":
     run_name = "_run.json" if is_whole else f"_run_of_groups_{part}.json"
     ours_of_parts = re.compile(r"(run_output_of_groups_[A-Z]+\.txt|_run_of_groups_[A-Z]+\.json)$")
     if is_whole:
-        stale = [f for f in os.listdir(RESULTS) if f in ("run_output.txt", "_run.json", "_summary.json", "offline_tests.txt", "validate.txt", "validate_marketplace.txt", "reading_tests.txt", "agree.txt", "_offline.json")
+        stale = [f for f in os.listdir(RESULTS) if f in ("run_output.txt", "_run.json", "_summary.json", "offline_tests.txt", "scoring_tests.txt", "validate.txt", "validate_marketplace.txt", "reading_tests.txt", "agree.txt", "_offline.json")
                  or ours_of_parts.match(f) or re.match(r"[A-Z][0-9]+[a-z]?_.*(?:\.json|_screens)$", f)]
     elif ONLY_PARTS:
         stale = [f for f in os.listdir(RESULTS) if f in (out_name, run_name)]  # a case's own file is replaced when that case is done
@@ -8933,7 +9823,7 @@ if __name__ == "__main__":
     run = {"started": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "system": platform.platform(), "python": sys.version.split()[0], "python_program": sys.executable,
            "plugin_python_setting": PYTHON, "claude_code": version, "groups": which, "plugin": PLUGIN}
     json.dump(run, open(os.path.join(RESULTS, run_name), "w"), indent=1)
-    print(f"Five Moves v1.22 tests. Started {run['started']}. {run['system']}, Python {run['python']}. Claude Code: {version}. Plugin: {PLUGIN}")
+    print(f"Five Moves {PLUGIN_VERSION} tests. Started {run['started']}. {run['system']}, Python {run['python']}. Claude Code: {version}. Plugin: {PLUGIN}")
     for g in which:
         print(f"== group {g}: {TITLES[g]}")
         GROUPS[g]() if getattr(GROUPS[g], "chained", False) else guarded(GROUPS[g])

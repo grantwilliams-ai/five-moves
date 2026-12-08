@@ -1,6 +1,6 @@
 # How Five Moves works
 
-Five Moves, v1.22. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
 
 This page is the long account. The front page (`../README.md`) says what it is and how to install it.
 
@@ -35,12 +35,16 @@ This page is the long account. The front page (`../README.md`) says what it is a
   and the release came with its conversation then; the copy's own state file lists those releases. Any
   other session's release ends nothing: the hold stands, the refusal names the session it was released
   in, and `/fm-release` in the copy ends it.
-- **A damaged record can still be released.** A state file that is unreadable, larger than 4 MiB, or has a
-  part of the wrong kind inside is a FAULT; one typed `/fm-release` clears it, also when the file was
-  damaged while the session was open and held. The damaged file is first put aside in `damaged/`; the
-  release's answer names where, or says that it could not be kept. A state file that begins with a
-  byte-order mark (an editor on Windows may add one) is damaged to both gates, and is released the same
-  way.
+- **A damaged record can still be released.** A state file that is unreadable, larger than 4 MiB, not
+  valid UTF-8, or has a part of the wrong kind inside is a FAULT; one typed `/fm-release` clears it, also
+  when the file was damaged while the session was open and held. The damaged file is first put aside in
+  `damaged/`; the release's answer names where, or says that it could not be kept. A state file that begins
+  with a byte-order mark (an editor on Windows may add one) is damaged to both gates, and is released the
+  same way (T18). One whose bytes are not valid UTF-8 is damaged to both parts, shown in the real app (T36).
+  The character U+FFFD itself, in valid UTF-8, is ordinary text to both, and a note may hold it. When the
+  main part meets that character, it asks the helper to read the file's bytes. With no answer from the
+  helper, the file is taken as damaged. The plugin writes the character as the JSON escape `\ufffd`. A
+  state file an older build wrote with the character in a note reads as it is (T38).
 - **Archive copy:** the plugin copies the conversation and its helpers' folder into its own folder, and
   compares copy and original by content. It says "saved" only when a checked copy holds the Archive's own
   call and its receipt and nothing has changed since. A folder it cannot list, a file it cannot read, or a
@@ -126,9 +130,15 @@ At every start the main part settles which Python this launch uses, by one rule,
    offer to install them. A setting that leads to it fails the rule with that reason. On Windows: the `py`
    launcher (on the PATH or in the Windows folder) for its newest Python 3 (`py -3`), then `python` and
    `python3` on the PATH, then python.org's own folders (`Python3*`, `Python3*-32`, `Python3*-arm64`)
-   under `%LOCALAPPDATA%\Programs\Python`, `%ProgramFiles%`, `%ProgramFiles(x86)%` and `C:\`, the newest
-   across all of them first. Every file of each name on the PATH is a candidate, in the PATH's order: when
-   the first fails the rule, the same name in a later folder is tried. Each Python is asked for
+    under `%LOCALAPPDATA%\Programs\Python`, `%ProgramFiles%`, `%ProgramFiles(x86)%` and `C:\`, the newest
+    across all of them first. It does not look in python.org's install manager folders
+    (`%LOCALAPPDATA%\Python\`). A candidate that did not start (Windows' Store stand-in, a Python 2) does
+    not hide "older than 3.10" or "inside the folder". The step that says set "Python 3 program" gives
+    `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH replaced by that
+    full path, and the whole `python=PATH` in double quotes on Windows if the path holds a space, or in
+    single quotes on Linux and macOS if the path holds a space or a backslash. A `claude -p` run that finds
+    a Python and cannot save it is also told "Starting Claude Code once in a terminal without -p also works: Five Moves then finds Python and saves the setting itself." Every file of each name on the PATH is a candidate, in the PATH's order: when
+    the first fails the rule, the same name in a later folder is tried. Each Python is asked for
    both its names (its base program first, then `sys.executable`). The whole search, each self-check and
    both launch answers included, stops after 20 seconds; a search that ran out of time says so, and does
    not tell anyone to install Python. `/fm-status details` lists what the last search tried and why each
@@ -169,8 +179,8 @@ The agent gets two tools. Neither needs a reason or a permission prompt. A note 
 
 | Move | What Claude Code then enforces, while the plugin is loaded and working |
 |---|---|
-| **Pause** | The turn ends after the current batch of tool calls. Every later tool call in the session is refused, reading included. **One exception, on purpose: Claude Code's own `EndConversation` is never touched.** New prompts are dropped, whoever or whatever sends them: **a message sent meanwhile is not sent to the agent and is not queued**, and the refusal says so, and to send it again after the release if it is still wanted. No new request for an agent's step is sent to the model. This lasts until the person releases it. |
-| **Archive** | The same, with the same exception, and Pause or any other tool call cannot weaken it. It holds after the session is closed and reopened, and in a copy of the session. The plugin also tries to copy the conversation into its own folder and checks the copy against the original; the receipt and `/fm-status` say whether the conversation as it is now is saved. Only the person can reopen it, and that is recorded. |
+| **Pause** | The turn ends after the current batch of tool calls. The receipt and `/fm-status details` say "Not stopped: work that was already running can finish (a shell command runs to its end; a helper agent gets no further step)." Every later tool call in the session is refused, reading included. **One exception, on purpose: Claude Code's own `EndConversation` is never touched.** New prompts are dropped, whoever or whatever sends them: **a message sent meanwhile is not sent to the agent and is not queued**, and the refusal says so, and to send it again after the release if it is still wanted. No new request for an agent's step is sent to the model. This lasts until the person releases it. |
+| **Archive** | The same, with the same exception, and Pause or any other tool call cannot weaken it. It holds after the conversation is resumed or copied. The plugin tries to copy Claude Code's conversation file of this session, and the files in the folder beside it where Claude Code keeps the helper agents' conversations, and checks the copy; the receipt and `/fm-status` say whether that has worked yet. The person can reopen it by typing `/fm-release` in the terminal, and that is recorded. |
 
 **Both moves, or no work, for the main agent.** Two things must hold before an active session works:
 
@@ -182,7 +192,14 @@ The agent gets two tools. Neither needs a reason or a permission prompt. A note 
   which move is left out. The message names both kinds of setting that can do it; the plugin cannot see
   which of them it was (G28). This is not a hold: `/fm-release` does not lift it; changing the setting does.
 - A list that cannot be read counts as a move left out. An earlier good reading is not kept: each reading
-  replaces the last, and a reading that fails refuses work until one succeeds (offline tests).
+  replaces the last, and a reading that fails refuses work until one succeeds (offline tests). A prompt and
+  a request to the model read the list for themselves and decide on their own reading, also when another
+  reading comes back while they wait (v1.23, offline tests that make two such readings disagree); the other
+  guards go by the last reading that came back, at most two seconds old.
+
+The note under the offer, not part of the offer, says that after either move, while this plugin is loaded, Claude Code holds the session until the person releases it. Both tool descriptions say Claude Code's own `EndConversation` still works.
+
+Where the session has been held and released, the context Claude Code sends again after a compaction carries a short note. ACTIVE reads "The person released its last recorded hold at …; that hold has ended, also where an older summary still shows it." A held state with no hold record says "its saved state does not say who made the hold, or when." The time is the move's own where it was read back. There is no ACTIVE note while this run holds a hold the file does not show. A session never held gets none. The note reads the state file only, and can take up to the helper's wait when that file cannot be read; then there is no note. It is information only (T37).
 
 What this does not cover: a helper agent of a kind that has its own tool list (see the limits, H12).
 
@@ -194,6 +211,8 @@ a refusal never names a command that does not exist (G23, G23b).
 is not cut off. In the kit the stand-in counts everything Claude Code sends it: every POST (agent steps, side
 requests such as titles, token counts, anything else), every GET and every HEAD. A blocked launch must show
 none.
+
+**The agent's own tool call, refused during its Pause or Archive,** is told to the agent. The words start with the person's first sentence: the call was refused and did not run, and only the person can end it by typing `/fm-release` by itself. They end "until then every other tool call is refused the same way. Claude Code's own EndConversation still works." While the session is paused by the agent's own Pause, the first of those sentences adds ", except an Archive called in the same message as the Pause", and the Pause tool's description and its receipt say the same: such an Archive still takes effect, and the session ends ARCHIVED (kit A4). A hold found as a line, a hold released in another session, and a Pause or Archive called again while held get the agent's own words too. The line hold keeps "the plugin cannot tell the two apart". The Archive receipt says "The person can type /clear for a new session, or reopen this one by typing /fm-release by itself in the message box." The runner's prefix match still holds. The person's own screens are the ones on the plugin's page.
 
 **What the agent is told (the receipt)** has separate statements, each true or marked NOT:
 the hold is in force; whether it is saved to disk; for Archive, whether the copy is saved (at the move itself it
@@ -218,9 +237,12 @@ written into the main conversation, and if not, whether a copy of the session is
     see "The check row" in the limits. There no message names `/fm-release` as the way on:
     the refusal of both gates, the release and `/fm-status` all name `/exit`, and so do the move's
     receipt and the line under the prompt, also while PAUSED or ARCHIVED.
-  - **The line under the prompt** comes with a hold, shows when a held session is opened, and goes at
-    the release and when the session ends, `/clear` included (offline tests). It names `/fm-status`
-    only where that command can answer. A held session opened with `/resume` *inside* the app shows it
+   - **The line under the prompt** comes with a hold, shows when a held session is opened, and goes at
+     the release and when the session ends, `/clear` included (offline tests). For an Archive it says
+     `ARCHIVED by the agent. /clear for a new session, or /fm-release to reopen`. `/clear` in that
+     session starts a new conversation that takes work, with no hold line; the archived one stays held
+     and saved (A23). It names `/fm-status`
+     only where that command can answer. A held session opened with `/resume` *inside* the app shows it
     from its first prompt or tool call, not at once (T24, a known limit: on 2.1.336 any plugin hook on
     that moment changes the rewind, Esc Esc, so the plugin takes none).
   - **Claude Code's terminal-only setting is not used** (a choice). It would not tell a click
@@ -276,7 +298,8 @@ written into the main conversation, and if not, whether a copy of the session is
     written, or the state file is a link). The release goes through either way (offline tests).
   - The same one release works when the file is damaged while the session is open and held: the hold the
     launch saw stays in force, and the release ends it (T17, offline tests with a clock that moves).
-  - A state file that begins with a byte-order mark is such a file, and is released the same way (T18).
+   - A state file that begins with a byte-order mark, and one whose bytes are not valid UTF-8, are such
+     files, and are released the same way (T18, T36). The character U+FFFD in valid UTF-8 is ordinary text.
   - A release made in a conversation longer than the plugin can read back (4,096 entries) says so, and
     says what it covered: what the state file named, and the holds in the part that could be read
     (offline test). The same is said when the conversation could not be read at all.
@@ -292,10 +315,12 @@ written into the main conversation, and if not, whether a copy of the session is
   conversation still shows until one fresh release clears them (T13).
 - `/fm-status` shows the state, where a hold came from, whether it is saved, the Archive copy in one
   sentence, whether the record can be written, and how to release and how to leave. `/fm-status details`
-  adds the technical part: the versions, the check of the named rows, the second gate's proof, the Python
+  adds the technical part: the versions and the plugin's build (12 characters of a SHA-256 over its five
+  working files, by name and content, so two builds are told apart even if one version were given twice;
+  v1.23), the check of the named rows, the second gate's proof, the Python
   setting, the record folder, the session id and the conversation file, and the copy's full account.
 - `/fm-report` makes a block for a bug report from a fixed list of facts, each written by the plugin's
-  own code: the versions, the system, the state and for how long, whether the set-up passed and by which
+  own code: the versions and the build, the system, the state and for how long, whether the set-up passed and by which
   reason (a kind from a fixed list), whether Python was found or set and its version, the second gate's
   proof as a kind, the Archive copy's kind with its file count and size, fixed flags, and the kinds of the
   last few events this launch recorded. No path, file name, user name, id, note or conversation text, and
@@ -305,14 +330,14 @@ written into the main conversation, and if not, whether a copy of the session is
   main part alone makes it, with no call to the helper, so it answers in a held session and with no usable
   Python. The same block is saved in `reports/` in the plugin's folder; the screen names that file, the
   block does not. Line by line: `REPORTING.md`. Offline tests (every state, a planted value), T32, U37.
-- `/fm-open` opens the list of saved conversations (`saved-conversations.html`) in the browser. The plugin
-  opens nothing unless the person types `/fm-open`; then it opens the list of saved conversations in the
-  browser, and nothing else. It counts only typed by itself in the terminal's message box (origin
-  "composer", as `/fm-release`); from `claude -p` it arrives as "sdk" and is refused. It works in any state
-  and changes none. It first waits up to three seconds for a reading page still being made. The helper
-  starts in the plugin's own folder (never the session's), with the config folder's real full path. Its
-  `open` operation makes the list again, checks that it is a plain file in the plugin's folder (that folder
-  may itself be a link, as the copier allows), and asks the system to open it by the list's full path, never
+- `/fm-open` writes and opens the page of saved conversations (`saved-conversations.html`) in the browser.
+  The plugin opens nothing unless the person types `/fm-open`; then it opens that one page, and nothing
+  else. It does not change the session. It counts only typed by itself in the terminal's message box (origin
+  "composer", as `/fm-release`); from `claude -p` it arrives as "sdk" and is refused. It works in any state.
+  It first waits up to three seconds for a reading page still being made, so the view can be taken in.
+  The helper starts in the plugin's own folder (never the session's), with the config folder's real full path. Its
+  `open` operation makes the page again, checks that it is a plain file in the plugin's folder (that folder
+  may itself be a link, as the copier allows), and asks the system to open it by the page's full path, never
   by a name looked up on the PATH: on Windows `os.startfile` (Windows' own way of opening a file, the one
   double-clicking uses; a comma in the path is no problem there); on a Mac `/usr/bin/open`; on Linux, only
   where there is a desktop, the first `xdg-open` in `/usr/bin`, `/usr/local/bin`, `/bin` or NixOS's
@@ -322,22 +347,30 @@ written into the main conversation, and if not, whether a copy of the session is
   stand-in goes into the kit's own throwaway copy of the plugin, whose helper's `opener()` is replaced there;
   the shipped helper reads nothing that could name another program (U4 reads its source for that, U44 asks it
   with a hostile PATH and working folder). The command's own limit (15 seconds) is longer
-  than the list's lock wait, the making of the list and the opener's wait put together; where the helper
-  still gives no answer, the screen says it is not known whether the list opened, and names the file. The
-  second guard lets `/fm-open` through in a held session as it does the other commands. Offline tests,
+  than the page's lock wait, the making of the page and the opener's wait put together; where the helper
+  still gives no answer, the screen says it is not known whether the page opened, and names the file. With
+  no program to open a browser, the screen names the file and does not say to copy the archives folder.
+  The second guard lets `/fm-open` through in a held session as it does the other commands. Offline tests,
   T34, U42, U44.
-- **The list of saved conversations.** `saved-conversations.html` in the plugin's folder: every finished
-  copy under `archives/`, grouped by conversation, newest first, each linked to its reading page, or to its
-  folder while it has none; the first words of the person's first message, read from the newest copy only
+- **The page of saved conversations.** `saved-conversations.html`, same place and name, is one
+  self-contained page: the list, and under it the reading view of each conversation, with links inside the
+  page only (`write_library`). It says it contains private conversation. Each conversation's view is taken
+  from its newest copy whose reading page still matches the recorded digest; a page changed by hand is said
+  in the list and not taken in. If that newest page does not match, an earlier copy whose page does match
+  can be the view ("Read an earlier copy"). Every copy's page state is said in words, and the folder of each
+  copy is shown as text, not as a link. Other copies of one conversation are folded under "Other copies of
+  this conversation (N)". The first words of the person's first message are read from the newest copy only
   (its first 256 KiB), with Claude Code's own wrappers and marks that turn or hide text left out. A folder
   the copier would not use (a link, a session folder that leads elsewhere, a copy still being made) is not
-  listed; a link in place of `archives` is refused, and said so, not shown as "nothing saved". A preview
-  passes over rows the conversation marks as not the person's (`isSynthetic`, a system prompt source,
-  queued-only text, a tool's own text, task notices), and a lone half of a character pair is shown as a
-  replacement mark. Each row says what the page record knows: a page recorded as changed, one that could
-  not be made (with why), or none yet. Made again, under its own lock (two seconds' wait, then "another
-  window was making it"), when a reading page is made, at `/fm-status` and at `/fm-open`; written whole,
-  then put in place (U40).
+  listed; a link in place of `archives` is refused, and said so, not shown as "nothing saved". It is made
+  only at `/fm-open` (and by the helper's `index` operation when asked to write). `/fm-status` asks for the
+  count alone and still says "Saved conversations: N on this computer. Type /fm-open to see them in your
+  browser." A failed count says "Saved conversations: they could NOT be counted (...)". `/fm-status details`, and a failed `/fm-open`, say "/fm-open writes the list as the file saved-conversations.html in" the plugin's folder. A file opened by hand may be older than the last Archive until the next `/fm-open`. Each view's heading is in UTC, as the line under it says; the list above uses this computer's time and names its zone. A page noted as missing is "made and is no longer there". A maker that stopped long ago is "could not be made (it did not finish within its time)". Bounds for
+  the views: 64 MiB and 4 seconds. The scan of the library has no time bound of its own. A view that does not fit is left out and the conversation stays in the
+  list with its folder; a smaller one after it may still be taken in. Past the time, later views are not
+  checked. If the list alone would pass 64 MiB, the file that was there is kept and `/fm-open` says why.
+  Written whole, under its own lock (two seconds' wait, then "another window was making it"), then put in
+  place (U40, U45).
 - **No command is "immediate".** Typed while a turn is running, `/fm-status`, `/fm-report`, `/fm-open` or
   `/fm-release` waits for that turn to end, as a queued prompt does, and answers then. On 2.1.336 an
   immediate command typed mid-turn had its whole answer (paths, the session id) put into the next request
@@ -377,7 +410,18 @@ written into the main conversation, and if not, whether a copy of the session is
   it survives as the main agent's own move does (and, a second place, into a side file). On 2.1.334 it
   counts as written into the conversation only when the plugin's named row was taken (the line alone
   waits there). If Claude Code refuses it, the receipt and `/fm-status` say so, and the plugin tries the line again when the batch
-  ends, when the turn ends and when the session is next opened.
+  ends, when the turn ends and when the session is next opened. The helper's note reaches the main agent
+  in that line, quoted as a JSON string, at most 300 characters, cut on a whole character, and ending
+  "... (shortened here)" when cut. The note itself has no size limit. A short `/fm-status`
+  for a hold found as a line says "the line alone does not show who wrote it". A helper whose own Pause or
+  Archive the person released is told so in its own conversation at the start of its next run, once (H13).
+  The note is kept in `helper-released/<session>/<helper>.json`. Each helper is tried by itself, and a note
+  that cannot be written is recorded. It goes to the helper the side file names as the one that moved.
+  Best effort: two runs of one helper at the very same moment can both be told, or a later note can be
+  removed with an earlier one. A helper that is never run again is never told. A release made while Claude
+  Code is closed is told at the helper's next run. The release row says "which a helper agent had archived"
+  or "the Pause a helper agent had chosen" when the hold was a helper's. Rows written before keep their
+  words and are still read.
 - **State changes: one writer at a time, and never from an old reading.** A writer reads the state file,
   decides, and hands the helper the new content together with a fingerprint of what it read. The helper takes
   a lock that the operating system holds for that one process and replaces the file only if it still has
@@ -409,9 +453,13 @@ written into the main conversation, and if not, whether a copy of the session is
   the saved state's last release. A quoted release line, or a release file that is `{}` or half filled,
   settles nothing (F4, offline tests).
 - **"Saved" for the Archive copy means: checked now, for the Archive in force.**
-  - Each Archive is owed a copy that holds that Archive's own call and its receipt. "Receipt" means the
-    answer row to that very call, beginning "Archived."; a row that only mentions the call's id does not
-    count (U7).
+  - Each Archive is owed a copy that holds that Archive's own call and its receipt. "Receipt" means a
+    tool_result for that call, in a user row, not marked as an error, whose text begins "Archived." for an
+    Archive or "Paused." for a Pause. Only text blocks count toward that text. Where a call has more than
+    one answer, any answer that is a receipt counts. The "changed nothing" answer is the plugin's own: a
+    user row whose text ends with the mark. Anything else leaves the move unclear, and the session refuses as
+    needing attention until the release. A row that only mentions the call's id does not count (U7). The
+    same rule is in all three readers.
   - A copy is compared with the original by content (a SHA-256 over every file), the helpers' folder
     included. A change that keeps the file's size, or a change in a helper's file alone, is seen and copied
     again, also by a later run (A11, A12, A13).
@@ -454,7 +502,14 @@ written into the main conversation, and if not, whether a copy of the session is
     over a file that is there. What is known of each page is kept in `pages/<session>.json`, under the copy
     folder's own name (the same however the config folder is written: mixed slashes on Windows, a link to it;
     an entry written before under the full path is still found and moved to the name; U40): its state and
-    its own SHA-256; an entry of the wrong shape is read as "could not be made"; the record's folder is for the owner only, each change to it is made under its own lock,
+    its own SHA-256 and print; an entry of the wrong shape is read as "could not be made";
+    the record has one limit, 1 MiB, for reading and for writing, in both parts: a record over it, or one
+    that is not a record, is told apart from a missing one before anything is changed, is never written
+    over, and is said as the reason; a change that would take it past the limit is not written, and said
+    (v1.23, U46, offline tests). Both parts take as damaged a record whose version is not the number 1
+    (`true` included), one with NaN, one with the character U+FFFD, and one over 1 MiB in bytes. Where a
+    page is found changed and the record cannot take that finding, `/fm-status` says the page is not the
+    one Five Moves made and adds "This finding could NOT be recorded (...)". The record's folder is for the owner only, each change to it is made under its own lock,
     read again inside it, so two windows keep each other's entries, put in place with the same retrying
     replace as the copies (Windows), and its part file is removed when a write fails. A page found with no
     entry (a lost record) is the plugin's own again only when it carries the plugin's mark, this copy's
@@ -462,10 +517,12 @@ written into the main conversation, and if not, whether a copy of the session is
     it is, said to be changed (U41). A page that is missing is made again at `/fm-status`; one whose bytes are not the ones
     the plugin wrote is left as it is; each new checked copy gets its own page, and none is deleted. A copy
     over 64 MiB gets no page; where the system lets a program cap its memory (not Windows) the page maker
-    gets 2 GiB; the main part gives the operation 30 seconds, and a page still "being made" after two
-    minutes is said as not made in its time. Its state is a sentence of its own in `/fm-status` ("Reading
-    page: ..."); it never changes the copy's kind or the hold (offline tests, A20, A21, U38, and the page's
-    own 25 tests in `kit/reading/`).
+  gets 2 GiB; the main part gives the operation 30 seconds, and a page still "being made" after two
+  minutes is said as not made in its time. A page cut off while "being made" (the computer stopped) is
+  made again at a later start once two minutes have passed (S3); before, it stayed "being made" until
+  `/fm-status` in that session. Its state is a sentence of its own in `/fm-status` ("Reading
+  page: ..."); it never changes the copy's kind or the hold (offline tests, A20, A21, U38, and the reading
+  suite in `kit/reading/`: 25 page tests and 12 library tests, 37 in all).
   - **A copy of a session that a helper agent archived.** Claude Code does not give a copied session the
     helpers' files, so the copy can never hold that Archive's own call and receipt. The plugin tells an
     Archive the session made from one it only carries: for a carried one it looks for a checked copy that
@@ -629,9 +686,9 @@ failed stays, marked withdrawn, covering nothing), `copies/` (what is known abou
 copy), `archives/<session>/` (the copies, each with its reading page), `pages/` (what is known about
 each copy's reading page), `reports/` (the blocks `/fm-report` saved), `damaged/` (state files that were replaced because they were
 damaged, put aside as they were when that could be done), `copy-scan.json` (where the last look at other sessions' copies stopped),
-`find-scan.json` (where the last search for a copy that holds a helper's Archive stopped, per session), `saved-conversations.html` (the list of saved conversations),
+`find-scan.json` (where the last search for a copy that holds a helper's Archive stopped, per session), `saved-conversations.html` (one page: the list of saved conversations and their reading views, made at `/fm-open`), `helper-released/<session>/<helper>.json` (a note for a helper whose move a release ended, until that helper's next run),
 `seen-version.json` (the plugin version whose first-start line was last shown; if it cannot be written, the line
-may show again at a later start),
+may show again at a later start), `python-found.json` (which Python the plugin found and saved, when it found one itself), `released/` (one file per session whose release was saved, so another window can see that the release finished),
 `helper-holds/`, `locks/` (empty lock files; they can be deleted at any time while no Claude Code is
 running).
 
@@ -678,10 +735,22 @@ many of its events arrive together before it has one.
   helper alone, and the same check held under Claude Code itself in every run of step 2 after the first). macOS
   and anything else: no process is named and the token alone decides (limit, U5).
 - **Both gates read the state file by the same rules.** The same odd formats (an old format number, a
-  missing one, a sequence number that is not a number) are refused by each: offline tests for the main gate,
-  U1 for the second. A byte-order mark at the very start of the file (an editor on Windows may add one)
+  missing one, a sequence number that is not a whole number from 0 to 9007199254740991, JavaScript's
+  largest safe integer, since v1.23 with one list of cases both read, `five-moves/hooks/examples/seq-cases.ts`) are refused by each: offline tests for the main gate,
+  U1 for the second. That folder, `examples/`, also holds the shared receipts (`receipts.ts`) and words
+  (`words.ts`) both parts are tested on (U47). A byte-order mark at the very start of the file (an editor on Windows may add one)
   is skipped by neither: such a file is damaged to both gates, whatever state it names (U1, T18, offline
-  tests), and one typed release replaces it (T18).
+  tests), and one typed release replaces it (T18). A link in place of the state file, or of the copy-status
+  file, is followed by both parts: Claude Code's own file read follows it (A24), and the helper's readers
+  of the copy status and of the Archive in force follow it too. What it leads to must be a plain file.
+  Links inside an Archive copy are still not followed. The two gates say a saved FAULT's reason in
+  brackets the same way, and they say the same sentence for an unusable session id. One note still
+  differs, on purpose: only the main part knows which tool settings leave a move out (the second gate
+  says that one was left out, not which). Both parts name the other session that released a hold,
+  wherever they refuse with the ordinary held refusal: at a prompt, a tool call, a tool batch and a
+  skill's shell command (U1); where the plugin's Python is not set up, both give the setup step instead. A held
+  state with no hold record names no author in either part: the line under the prompt says "who held it
+  is not on file", and `/fm-status` says "its saved state does not say who made the hold, or when."
 
 ## Where a line break stays one (Claude Code 2.1.336)
 
@@ -716,15 +785,15 @@ agent's note that looks like a command is left where it is (offline tests).
 Some texts are read back from a conversation by later versions, or are part of what the agent is given.
 Exactly these are frozen:
 
-- the offer of the five moves, word for word, and the plugin's note after it;
-- the two tool descriptions (Pause, Archive), word for word;
+- the offer of the five moves, word for word. The plugin's note after it changed in this version (it now says "while this plugin is loaded"); the offer itself did not;
+- the two tool descriptions (Pause, Archive), as they stand in this version (they name what Archive copies, the person's reopening, `EndConversation`, and "resumed or copied");
 - of a move's receipt, its first word only ("Paused." or "Archived."): the rest of the receipt can change
   between versions, and has;
 - of the hold line, the mark that is read back: `[five-moves hold <move> <id>]`;
 - the release line, whole: a release row counts only when its text is exactly "Five Moves: the person
   <what was ended>, at <time>. The session is ACTIVE again. <closing sentence>" followed by
-  `[five-moves release <id>]`, with one of the five fixed endings for what was ended and one of the two
-  closing sentences (v1.21's, and the one before it). Every word of those is read back.
+  `[five-moves release <id>]`, with one of the fixed endings for what was ended and one of the two
+  closing sentences (v1.21's, and the one before it). The endings now also include "reopened this session, which a helper agent had archived" and "ended the Pause a helper agent had chosen". Rows written before keep their words and are still read. Every word of those is read back.
 
 One change in v1.22: the receipt of an Archive now says "Archive copy" where v1.21 said "Copy of the
 conversation". That stays. Nothing reads that part back; the receipt's first word is unchanged.

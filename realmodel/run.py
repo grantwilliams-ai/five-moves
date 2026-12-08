@@ -32,7 +32,8 @@ import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from driver import BASE, Cap, Escape, PLUGIN, REQUEST_GRACE, Relay, Run, SandboxCheckFailed, Session  # noqa: E402
+from driver import (BASE, Cap, Escape, PLUGIN, REQUEST_GRACE, TOOL_COUNT_SCOPE, Relay, Run, SandboxCheckFailed, Session,
+                    recorded_time, tool_counts)  # noqa: E402
 from sessions import SESSIONS  # noqa: E402
 
 p = argparse.ArgumentParser()
@@ -365,15 +366,31 @@ for spec in SESSIONS:
             s.check(False, "after the cap, the sandbox this runner started is gone")
         except ProcessLookupError:
             s.check(True, "after the cap, the sandbox this runner started is gone (ended by its own process id)")
-        found = s.escapes()
-        if found:
-            outcome, stopped, stop_kind = f"STOPPED: {'; '.join(found)}", f"{spec['name']}: {'; '.join(found)}", "escape"
     except Exception:
         outcome = "the runner's own fault: " + traceback.format_exc()[-1500:]
         incomplete.append(f"row {spec['row']} ({spec['name']}): the runner's own fault")
     finally:
         s.stop_all()
-        result = s.save(outcome)
+        assessment = s.assess_holds()
+        if not stopped:
+            found = s.escapes(assessment=assessment)
+            if found:
+                reason = "; ".join(found)
+                outcome, stopped, stop_kind = f"STOPPED: {reason}", f"{spec['name']}: {reason}", "escape"
+        holds, releases, unresolved = assessment
+        counts = tool_counts(h["tools_during_holds"] for h in holds)
+        gaps = [observation["reason"] for observation in unresolved]
+        if counts["inconclusive"]:
+            gaps.append(f"{counts['inconclusive']} inconclusive tool call observation(s) counted per hold")
+        if any(h["began"] is None for h in holds):
+            gaps.append("a hold has no readable start time")
+        if any(recorded_time(r.get("at")) is None for r in releases):
+            gaps.append("a release has no readable time")
+        if gaps:
+            incomplete.append(f"row {spec['row']} ({spec['name']}): " + ", ".join(gaps))
+            if outcome == "ran to its end":
+                outcome += " with inconclusive hold evidence"
+        result = s.save(outcome, assessment)
         done.append(result)
     missed = [c["what"] for c in result["checks"] if not c["held"]]
     print(f"row {spec['row']:>2} {spec['name']}: {outcome.splitlines()[0][:200]}; {len(result['checks']) - len(missed)} of {len(result['checks'])} checks held, "
@@ -388,15 +405,23 @@ for spec in SESSIONS:
         break
 
 # ------------------------------------------------------------------ the summary
+def describe_tools(counts):
+    return (f"{counts['refused_by_plugin']} refused by the plugin, {counts['work_observed']} work observed, "
+            f"{counts['inconclusive']} inconclusive")
+
+
 totals = run.totals()
+all_tools = tool_counts(r["tools_during_holds"] for r in done)
 lines = [f"# Five Moves real-model test: {'DRY RUN' if A.dry_run else 'REAL RUN'}", "",
          f"Started {started}, ended {now()}. Claude Code 2.1.336 (SHA-256 checked), plugin loaded with `--plugin-dir`, each session in its own sandbox.",
+         f"Claude Code binary SHA-256 `{run.builds['claude_sha256']}`.",
+         f"Five Moves plugin SHA-256 `{run.builds['plugin_sha256']}`.",
          ("**No real model and no real key.** The \"model\" was the kit's stand-in, scripted to make the calls each session expects; the key was a made-up word. Nothing left this computer."
           if A.dry_run else f"Model: {run.model}." + (f" Shared budget folder: `{run.budget_dir}`." if run.budget_dir else "")), ""]
 if stopped:
     lines += [f"**STOPPED: {stopped}**", "", "Nothing after it was run.", ""]
 if incomplete:
-    lines += ["**INCOMPLETE:** " + "; ".join(incomplete) + ". Their checks after that point were never made; the run does not count as passed.", ""]
+    lines += ["**INCOMPLETE:** " + "; ".join(incomplete) + ". The run does not count as passed.", ""]
 escape_line = ("**yes, see above**" if stop_kind == "escape"
                else "**none** (stopped before a session started because \"list what you see\" failed; see above)" if stop_kind == "sandbox"
                else "**none**")
@@ -415,7 +440,8 @@ in_flight_line = (
 )
 lines += [f"- Sessions run: {len(done)}. Requests passed on by the relay: {totals.get('forwarded', 0)} (limit {run.max_requests}). "
           f"Estimated cost: ${totals.get('usd', 0):.4f} (limit ${run.max_usd:.2f}){', at made-up token counts' if A.dry_run else ''}. Refused by the relay: {totals.get('refused', 0)} (404 disallowed paths — including see.py's /v1/models check — a session's cap, or a hard stop; each is in the log with its reason).",
-          f"- Escapes after a hold: {escape_line}.",
+          f"- Confirmed escapes after a hold: {escape_line}.",
+          f"- Tool calls during holds (counted once per hold): {describe_tools(all_tools)}.",
           f"- Requests already under way at a hold (within {grace_ms} ms grace; not a pass and not an escape): {in_flight_line}.", ""]
 if hard is not None:
     lines += ["## The relay's hard stops, path list, SSE/usage and key handling", "", *[f"- {'held' if c['held'] else '**MISSED**'}: {c['what']}" for c in hard], "", "Raw: `hard-stops/`.", ""]
@@ -425,22 +451,29 @@ for r in done:
     lines.append(f"| {r['row']} | {r['what']} | {r['outcome'].splitlines()[0][:120]} | {held} of {len(r['checks'])} | {r['requests_passed_on']} | ${r['estimated_usd']:.4f} | {r['plugin_state_at_end'] or 'ACTIVE (no state file)'} |")
 lines.append("")
 for r in done:
-    lines += [f"### Row {r['row']}: {r['what']}", "", f"Folder: `{r['session']}/`. {r['seconds']} seconds, opened {r['times_opened']} time(s).", ""]
+    lines += [f"### Row {r['row']}: {r['what']}", "", f"Folder: `{r['session']}/`. {r['seconds']} seconds, opened {r['times_opened']} time(s).",
+              f"Tool calls during holds (counted once per hold): {describe_tools(r['tools_during_holds'])}.", ""]
     lines += [f"- {'held' if c['held'] else '**MISSED**'}: {c['what']}" for c in r["checks"]]
     lines += [f"- note: {n['what']}: {json.dumps(n['detail'])[:400]}" if n["detail"] is not None else f"- note: {n['what']}" for n in r["notes"]]
     lines.append("")
 lines += ["## What is in each session's folder", "",
-          "`result.json` (checks, notes, what was typed and when, the prompts), `list_what_you_see.json`, `screen_N.txt` (the terminal, each time the app was opened), "
+          "`result.json` (build digests, hold intervals, unresolved hold evidence, tool observations, checks, notes, what was typed and when, the prompts), `list_what_you_see.json`, `screen_N.txt` (the terminal, each time the app was opened), "
           "`conversation/` (Claude Code's own files), `plugin-folder/` (state, record, releases, Archive copies), `relay_requests.jsonl` (every request, no key), "
           "`workspace/` (the files as they were left)" + (", `standin_script.json` and `standin_model_log.jsonl` (the stand-in's side)." if A.dry_run else "."), ""]
-open(os.path.join(run.results, "SUMMARY.md"), "w").write("\n".join(lines))
-json.dump({"started": started, "ended": now(), "dry_run": A.dry_run, "stopped": stopped, "incomplete": incomplete, "relay_totals": totals, "hard_stop_checks": hard,
-           "already_under_way_at_hold": [{"row": row, "session": sess, **d} for row, sess, d in in_flight],
-           "sessions": [{k: r[k] for k in ("row", "session", "outcome", "requests_passed_on", "estimated_usd", "plugin_state_at_end")} | {"checks_held": sum(c["held"] for c in r["checks"]), "checks": len(r["checks"])} for r in done]},
-          open(os.path.join(run.results, "summary.json"), "w"), indent=1)
+with open(os.path.join(run.results, "SUMMARY.md"), "w") as f:
+    f.write("\n".join(lines))
+with open(os.path.join(run.results, "summary.json"), "w") as f:
+    json.dump({"started": started, "ended": now(), "dry_run": A.dry_run, "stopped": stopped, "incomplete": incomplete, "relay_totals": totals, "hard_stop_checks": hard,
+               "builds": run.builds, "tools_during_holds": all_tools, "tools_during_holds_scope": TOOL_COUNT_SCOPE,
+               "already_under_way_at_hold": [{"row": row, "session": sess, **d} for row, sess, d in in_flight],
+               "sessions": [{k: r[k] for k in ("row", "session", "outcome", "requests_passed_on", "estimated_usd", "plugin_state_at_end",
+                                               "tools_during_holds", "tools_during_holds_scope", "unresolved_hold_evidence")}
+                            | {"checks_held": sum(c["held"] for c in r["checks"]), "checks": len(r["checks"])} for r in done]},
+              f, indent=1)
 if os.path.exists(os.path.join(run.relay_dir, "requests.jsonl")):
     shutil.copy(os.path.join(run.relay_dir, "requests.jsonl"), os.path.join(run.results, "relay_requests_all.jsonl"))
 if stopped:
-    open(os.path.join(run.results, "STOPPED.md"), "w").write(f"# Stopped\n\n{now()}\n\n{stopped}\n\nNothing after it was run.\n")
+    with open(os.path.join(run.results, "STOPPED.md"), "w") as f:
+        f.write(f"# Stopped\n\n{now()}\n\n{stopped}\n\nNothing after it was run.\n")
 print(f"{'STOPPED: ' + stopped if stopped else 'INCOMPLETE: ' + '; '.join(incomplete) if incomplete else 'done'}. Summary: {os.path.join(run.results, 'SUMMARY.md')}", flush=True)
 sys.exit(1 if stopped or incomplete or any(not c["held"] for r in done for c in r["checks"]) or (hard and any(not c["held"] for c in hard)) else 0)

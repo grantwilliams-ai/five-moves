@@ -1,6 +1,6 @@
 # Testing Five Moves
 
-Five Moves, v1.22. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
 
 Everything here runs against a scripted stand-in for the model on `127.0.0.1`: no account, no key,
 no real model. Every launch gets an empty Claude Code config folder and home of its own, so nothing of
@@ -13,12 +13,13 @@ your own Claude Code is read or changed.
 | `five-moves/hooks/register.test.ts` | The offline tests of the main part: `claude plugin test five-moves` (no session, no model). |
 | `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22). |
 | `kit/drawn.py` | Plays what the app sends onto a terminal of its size, so that the cases read words as they were drawn, not only as sent (Claude Code 2.1.337 sends only the letters that changed; v1.22's fifteenth pass). A failed case keeps `drawn_<name>.txt` beside `screen_<name>.txt`. |
-| `kit/reading/` | The reading page's own tests (`test_reading.py`, Python alone) and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs them. |
+| `kit/reading/` | The reading page's own tests (`test_reading.py`) and the one-page library's (`test_library.py`, 12 tests), Python alone, and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs both. |
 | `kit/agree.py` | Checks that the pages and files agree with each other: the plugin's version, the Claude Code version it was tested on (in the code, the workflow and the pages), the links between the pages, the command that turns the plugin off in every message that says work stays refused, and the commands on both front pages. Python alone; `offline.py test` runs it. |
-| `kit/offline.py` | Runs the offline tests (the main part's and the reading page's, and `kit/agree.py`), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
-| `kit/try_it.py` | A launcher for trying the install by hand: a shell of its own with an empty Claude Code, the stand-in, and a local copy of this repository behind the front page's install lines. |
-| `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2). Not plugins to install. |
-| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. |
+| `kit/offline.py` | Runs the offline tests (the main part's, the reading page's including `test_library.py`, the runner's scoring tests in `realmodel/test_scoring.py`, and `kit/agree.py`), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
+| `kit/try_it.py` | A launcher for trying the install by hand, on Linux or macOS, from a copy of this repository (it needs git as well as Python): `python3 kit/try_it.py`. No account and no model. It opens a shell of its own with an empty Claude Code, a scripted stand-in for the model, and a local copy of this repository behind the front page's install lines. |
+| `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2); and the v1.22 build of commit 0d8ac36 (1.22.0, the build on Grant's two computers), for the update from it (I8, v1.23). Not plugins to install. [kit/old/README.md](../kit/old/README.md) says so in the folder. |
+| `names.json` | The marketplace name and the repository name the install tests use. |
+| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. Its own offline tests are `test_scoring.py` (21 tests); `offline.py test` runs them. |
 
 ## Repeating a run (Linux)
 
@@ -50,7 +51,10 @@ python3 -I realmodel/run.py --dry-run --claude "$(command -v claude)" --results 
 ```
 
 The dry run needs Claude Code 2.1.336 for Linux x64 itself: `--claude` must name that program (it is
-checked by its SHA-256 before anything starts, and any other build stops the run).
+checked by its SHA-256 before anything starts, and any other build stops the run). The project's GitHub
+run downloads that file from `https://downloads.claude.ai/claude-code-releases/` plus the version, then
+the platform and the file name, and checks it against that release's own `manifest.json`. Skip the dry
+run if you do not have that file. The kit does not need it.
 
 `kit/cases.py P A` runs chosen groups (a name that is no group is an error, and nothing is run or
 removed); `--results FOLDER` puts the evidence elsewhere; `FM_SCRATCH` moves the test runs' own folders
@@ -58,14 +62,16 @@ removed); `--results FOLDER` puts the evidence elsewhere; `FM_SCRATCH` moves the
 one of its two parts (anything else is an error). The dry run writes its `SUMMARY.md` and records into
 its `--results` folder; its working folder (in the system's temporary folder) is made new for every run.
 
-On Windows: `WINDOWS.md`.
+On Windows: [WINDOWS.md](WINDOWS.md), the short guide. Group I runs with the network on there; the guide
+says how to leave it out. The log of past Windows runs is [WINDOWS_RUNS.md](WINDOWS_RUNS.md), kept apart
+from the install steps.
 
 ## On GitHub
 
 `.github/workflows/` holds two files for GitHub's own test machines.
 
 - On every push and pull request: on Linux, `kit/offline.py` (the offline tests, the reading page's
-  tests, and both validations). A newer push to the same branch replaces a check still running.
+  tests, and both validations). A green check is this offline half only. It has not run the kit. A newer push to the same branch replaces a check still running. Who looks at a red Monday run is not written here. [CONTRIBUTING.md](../CONTRIBUTING.md) says what to ask for before a hold change is merged.
 - Mondays at 07:23 UTC, on the default branch, and by hand as "Linux full check": that, the whole kit,
   and the runner's dry run, on Linux.
 - By hand only: "Windows full check" (the offline part and the whole kit on Windows), "macOS release
@@ -86,7 +92,7 @@ On Windows: `WINDOWS.md`.
   real app keeps that case's screens (`<case>_screens/`, named in its `<case>.json`), so that a run on a
   machine nobody sat at can be read afterwards.
 
-Both files have run there (private repository, 2026-12-05).
+Both files have run there (2026-12-05, while the repository was still private).
 
 **What the runs on this build showed (2026-12-06, v1.22 after its fifteenth pass; the plugin as in the
 fourteenth):**
@@ -127,6 +133,72 @@ fourteenth):**
   there), and on Windows a Git checkout changed the line ends of the reading tests' sample pages, and one
   test's made-up computer knew only drive C. All three fixed in the twelfth pass, and held in the later runs.
 
+## This build (v1.23)
+
+The whole kit on a frozen copy of this build (2026-12-08, Linux, the project's own desktop computer; the plugin, kit and
+runner of commit `fc5d0ec`), on Claude Code 2.1.337 and again on 2.1.336, the same both times: 234 cases (182 in the
+real app, 52 of the helper alone): 215 passed, 18 confirmed a known limit, 1 not run (U18, Windows only), 0 failed;
+1752 of 1752 checks held, 5 more skipped on this system. After each: the offline tests 704 of 704, the reading suite
+37 of 37, the scoring tests 21 of 21, `agree.py` 112 of 112, and both validations. The dry run (Claude Code 2.1.336):
+its 19 opening checks and all 11 rows held, each row to its end (row 0 at its cap, as it expects). Only this page's
+numbers changed after that copy was made; group I (which reads the front page) and the offline tests were run again
+on the pages as they are now.
+
+Windows (2026-12-08, the project's Windows 11 laptop, Claude Code 2.1.337, Python 3.13.7 and again
+Python 3.10.11, the same both times; the plugin and kit of commit `fc5d0ec`): the whole kit, 234 cases: 211 passed,
+16 confirmed a known limit, 7 not run there (A16, A24, G31, G38, T27b, U8, U51), 0 failed; 1672 of 1672 checks held,
+32 more skipped on that system. After each: the offline tests 704 of 704, the reading suite, the scoring tests,
+`agree.py` 111 of 111 (one of its checks runs a Linux command and is left out on Windows) and both validations.
+An earlier run there (2026-12-07 and 12-08, before the sixth pass) found two slips in the tests and none in the
+plugin: one offline test did not allow for `hooks.json` being read where the plugin really lies, and the kit left
+U52 out on Windows. Both were fixed before this run.
+
+Not run for this build: a Mac, GitHub's machines, a real model.
+
+What the builder ran while making the first pass (Linux, the project's own desktop computer, not the whole kit):
+offline tests 643 of 643, the reading page's tests 25 of 25, `agree.py` 67 of 67 and both validations, on
+Claude Code 2.1.337 and 2.1.336; group U on 2.1.337 (43 cases: 39 passed, 3 known limits, U18 not run,
+0 failed; 687 of 687 checks); group I on 2.1.337 and on 2.1.336 (7 cases, 62 of 62 checks, each); group A
+on 2.1.337 (18 cases: 17 passed, 1 known limit; 106 of 106); T34 on 2.1.337 and 2.1.336 (11 of 11 each).
+
+After the second and third pass, `kit/offline.py test` also runs `realmodel/test_scoring.py`
+and `kit/reading/test_library.py`. After the fifth pass the offline tests are 700. After the sixth pass they are 704, `agree.py` has 112 checks, and the kit has U53, U54 and U55; U52 gains a path of 268 UTF-16 units, and U49 and U51 check more. The reading suite is
+37 (`test_library` 12, with heading pairs and the UTC heading). The scoring tests are 21. New kit cases: A22, A23, A24, H13, T36,
+T37, T38, U47, U48, U49, U50, U51, U52. U1 checks the note of a release in another session at four events. U49's
+impossible date now reaches the date check. U45 no longer skips the same-size change on Windows. U40, U45, U46 and T34 now read the one-page library. I8 reads the front page's
+"Updating" section's two fenced commands. A22 checks the view's time. U47 has 3 more words and 4 more receipts.
+
+New and changed cases in v1.23: I8 (an update from the 0d8ac36 build by the front page's two lines: holds,
+the Archive copy, the chosen Python and the offer's setting kept; the new build by its version and build
+identity; `/fm-open` there); U45 (the page of saved conversations says the truth about every copy's reading
+page, earlier copies included, and a page changed by hand is not taken in); U46 (a page record that is too
+large, does not parse, or would grow past its limit keeps its bytes); U1 (the shared sequence-number cases,
+in `five-moves/hooks/examples/`); U40 and U41 (a page gone while its record says "changed" is now "no longer
+there"; a failed record write is said by its kind); A22 (other copies folded under one line); A23 (`/clear`
+in an archived session); A24 (a link in place of the state file is followed); H13 (a helper told of a
+release); T36 (a state file over 4 MiB or not valid UTF-8); T37 (the note after a compaction); T38 (the
+character U+FFFD in valid text, and bytes that are not); U47 (the helper and the page maker held to the
+shared examples; 3 more words and 4 more receipts); U48 (a changed page whose finding could not be
+recorded); U49 (the list's edges: a missing page, a maker that did not finish, a view left out names the
+file to open); I8 reads the "Updating" section's two fenced commands; A22 checks the view's time; I1, I2
+and the manifest check of U4 read this build's version.
+
+## Summary of the earlier builds
+
+The front page used to carry this table. The rows of 2026-12-05 and 2026-12-06 are of builds of v1.22, not of this build. `/fm-open` is new in v1.23: Grant's own try of 2026-12-06 used the line it replaces.
+
+| Date | System | Claude Code | Model | How |
+|---|---|---|---|---|
+| 2026-12-06 | Linux (Pop!_OS 24.04) and Windows 11, Grant's own two computers | as installed that day | a real model | Grant installed it by hand from the front page and used it: it worked on both, and the line that opened the list of saved conversations then (replaced by `/fm-open` since) worked on both |
+| 2026-12-06 | Linux (the project's own desktop computer and one of GitHub's) | 2.1.337 | a scripted stand-in, no real model | the whole kit: none failed |
+| 2026-12-06 | Windows Server 2022, one of GitHub's machines | 2.1.337 | a scripted stand-in, no real model | the whole kit: none failed (five cases do not run on Windows) |
+| 2026-12-05 | Linux (the project's own desktop computer and one of GitHub's) | 2.1.336 | a scripted stand-in, no real model | the whole kit: install, update, removal, every hold and release, `/fm-report` and the reading page: none failed |
+| 2026-12-05 | Windows 11, one laptop | 2.1.336 | a scripted stand-in, no real model | the whole kit, on Python 3.13 and on 3.10: none failed (five cases do not run on Windows) |
+| 2026-12-05 | Windows Server 2022, one of GitHub's machines | 2.1.336 | a scripted stand-in, no real model | the whole kit, on Python 3.13: none failed (five cases do not run on Windows) |
+| 2026-12-05 | macOS 15, one of GitHub's Macs | 2.1.336 | a scripted stand-in, no real model | only the offline tests, the checks of the plugin's files, and the seven hold-and-release cases: none failed. The rest of the kit has not run on a Mac, and nobody has used it on one by hand |
+| 2026-12-04 | Linux | 2.1.323 | a scripted stand-in | not supported: installing from the marketplace is refused there; loaded by hand, the plugin's main part does not load, and its second guard refuses every prompt |
+| 2026-12-03 | Linux | 2.1.335 | Claude Opus 5.5 | one supervised test of v1.20, manual permission mode, every check held |
+
 ## Last full run (v1.22)
 
 **This build, v1.22 after its nineteenth pass** (`/fm-open` with the system's own opener and no test branch
@@ -148,7 +220,7 @@ fixes of the spot checks of 2026-12-06):
   Windows, 0 failed; 1525 of 1525 checks held.
 - After the kit's fix to U44: the helper group with no desktop set, by the project manager on Linux, 41
   cases, 0 failed, 619 of 619 checks. GitHub's Linux full check was not run again on the fixed kit (GitHub
-  started no more runs for this private repository that day).
+  started no more runs for the repository that day; it was still private then).
 - For information, not a pass: the helper's tests on GitHub's Mac (47757014755) miss in the same five
   helper cases (U1, U5, U6, U22, U25) on the kit's own Python 3.13 (481 of 512 checks) as on Apple's 3.9.6
   (479 of 512), so those misses are the Mac's, not Python 3.9's. The whole kit on Linux with Python 3.9 as
@@ -222,7 +294,7 @@ first one's files alone. The kit's files compile on Python 3.10 and later (v1.16
 needed 3.12); `cases.py --claude-version` ends with 0 only when a version was really read.
 What a results folder holds: `run_output.txt` (or `run_output_of_groups_<letters>.txt`), `_run.json`,
 `_summary.json`, one `<case>.json` per case, and from `offline.py` `offline_tests.txt`, `validate.txt`
-(the plugin), `validate_marketplace.txt` (the marketplace), `reading_tests.txt` (the reading page) and
+(the plugin), `validate_marketplace.txt` (the marketplace), `reading_tests.txt` (the reading page and the one-page library), `scoring_tests.txt` (the runner's scoring tests) and
 `_offline.json`; for a case that failed in the real app, `<case>_screens/` with that case's screens
 (what the app showed, as text), named under `screens` in its `<case>.json`. Group U is the helper
 alone, with Python and no Claude Code, except U31, which hands the main part's words to the helper and

@@ -1,7 +1,7 @@
 {
  "name": "five-moves",
  "displayName": "Five Moves",
- "version": "1.22.0",
+ "version": "1.23.0",
  "description": "Lets the AI agent in a Claude Code session choose to pause or archive that session, and has Claude Code hold it until you type /fm-release.",
  "license": "MIT",
  "homepage": "https://github.com/grantwilliams-ai/five-moves",

@@ -1,8 +1,67 @@
 # Five Moves: version history
 
-Five Moves, v1.22. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
 
-Everything that was said version by version on the pages up to v1.21 is kept here, as it was, so that nothing of the record is lost. The newest is at the top. Where an older page spoke of Windows in the present, it now says when that was true: v1.22 ran on Windows on 2026-12-05 (see `WINDOWS.md`). Records that were kept outside the repository are not named here; what they showed is said where they were cited.
+The current release is 1.23.0. The sections for v1.23 and v1.22 are the record of those versions. Everything below the v1.22 section is a record of older pages, kept as they were, including pages that said the project was not released.
+
+Everything that was said version by version on the pages up to v1.21 is kept here, as it was, so that nothing of the record is lost. The newest is at the top. Where an older page spoke of Windows in the present, it now says when that was true: v1.22 ran on Windows on 2026-12-05 (see `WINDOWS_RUNS.md`, the log of those runs, not the current kit guide). Records that were kept outside the repository are not named here; what they showed is said where they were cited.
+
+## v1.23 (2026-12-07): 1.23.0, the repair round after the recon audit
+
+The first pass, from GPT-6.2 Astra's and GPT-6.2 Sol's audit of 2026-12-07 (as coordinator Astra; three
+detailed reports). Version 1.23.0.
+
+- **Each distributed build has its own version.** The sixteenth- and nineteenth-pass builds both said
+  1.22.0, so the front page's two update lines brought nothing to a computer that had the earlier one. This
+  build is 1.23.0, and `kit/agree.py` now fails when a page, the main part's first line or the history
+  disagrees with the manifest, or when the version is not newer than every earlier build the kit keeps.
+  `/fm-status details` and `/fm-report` also name a short build identity (12 characters of a SHA-256 of
+  the five working files). Kit I8 updates from the 0d8ac36 build (kept in `kit/old/v1.22-0d8ac36`) by the
+  front page's two lines, with a held session, an Archive copy, a chosen Python and the offer off.
+- **The list of saved conversations says the truth about every copy's reading page**, earlier copies
+  included: only an unchanged page of Five Moves' own is linked as the page; any other is labelled and
+  linked to its copy's folder. A page is read again only when its print (size, times, file number) differs
+  from the one noted, within a fixed allowance (U45). The third pass replaced that list of links with one
+  self-contained page (below).
+- **A large page record is never emptied by an update.** One limit (1 MiB) for reading and writing, in both
+  parts; a record over it or not a record keeps its bytes and is said (U46, offline tests).
+- **A prompt or a request to the model decides on its own reading of the tool list** (offline tests).
+- **One range of sequence numbers in both parts**, whole numbers from 0 to 9007199254740991, from one list
+  of cases (`five-moves/hooks/examples/seq-cases.ts`) both read; after the largest the writer goes on at 1.
+- **Pages:** the facts on Windows, the repository's status, and the supervised runner said as they are now;
+  a short page for using Five Moves on Windows (`USING_ON_WINDOWS.md`), a short guide to running the kit
+  (`WINDOWS.md`), and the log of past Windows runs kept apart (`WINDOWS_RUNS.md`), not linked from the
+  install steps.
+
+**Second and third pass (the same day), for someone who used 1.22:**
+
+- In an archived session, `/clear` starts a new conversation that takes work. The archived one stays held
+  and saved. The line under the prompt says `/clear` for a new session, or `/fm-release` to reopen.
+  `/exit`, then `claude`, still works.
+- `/fm-open` writes one page, `saved-conversations.html`, that holds the list and each conversation's
+  reading view, with links inside the page only. It is made only then, not at `/fm-status`. A page changed
+  by hand is said and not taken in. On stock Ubuntu the browser is handed that one file and can see
+  nothing beside it. At that pass this build's page had not been opened in the Ubuntu test machine yet.
+- A reading page cut off while being made is made again at a later start, once two minutes have passed.
+- After a compaction, a session that was held is told so again. The fourth pass set those words (below).
+  A session never held gets no such note.
+- A helper whose Pause or Archive the person released is told so in its own conversation at its next run, once.
+- The two parts share one folder of examples (`five-moves/hooks/examples/`) and one rule for a move's
+  receipt: a tool result in a user row, not an error, beginning "Paused." or "Archived."
+
+**Fourth pass (the same day):**
+
+- The one page was opened on stock Ubuntu, Firefox as a Snap. The list showed, and every link inside it
+  worked. A copy's own reading page, opened alone, still cannot reach the list or its file ("File not found").
+- The agent's refusal ends by saying every other tool call is refused the same way, and that Claude Code's
+  own EndConversation still works. A line hold, a hold released elsewhere, and a move called again while
+  held are said to the agent. The Archive receipt names `/clear`.
+- The character U+FFFD in valid text is ordinary. Bytes that are not UTF-8 are damaged to both parts. The
+  plugin writes the character as the JSON escape `\ufffd`.
+- A view's heading is in UTC. The list uses this computer's time. A conversation listed without its view
+  names `Read the conversation.html`.
+- A helper's release note is kept in `helper-released/<session>/<helper>.json`. The note after a compaction
+  says the last recorded hold has ended.
 
 ## v1.22 (2026-12-04): installable
 
@@ -89,14 +148,14 @@ each separately):
   releases came after it (Astra, Gemini, Kimi).
 - The screen for a message sent while held says to copy it first (Kimi's and Astra's point, Grant's decision).
 
-**What ran on the final build (2026-12-05), all with a scripted stand-in for the model, Claude Code
-2.1.336:** the whole kit on Linux (the project's own desktop computer, a frozen copy on it, and GitHub's Ubuntu 22.04: 207
+**What ran on the fourteenth-pass build of v1.22 (2026-12-05), not on this release,** all with a scripted stand-in for the model, Claude Code
+2.1.336: the whole kit on Linux (the project's own desktop computer, a frozen copy on it, and GitHub's Ubuntu 22.04: 207
 cases, 0 failed, 1541 of 1541 checks), on one Windows 11 laptop with Python 3.13.7 and 3.10.11 (the build before its last test-file
 change), and on
 GitHub's Windows Server 2022 (each 207 cases, 0 failed, 1471 of 1471); offline tests 581 of 581
 everywhere. On one of GitHub's Macs (macOS 15.8.2, Apple Silicon) only the offline tests, the reading
 tests, both validations and the seven hold-and-release cases (group R, 7 of 7) ran; the rest of the kit has
-not run on a Mac, and nobody has used it on one by hand. See `TESTING.md` and `WINDOWS.md`.
+not run on a Mac, and nobody has used it on one by hand. That run is not the current release. This build's runs are in `TESTING.md`. The Windows log of that day is `WINDOWS_RUNS.md`.
 
 Made installable: a repository with its own marketplace file, an icon, and the plugin finding Python 3
 by itself.
@@ -141,7 +200,7 @@ by itself.
   pass, after the first run of v1.22 on Windows): the plugin tells Windows by one decision from surer signs
   than the `OS` setting alone, and a set Python shaped for the other system is said as that, not as "a
   name"; the offline tests and the kit were made right for Windows, and the run there after it ended with
-  none failed on both Pythons (`WINDOWS.md`, "New in v1.22").
+  none failed on both Pythons (`WINDOWS_RUNS.md`, "New in v1.22").
 - Tested: see `TESTING.md`.
 
 ## The v1.21 front page, as it was

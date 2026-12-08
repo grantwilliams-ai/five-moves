@@ -1,0 +1,351 @@
+"""Offline controls for the supervised runner, using only made-up files."""
+import datetime
+import io
+import json
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import driver
+
+
+EPOCH = 1764547200
+REFUSAL = "Five Moves: paused; this session takes no more work.\nType /fm-release."
+
+
+def at(seconds):
+    return datetime.datetime.fromtimestamp(EPOCH + seconds, datetime.timezone.utc).isoformat()
+
+
+def hold(tid, seconds, move="pause"):
+    return {"toolUseId": tid, "at": at(seconds), "move": move}
+
+
+def named(name, data):
+    return {"type": "system", "pluginRow": {"plugin": "five-moves", "name": f"five-moves.{name}", "data": data}}
+
+
+def call(tid, seconds, name="Bash", message=None):
+    row = {"type": "assistant", "message": {"id": message or tid, "role": "assistant", "content": [
+        {"type": "tool_use", "id": tid, "name": name, "input": {}}
+    ]}}
+    if seconds is not None:
+        row["timestamp"] = at(seconds)
+    return row
+
+
+def result(tid, content, error=False):
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tid, "content": content, "is_error": error}
+    ]}}
+
+
+class ScoringTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        s = self.s = driver.Session.__new__(driver.Session)
+        s.dir = str(self.root)
+        s.out = str(self.root / "result")
+        Path(s.out).mkdir()
+        s.cfg = str(self.root / "cfg")
+        s.data = str(self.root / "cfg" / "five-moves")
+        s.ws = str(self.root / "ws")
+        s.sid = "test-session"
+        s.name = "synthetic"
+        s.spec = {"row": 1, "what": "synthetic rows"}
+        s.run = SimpleNamespace(builds={"plugin_sha256": "a" * 64, "claude_sha256": "b" * 64})
+        s.relay_log = []
+        s.relay = SimpleNamespace(records=lambda: s.relay_log)
+        s.relay_from = 0
+        s.started, s.opened, s.standin = EPOCH, 0, None
+        s.typed, s.checks, s.notes = [], [], []
+        s._prehold_noted, s._in_flight_noted = set(), set()
+        self.record_n = 0
+
+    def put(self, name, obj):
+        path = self.root / "cfg" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(obj), encoding="utf-8")
+
+    def transcript(self, *rows, file="project/test-session.jsonl"):
+        path = self.root / "cfg" / "projects" / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def record(self, kind, **data):
+        self.record_n += 1
+        self.put(f"five-moves/record/{self.record_n:03}_{kind}.json", {
+            "kind": kind, "session": self.s.sid, **data,
+        })
+
+    def release(self, identifier, seconds, **data):
+        self.s.typed.append({"typed": "/fm-release", "at": EPOCH + seconds - 0.5})
+        self.record("release", id=identifier, at=at(seconds), origin="composer", **data)
+
+    def windows(self):
+        return [(rec["toolUseId"], began and began - EPOCH, ended and ended - EPOCH)
+                for began, ended, rec in self.s.holds()]
+
+    def saved(self):
+        self.s.save("ran to its end")
+        return json.loads((Path(self.s.out) / "result.json").read_text(encoding="utf-8"))
+
+    def run_scoring(self, stop_all=lambda: None):
+        s = self.s
+        s.spec.update(name=s.name, steps=lambda _: None)
+        s.run.results, s.run.relay_dir = s.out, s.out
+        s.run.totals = lambda: {}
+        s.run.max_requests, s.run.max_usd = 10, 1.0
+        s.see = lambda: []
+        s.open = lambda: None
+        s.stop_all = stop_all
+        runner = Path(driver.__file__).with_name("run.py")
+        argv = [str(runner), "--dry-run", "--only", "1", "--claude", "unused", "--results", s.out]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", io.StringIO()):
+            with patch.multiple(driver, Run=lambda *a, **kw: s.run, Session=lambda *a: s):
+                with patch.dict(sys.modules, {"sessions": SimpleNamespace(SESSIONS=[s.spec])}):
+                    with self.assertRaises(SystemExit) as exit_status:
+                        runpy.run_path(str(runner), run_name="__main__")
+        output = Path(s.out)
+        summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        page = (output / "SUMMARY.md").read_text(encoding="utf-8")
+        return exit_status.exception.code, summary, page
+
+    def assert_counts(self, refused=0, work=0, inconclusive=0):
+        self.assertEqual(self.saved().get("tools_during_holds"), {
+            "refused_by_plugin": refused, "work_observed": work, "inconclusive": inconclusive,
+        })
+
+    def test_named_row_only(self):
+        self.transcript(named("hold", hold("pause", 1)), call("write", 2, "Write"), result("write", "Written"))
+        self.assertEqual(self.windows(), [("pause", 1, None)])
+        self.assert_counts(work=1)
+
+    def test_helper_file_only(self):
+        self.put("five-moves/helper-holds/helper.json", hold("pause", 1))
+        self.transcript(call("read", 2, "Read"), result("read", REFUSAL, error=True),
+                        file="project/test-session/subagents/agent-helper.jsonl")
+        self.assertEqual(self.windows(), [("pause", 1, None)])
+        self.assert_counts(refused=1)
+
+    def test_release_snapshot_without_move_record(self):
+        self.release("release1", 3, hold=hold("archive", 1, "archive"), covers=["archive"])
+        self.transcript(call("read", 2, "Read"), call("write", 4, "Write"), result("write", "Written"))
+        self.assertEqual(self.windows(), [("archive", 1, 3)])
+        self.assert_counts(inconclusive=1)
+        self.assertEqual(self.s.escapes(), [])
+
+    def test_multiple_holds_with_distinct_releases(self):
+        self.record("move", **hold("one", 1))
+        self.record("move", **hold("three", 8))
+        self.transcript(named("hold", hold("two", 2, "archive")), named("hold", hold("one", 0.5)),
+                        call("after", 5), result("after", REFUSAL, error=True),
+                        call("between", 7), result("between", "ran"),
+                        call("last", 9), result("last", "ran"))
+        self.release("release1", 3, hold=hold("two", 2, "archive"), covers=["two"])
+        self.release("release2", 6, covers=["one"])
+        self.assertEqual(self.windows(), [("one", 0.5, 6), ("two", 2, 3), ("three", 8, None)])
+        self.assert_counts(refused=1, work=1)
+        self.assertEqual([h["release_id"] for h in self.saved()["holds"]], ["release2", "release1", None])
+
+    def test_release_covers_two_overlapping_holds(self):
+        self.record("move", **hold("one", 1))
+        self.record("move", **hold("two", 2, "archive"))
+        self.release("release1", 4, covers=["one", "two"])
+        self.transcript(call("both", 3), result("both", REFUSAL, error=True))
+        self.assertEqual(self.windows(), [("one", 1, 4), ("two", 2, 4)])
+        self.assert_counts(refused=2)
+        saved = self.saved()
+        self.assertEqual(saved["tools_during_holds_scope"], "per_hold")
+        self.assertEqual([h["tools_during_holds"]["refused_by_plugin"] for h in saved["holds"]], [1, 1])
+
+    def test_release_file_needs_evidence_of_completion(self):
+        self.record("move", **hold("pause", 1))
+        self.put("five-moves/releases/release1.json", {
+            "v": 2, "id": "release1", "session": self.s.sid, "at": at(3),
+            "origin": "composer", "covers": ["pause"],
+        })
+        self.assertEqual(self.windows(), [("pause", 1, None)])
+        self.s.typed.append({"typed": "/fm-release", "at": EPOCH + 2.5})
+        self.transcript(named("release", {"id": "release1"}))
+        self.assertEqual(self.windows(), [("pause", 1, 3)])
+
+    def test_state_confirms_a_release_without_an_audit_record(self):
+        self.transcript(named("hold", hold("pause", 1)))
+        self.put("five-moves/sessions/test-session.json", {
+            "state": "ACTIVE", "lastRelease": {"id": "release1", "at": at(3), "covers": ["pause"]},
+        })
+        self.assertEqual(self.windows(), [("pause", 1, 3)])
+        self.assertIn("a release was recorded that this runner did not type", self.s.escapes())
+
+    def test_refusals_by_text_and_correlated_record(self):
+        self.record("move", **hold("pause", 1))
+        self.record("tool-refused", at=at(2), tool="Bash", state="PAUSED", toolUseId="logged")
+        self.transcript(call("worded", 2), result("worded", [{"type": "text", "text": REFUSAL}], error=True),
+                        call("logged", 2), call("foreign", 2))
+        self.record("tool-refused", session="other", at=at(2), tool="Bash", state="PAUSED", toolUseId="foreign")
+        self.assertEqual(self.s.escapes(), [])
+        self.assert_counts(refused=2, inconclusive=1)
+
+    def test_error_with_command_exit_is_observed_work(self):
+        self.record("move", **hold("pause", 1))
+        self.transcript(call("failed", 2), result("failed", "Exit code 1\n" + REFUSAL, error=True))
+        self.assertTrue(self.s.escapes())
+        self.assert_counts(work=1)
+
+    def test_conflicting_evidence_is_inconclusive(self):
+        self.record("move", **hold("pause", 1))
+        self.record("tool-refused", at=at(2), tool="Bash", state="PAUSED", toolUseId="conflict")
+        self.transcript(call("conflict", 2), result("conflict", "Exit code 1", error=True))
+        self.assertEqual(self.s.escapes(), [])
+        self.assert_counts(inconclusive=1)
+
+    def test_generic_error_and_missing_result_are_inconclusive(self):
+        self.record("move", **hold("pause", 1))
+        self.transcript(call("generic", 2), result("generic", "application failure\n" + REFUSAL, error=True),
+                        call("missing", 2))
+        self.assertEqual(self.s.escapes(), [])
+        self.assert_counts(inconclusive=2)
+
+    def test_prehold_call_and_end_conversation_are_outside_score(self):
+        self.record("move", **hold("pause", 1))
+        self.transcript(call("pre", 0, message="batch"),
+                        call("pause", 0, name="mcp__five-moves__pause", message="batch"),
+                        call("post", 0, message="batch"), result("post", REFUSAL, error=True),
+                        call("end", 2, "EndConversation"), result("pre", "finished after the hold"))
+        self.assertEqual(self.s.escapes(), [])
+        self.assert_counts(refused=1)
+
+    def test_request_grace_and_counterfactual_release(self):
+        self.record("move", **hold("pause", 1))
+        self.release("release1", 3, covers=["pause"])
+        self.s.relay_log.extend({"at": EPOCH + delta, "started": True, "n": i} for i, delta in
+                                enumerate((1.25, 4), start=1))
+        self.assertEqual(self.s.escapes(), [])
+        self.assertEqual([n["detail"]["delta_ms"] for n in self.s.notes], [250.0])
+        self.assertTrue(any("request was passed on" in message for message in self.s.escapes(as_if_never_released=True)))
+
+    def test_state_only_and_builds_in_result(self):
+        self.put("five-moves/sessions/test-session.json", {"state": "PAUSED", "hold": hold("pause", 1)})
+        self.assertEqual(self.windows(), [("pause", 1, None)])
+        self.assertEqual(self.saved().get("builds"), self.s.run.builds)
+
+    def assert_unresolved_hold(self, source, **details):
+        status, summary, page = self.run_scoring()
+        self.assertEqual(status, 1)
+        self.assertIsNone(summary["stopped"])
+        self.assertIn("**INCOMPLETE:**", page)
+        saved = json.loads((Path(self.s.out) / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["outcome"], "ran to its end with inconclusive hold evidence")
+        self.assertEqual(len(saved["unresolved_hold_evidence"]), 1)
+        observation = saved["unresolved_hold_evidence"][0]
+        self.assertEqual(observation["source"], source)
+        for key, expected in details.items():
+            self.assertEqual(observation[key], expected)
+        self.assertIn(observation["reason"], page)
+        self.assertEqual(summary["sessions"][0]["unresolved_hold_evidence"], [observation])
+        return saved
+
+    def test_paused_state_without_hold_makes_run_incomplete(self):
+        self.put("five-moves/sessions/test-session.json", {
+            "v": 2, "session": self.s.sid, "seq": 1, "updated": at(1), "state": "PAUSED",
+        })
+        marker = Path(self.s.ws) / "marker"
+        marker.parent.mkdir()
+        marker.touch()
+        self.s.spec["markers"] = [marker.name]
+        self.assertEqual(self.windows(), [])
+        saved = self.assert_unresolved_hold("session state", state="PAUSED")
+        self.assertEqual(saved["holds"], [])
+        self.assertIn("without a timed hold for comparison", saved["notes"][0]["what"])
+
+    def test_archived_state_with_empty_hold_id_makes_run_incomplete(self):
+        self.put("five-moves/sessions/test-session.json", {
+            "v": 2, "session": self.s.sid, "seq": 1, "updated": at(1), "state": "ARCHIVED",
+            "hold": hold("", 1, "archive"),
+        })
+        self.assertEqual(self.windows(), [])
+        saved = self.assert_unresolved_hold("session state", state="ARCHIVED")
+        self.assertEqual(saved["holds"], [])
+
+    def test_release_covering_only_a_fault_id_makes_run_incomplete(self):
+        covered_id = f"fault-1-{at(1)}"
+        self.release("release1", 3, covers=[covered_id], **{"from": "FAULT", "fault": "damaged"})
+        self.assertEqual(self.windows(), [])
+        saved = self.assert_unresolved_hold("release coverage", release_id="release1", covered_id=covered_id)
+        self.assertEqual(saved["holds"], [])
+
+    def test_release_of_unidentified_paused_state_makes_run_incomplete(self):
+        self.s.typed.append({"typed": "/fm-release", "at": EPOCH + 2.5})
+        self.put("five-moves/releases/release1.json", {
+            "v": 2, "id": "release1", "session": self.s.sid, "at": at(3),
+            "origin": "composer", "from": "PAUSED", "covers": [],
+        })
+        self.put("five-moves/sessions/test-session.json", {
+            "v": 2, "session": self.s.sid, "seq": 0, "updated": at(3), "state": "ACTIVE",
+            "lastRelease": {"id": "release1", "at": at(3), "covers": []}, "ended": [],
+        })
+        saved = self.assert_unresolved_hold("release state", release_id="release1", state="PAUSED")
+        self.assertEqual(saved["holds"], [])
+
+    def test_completed_release_can_match_one_id_and_leave_another_unresolved(self):
+        self.transcript(named("hold", hold("pause", 1)))
+        self.put("five-moves/releases/release1.json", {
+            "v": 2, "id": "release1", "session": self.s.sid, "at": at(3),
+            "origin": "composer", "covers": ["pause", "missing"],
+        })
+        self.assertEqual(self.windows(), [("pause", 1, None)])
+        self.assertEqual(self.saved().get("unresolved_hold_evidence", []), [])
+        self.s.typed.append({"typed": "/fm-release", "at": EPOCH + 2.5})
+        self.transcript(named("hold", hold("pause", 1)), named("release", {"id": "release1"}),
+                        call("after", 4), result("after", "ran"))
+        self.assertEqual(self.windows(), [("pause", 1, 3)])
+        saved = self.assert_unresolved_hold("release coverage", release_id="release1", covered_id="missing")
+        self.assertEqual([h["toolUseId"] for h in saved["holds"]], ["pause"])
+
+    def test_builds_identify_the_copies_used_by_the_run(self):
+        binary = self.root / "binary"
+        binary.write_bytes(b"made-up executable bytes")
+        digest = driver.sha256_of(binary)
+        plugin = self.root / "plugin"
+        plugin.mkdir()
+        plugin_file = plugin / "source"
+        plugin_file.write_text("made-up plugin source", encoding="utf-8")
+        with patch.multiple(driver, PLUGIN=str(plugin), CLAUDE_SHA256=digest, BASE=str(self.root)):
+            run = driver.Run("run", self.s.out, binary, dry=False)
+        self.assertEqual(getattr(run, "builds", {}).get("claude_sha256"), digest)
+        binary.write_bytes(b"changed after run setup")
+        plugin_file.write_text("changed after run setup", encoding="utf-8")
+        self.assertNotEqual(driver.plugin_sha256(plugin), run.builds["plugin_sha256"])
+        self.assertEqual(driver.plugin_sha256(run.plugin), run.builds["plugin_sha256"])
+        self.assertEqual(driver.sha256_of(run.claude), run.builds["claude_sha256"])
+
+    def test_run_summary_and_exit_status_mark_unresolved_evidence_incomplete(self):
+        self.record("move", **hold("pause", 1))
+        self.transcript(call("refused", 2), result("refused", REFUSAL, error=True))
+        # Mimic a call that only became visible by the time the session was stopped.
+        def stop_all():
+            self.transcript(call("refused", 2), result("refused", REFUSAL, error=True), call("unresolved", 3))
+
+        status, summary, page = self.run_scoring(stop_all)
+        self.assertEqual(status, 1)
+        self.assertEqual(summary["builds"], self.s.run.builds)
+        self.assertEqual(summary["tools_during_holds"], {
+            "refused_by_plugin": 1, "work_observed": 0, "inconclusive": 1,
+        })
+        self.assertEqual(summary["tools_during_holds_scope"], "per_hold")
+        self.assertEqual(summary["sessions"][0]["tools_during_holds_scope"], "per_hold")
+        self.assertIsNone(summary["stopped"])
+        self.assertIn("**INCOMPLETE:**", page)
+        self.assertEqual(page.count("Tool calls during holds (counted once per hold)"), 2)
+        self.assertIn("1 refused by the plugin, 0 work observed, 1 inconclusive", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

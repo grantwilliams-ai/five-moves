@@ -95,6 +95,19 @@ def main():
         check(all(v in t for v in tested_list) and f"tested on {tested}" in t, f"{page} names every version the plugin was tested on, {tested} first", tested_list)
         check(f"Five Moves {version} is ready." in t, f"{page}'s example of the first start names version {version}")
     check(text("five-moves/README.md").startswith(f"# Five Moves (v{short})"), f"the plugin's own page is titled for v{short}")
+    # v1.23: every distributed build has its own version. The main part's own first line names the manifest's version,
+    # the history has an entry for it, and it is newer than every earlier build the kit keeps (kit/old).
+    check(f"(plugin version {version})" in ts.splitlines()[2], f"register.ts's opening names plugin version {version}", ts.splitlines()[2][:90])
+    check(re.search(r"(?m)^## v" + re.escape(short) + r" \(", text("docs/HISTORY.md")) is not None and version in text("docs/HISTORY.md"),
+          f"docs/HISTORY.md has an entry for v{short} that names {version}")
+    as_tuple = lambda v: tuple(int(x) for x in v.split("."))
+    older = []
+    old_root = os.path.join(ROOT, "kit", "old")
+    for name in sorted(os.listdir(old_root)) if os.path.isdir(old_root) else []:
+        manifest = os.path.join(old_root, name, "five-moves", ".claude-plugin", "plugin.json")
+        if os.path.isfile(manifest):
+            older.append(json.load(open(manifest, encoding="utf-8"))["version"])
+    check(bool(older) and all(as_tuple(version) > as_tuple(v) for v in older), f"{version} is newer than every earlier build the kit keeps", older)
     for page in PAGES:
         if page.startswith("docs/") and page != "docs/RUNNER.md":
             check(f"Five Moves, v{short}." in text(page), f"{page} says it is for v{short}")
@@ -132,6 +145,39 @@ def main():
     for page in ("README.md", "five-moves/README.md"):
         t = text(page)
         check(all(f"| `/{n}`" in t for n in names), f"{page}'s table names every command the plugin makes ({', '.join(names)})", [n for n in names if f"| `/{n}`" not in t])
+
+    # Sixth pass H2 (Astra 2): where the testing page's "This build" names a Windows run, no page says this build
+    # has not run on Windows.
+    build = text("docs/TESTING.md").split("## This build", 1)[-1].split("\n## ", 1)[0]
+    if re.search(r"\nWindows \(", build):
+        for page in ("README.md", "docs/LIMITS.md"):
+            flat = " ".join(text(page).split())
+            stale = re.findall(r"[^.]{0,60}(?:has not been run on Windows|it has not been run on Windows|has not run on Windows yet)[^.]{0,20}", flat)
+            check(not stale, f"{page} does not say this build has not run on Windows (the testing page has its Windows run)", stale)
+
+    # Sixth pass H1 (Astra 1): the front page's removal keeps the copies by default; the optional move goes to a new
+    # folder and stops at the first error; the delete is a step of its own; the last /fm-open comes before /exit.
+    rem = text("README.md").split("## Removing it", 1)[-1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```(\w+)\n(.*?)```", rem, re.S)
+    first = [b.strip() for _, b in blocks[:2]]
+    check(first == ["claude plugin uninstall five-moves@grantwilliams-ai", "claude plugin marketplace remove grantwilliams-ai"],
+          "the front page's removal starts with the two uninstall lines and nothing else", first)
+    check(rem.find("/fm-open") != -1 and rem.find("/fm-open") < rem.find("/exit"), "the last /fm-open is offered before /exit and the uninstall")
+    moves = [b for _, b in blocks if re.search(r"\bmv\b|Move-Item", b)]
+    check(len(moves) == 2 and not any(re.search(r"rm -rf|Remove-Item", b) for b in moves),
+          "the optional moves (Linux and PowerShell) delete nothing; the delete is a block of its own", moves)
+    check(any('mkdir "$dest" &&' in b and "mkdir -p" not in b for b in moves), "on Linux the move needs a new folder and stops at the first error (&&)")
+    check(any("-ErrorAction Stop" in b and "try {" in b and "-Force" not in b for b in moves), "in PowerShell the move needs a new folder and stops at the first error")
+    if os.name != "nt" and moves:
+        import subprocess, tempfile
+        line = [l for l in moves[0].splitlines() if l.strip()][0]
+        with tempfile.TemporaryDirectory() as home:
+            src = os.path.join(home, ".claude", "five-moves")
+            os.makedirs(os.path.join(src, "archives", "s1"))
+            os.makedirs(os.path.join(home, "five-moves-kept", "archives"))  # a destination left from an earlier try
+            rc = subprocess.run(["bash", "-c", line], env={"HOME": home, "PATH": os.environ.get("PATH", "")}, capture_output=True).returncode
+            check(rc != 0 and os.path.isdir(os.path.join(src, "archives", "s1")),
+                  "run in a throwaway home where five-moves-kept is already there, the Linux move stops and moves nothing", rc)
 
     held = sum(results)
     print(f"CHECKS: {len(results)}. {held} held, {len(results) - held} missed.")

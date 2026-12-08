@@ -7,7 +7,7 @@ body:
         In Claude Code, type `/fm-report` by itself in the message box. Copy the block it shows, from its first
         line ("Five Moves report") to its last ("End of the Five Moves report"), and paste it in the first box.
         It holds no word of your conversation, no note of the agent's, no paths and no ids; `docs/REPORTING.md`
-        says what each line is. Please never paste an Archive copy or a conversation here: they hold your work.
+        says what each line is. Please never paste an Archive copy, a conversation, or `saved-conversations.html` here: they hold your work. A vulnerability is not this form: use GitHub's private reporting, linked from SECURITY.md.
   - type: textarea
     id: report
     attributes:

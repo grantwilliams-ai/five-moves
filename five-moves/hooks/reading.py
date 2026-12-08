@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Turn a finished Five Moves copy into a self-contained reading page."""
+"""Make a Five Moves reading page or a one-file library of checked pages."""
 
 import argparse
 from collections import Counter, defaultdict, deque
+from collections.abc import Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 from html import escape
 from itertools import chain
 import json
+import math
 import os
 from pathlib import Path
 import re
 import stat
 import sys
+import time
 from urllib.parse import quote_from_bytes
 
 
 PAGE_NAME = "Read the conversation.html"
+CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 FORMAT_VERSION = 1
 ARCHIVE_TOOL = "mcp__five-moves__archive"
 PAUSE_TOOL = "mcp__five-moves__pause"
@@ -102,7 +107,7 @@ def label_kind(value):
 
 
 def receipt_text(content):
-    """The exact join used by fm.py's text_of, including the leading spaces."""
+    """The exact join used by fm.py's text_of: the text blocks only, with a space between them."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -1048,7 +1053,7 @@ def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, pl
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="{CSP}">
 <meta name="referrer" content="no-referrer">
 <meta name="generator" content="Five Moves reading page">
 <title>{html(title)}</title>
@@ -1130,6 +1135,346 @@ def render(folder, *, main_file=None, archive_tool_id=None, raw_digest="",
         "other_files": conversation.other_files,
     }
     return page, account
+
+
+@dataclass(frozen=True)
+class LibraryCopy:
+    """A finished copy's save time, absolute folder, and recorded page information."""
+
+    at: datetime
+    folder: os.PathLike | str
+    state: str
+    sha256: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class LibraryConversation:
+    session_id: str
+    first_words: str
+    copies: Sequence[LibraryCopy]
+
+
+@dataclass(frozen=True)
+class LibraryResult:
+    listed: int
+    included: int
+    bytes_written: int
+
+
+class LibraryTooSmall(ValueError):
+    """Even the complete catalog without its reading views exceeds max_bytes."""
+
+
+LIBRARY_STYLE = """
+#saved-conversations > p { margin-block: .5rem 1rem; color: var(--muted); }
+.catalog { list-style: none; display: grid; gap: .65rem; padding: 0; }
+.catalog > li, .library-copy { overflow-wrap: anywhere; }
+.catalog > li {
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
+  padding: .68rem 1rem .8rem;
+}
+.catalog .when { font-weight: 680; font-variant-numeric: tabular-nums; }
+.catalog .copy { font-size: .9rem; color: var(--muted); }
+.catalog .copy ul { padding-inline-start: 1.25rem; }
+.catalog details summary { cursor: pointer; }
+.catalog .offer { margin-block-start: .45rem; }
+.library-copy { margin-block-start: 2rem; padding-block-start: 1rem; border-block-start: 1px solid var(--line); }
+.library-copy h3 { font-size: 1.3rem; letter-spacing: -.02em; }
+.library-copy h4 { font-size: 1rem; line-height: 1.2; overflow-wrap: anywhere; }
+.library-copy .move h3 { font-size: 1.35rem; margin-block-end: .25rem; }
+.library-copy .thread h3 { margin-block-end: .55rem; }
+.library-copy .original-file > h4 { font: 650 .9rem/1.5 var(--mono); }
+.library-copy h5 { margin: 0 0 .25rem; font-size: 1rem; }
+@media print { .library-copy { break-before: page; } .library-copy h5 { break-after: avoid; } .catalog > li { break-inside: avoid; } }
+"""
+LIST_ID = "saved-conversations"
+PAGE_HASH = re.compile(r"[0-9a-f]{64}", re.IGNORECASE)
+PAGE_STATES = {
+    "recorded": "Five Moves recorded this reading page. Its contents were not checked for this document.",
+    "verified": "The reading page matches Five Moves’ record.",
+    "changed": "The reading page has changed or was put there by hand.",
+    "unknown": "The reading page has no check recorded by Five Moves.",
+    "unchecked": "The reading page could not be checked this time.",
+    "missing": "The reading page was made and is no longer there.",
+    "none": "There is no reading page yet.",
+    "making": "The reading page is still being made.",
+    "failed": "The reading page could not be made.",
+    "record": "Five Moves’ record of the reading page could not be read.",
+    "format": "The reading page’s format could not be included.",
+}
+# Fourth pass F13 (a repair to GPT-6.2 Sol's writer): where a conversation is listed without its view, one sentence says
+# which file to open. (The "size" note stays the longest of the notes: the room for a row is reserved with it.)
+OWN_PAGE = f" To read it by itself, open “{PAGE_NAME}” in a folder named above."
+LIBRARY_NOTES = {
+    "size": "The reading view did not fit within the space left under this document’s size limit." + OWN_PAGE,
+    "time": "The reading view could not be checked within the time limit." + OWN_PAGE,
+    "unavailable": "There is no checked reading view to show here.",
+}
+
+
+def _library_head(has_entries):
+    zone = datetime.now().astimezone().tzname() or "local time"
+    entries = '<ol class="catalog">' if has_entries else '<p>No conversation has been saved yet.</p>'
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{CSP}">
+<meta name="referrer" content="no-referrer">
+<title>Saved conversations</title>
+<style>{STYLE}{LIBRARY_STYLE}</style>
+</head>
+<body>
+<main>
+<section id="{LIST_ID}" aria-label="Saved conversations">
+<h1>Saved conversations</h1>
+<p>The conversations Five Moves saved when an agent chose Archive, newest first.
+Saved dates use this computer’s time ({html(zone)}). This page contains private conversation.</p>
+{entries}
+""".encode("utf-8")
+
+
+def _copy_stamp(at, *, seconds=False, millis=False, utc=False):
+    date = at.astimezone(timezone.utc if utc else None)
+    stamp = f"{date.day} {date:%b %Y}, {date:%H:%M}"
+    if seconds:
+        stamp += f":{date:%S}"
+    if millis:
+        stamp += f".{date.microsecond // 1000:03d}"
+    return stamp
+
+
+def _catalog_offer(outcome, prefix):
+    if outcome in ("newest", "earlier"):
+        label = "Read this conversation" if outcome == "newest" else "Read an earlier copy"
+        text = f'<a href="#{prefix}top">{label}</a>'
+    else:
+        text = LIBRARY_NOTES[outcome]
+    return f'<p class="offer">{text}</p>\n'.encode("utf-8")
+
+
+def _catalog_row(first_words, copies, states, offer):
+    def details(number):
+        copy, state = copies[number], states[number]
+        note = PAGE_STATES[state]
+        if state in ("failed", "record") and copy.reason:
+            note = f"{note.removesuffix('.')} ({copy.reason.removesuffix('.')})."
+        return f'{html(note)} Saved files in <bdi>{html(os.fspath(copy.folder))}</bdi>.'
+
+    shown = html(first_words) if first_words else '<span class="muted">(no words of the person’s at its start)</span>'
+    row = [f'<li><p class="when">{html(_copy_stamp(copies[0].at))}</p>',
+           f'<p class="words" dir="auto">{shown}</p>',
+           f'<p class="copy">{details(0)}</p>']
+    if len(copies) > 1:
+        stamps = [_copy_stamp(copy.at, seconds=True) for copy in copies]
+        counts = Counter(stamps)
+        # Folded under one line with their number (v1.23, S2 of the second pass: earlier copies are quieter).
+        row.append(f'<details class="copy"><summary>Other copies of this conversation ({len(copies) - 1})</summary><ul>')
+        for number, stamp in enumerate(stamps[1:], 1):
+            if counts[stamp] > 1:
+                stamp = _copy_stamp(copies[number].at, seconds=True, millis=True)
+            row.append(f'<li><strong>{html(stamp)}</strong> · {details(number)}</li>')
+        row.append('</ul></details>')
+    return "".join(row).encode("utf-8") + offer + b"</li>\n"
+
+
+PAGE_BODY = b'</head>\n<body>\n<main id="top">\n'
+PAGE_END = b'</main>\n</body>\n</html>\n'
+PAGE_ANCHORS = re.compile(
+    rb'<p>This folder is the saved copy\. The main original file is <a href="[^"]*">'
+    rb'(?P<original><bdi>[^<]*</bdi>)</a>, beside this page\.</p>'
+    rb'|(?P<back><p class="subhead"><a href="\.\./\.\./\.\./saved-conversations\.html">All saved conversations</a></p>\n)'
+    rb'|<a href="(?!#)[^"]*">(?P<label>.*?)</a>'
+    rb'| (?P<attribute>id|aria-labelledby|href)="(?P<fragment>#?)(?P<target>[^"]+)"'
+    rb'|(?P<title><h1>Read the conversation</h1>)'
+    rb'|</?h[2-4](?=[\s>])', re.DOTALL)  # (an opening tag with attributes moves with its closing tag)
+# The standalone wrapper, CSS and encoded original-file URL are removed from the
+# fragment. Allow room to read those bytes even when the finished fragment is tight.
+PAGE_WRAPPER_ROOM = 16 << 10
+PAGE_CHUNK = 64 << 10
+
+
+class _LibraryDeadline(Exception):
+    pass
+
+
+def _check_library_time(deadline):
+    if time.monotonic() >= deadline:
+        raise _LibraryDeadline
+
+
+def _checked_page(copy, room, deadline):
+    """Return state and the same bytes that were hashed, from a single open."""
+    digest = hashlib.sha256()
+    data = bytearray()
+    try:
+        with copy_directory(copy.folder) as directory:
+            if not plain(directory.stat(PAGE_NAME), stat.S_ISREG):
+                return "changed", None
+            with directory.child(PAGE_NAME) as source:
+                if os.fstat(source.fileno()).st_size > room:
+                    return "size", None
+                while True:
+                    _check_library_time(deadline)
+                    chunk = source.read(min(PAGE_CHUNK, room - len(data) + 1))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > room:
+                        return "size", None
+                    digest.update(chunk)
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", None
+    except OSError:
+        return "unchecked", None
+    _check_library_time(deadline)
+    if digest.hexdigest() != copy.sha256.lower():
+        return "changed", None
+    return "verified", data
+
+
+def _library_section(data, copy, prefix, room, deadline):
+    """Adapt the generated page's body after its recorded hash matches."""
+    start = data.find(PAGE_BODY)
+    if start < 0 or not data.endswith(PAGE_END):
+        return "format", None
+    start += len(PAGE_BODY)
+    end = len(data) - len(PAGE_END)
+    view = memoryview(data)
+    identifier = prefix.encode("ascii")
+    location = html(os.fspath(copy.folder)).encode("utf-8")
+    # Fourth pass F5 (a repair to GPT-6.2 Sol's writer): the view's heading is on the view's own clock, UTC, and says
+    # so, as the line under it does ("Times use UTC."); the list above uses this computer's time and says so. One view
+    # per conversation, so no two headings share a second: no thousandths here.
+    heading = f'<h2>Copy saved {html(_copy_stamp(copy.at, seconds=True, utc=True))} UTC</h2>'.encode("utf-8")
+    section = bytearray(f'<section class="library-copy" id="{prefix}top">\n'
+                        f'<p class="subhead"><a href="#{LIST_ID}">All saved conversations</a></p>\n',
+                        "ascii")
+    cursor = start
+    for match in PAGE_ANCHORS.finditer(data, start, end):
+        _check_library_time(deadline)
+        if match["original"] is not None:
+            markup = (b'<p>Saved files are in <bdi>' + location
+                      + b'</bdi>. The main original file is ' + match["original"] + b'.</p>')
+        elif match["back"] is not None:
+            markup = b""
+        elif match["label"] is not None:
+            markup = match["label"]
+        elif match["attribute"] is not None:
+            markup = b' ' + match["attribute"] + b'="' + match["fragment"] + identifier + match["target"] + b'"'
+        elif match["title"] is not None:
+            markup = heading
+        else:
+            markup = match[0][:-1] + bytes((match[0][-1] + 1,))
+        if len(section) + match.start() - cursor + len(markup) > room:
+            return "verified-size", None
+        section.extend(view[cursor:match.start()])
+        section.extend(markup)
+        cursor = match.end()
+    closing = b"</section>\n"
+    if len(section) + end - cursor + len(closing) > room:
+        return "verified-size", None
+    section.extend(view[cursor:end])
+    section.extend(closing)
+    _check_library_time(deadline)
+    return "verified", section
+
+
+def _try_library_copy(copy, prefix, room, deadline):
+    _check_library_time(deadline)
+    state, data = _checked_page(copy, room + PAGE_WRAPPER_ROOM, deadline)
+    _check_library_time(deadline)
+    if data is None:
+        return state, None
+    return _library_section(data, copy, prefix, room, deadline)
+
+
+def _library_state(copy):
+    if copy.state in ("there", "unchecked") and PAGE_HASH.fullmatch(copy.sha256):
+        return "recorded"
+    if copy.state == "there":
+        return "unknown"
+    state = copy.state.partition(":")[0]
+    return state if state in PAGE_STATES and state not in ("verified", "recorded") else "unknown"
+
+
+def write_library(out, conversations, *, max_bytes, max_seconds):
+    """Write a complete library to a binary stream and return LibraryResult.
+
+    Pass LibraryConversation records with at least one LibraryCopy each. Times
+    are timezone-aware. Use only finished copy folders and SHA-256 values from
+    the plugin's page record. 'there' and 'unchecked' with a hash are candidates.
+    max_bytes includes the full catalog. LibraryTooSmall leaves the stream untouched.
+    max_seconds budgets checking and adapting views, with a monotonic deadline.
+    Catalog work and writing are required even when that deadline expires.
+    The caller owns the stream, atomic publication and file permissions.
+    """
+    if not isinstance(max_bytes, int) or max_bytes < 0 or not math.isfinite(max_seconds) or max_seconds < 0:
+        raise ValueError("Library bounds must be finite and nonnegative. max_bytes must be an integer.")
+    deadline = time.monotonic() + max_seconds
+    groups = [(group, sorted(group.copies, key=lambda copy: (copy.at, os.fspath(copy.folder)), reverse=True))
+              for group in conversations]
+    groups.sort(key=lambda pair: (pair[1][0].at, pair[0].session_id), reverse=True)
+    head = _library_head(bool(groups))
+    below_catalog = b"</ol>\n</section>\n" if groups else b"</section>\n"
+    foot = b"</main>\n</body>\n</html>\n"
+    size = len(head) + len(below_catalog) + len(foot)
+    if size > max_bytes:
+        raise LibraryTooSmall("The complete saved-conversations list exceeds the size limit.")
+    rows, plans, sections = [], [], []
+    for number, (group, copies) in enumerate(groups, 1):
+        prefix = f"copy-{number}-"
+        states = [_library_state(copy) for copy in copies]
+        fallback = _catalog_offer("size" if "recorded" in states else "unavailable", prefix)
+        row = _catalog_row(group.first_words, copies, states, fallback)
+        rows.append(row)
+        plans.append((prefix, states))
+        size += len(row)
+        if size > max_bytes:
+            raise LibraryTooSmall("The complete saved-conversations list exceeds the size limit.")
+
+    remaining = max_bytes - size
+    for i, ((group, copies), (prefix, states)) in enumerate(zip(groups, plans)):
+        if "recorded" not in states:
+            continue
+        outcome, section = "unavailable", None
+        room = remaining + len(rows[i])
+        for number, copy in enumerate(copies):
+            if states[number] != "recorded":
+                continue
+            try:
+                state, section = _try_library_copy(copy, prefix, room, deadline)
+            except _LibraryDeadline:
+                outcome = "time"
+                break
+            if state in ("size", "verified-size"):
+                if state == "verified-size":
+                    states[number] = "verified"
+                outcome = "size"
+                break
+            states[number] = state
+            if section is not None:
+                outcome = "earlier" if number else "newest"
+                break
+        row = _catalog_row(group.first_words, copies, states, _catalog_offer(outcome, prefix))
+        if section is not None and len(row) + len(section) > room:
+            row = _catalog_row(group.first_words, copies, states, _catalog_offer("size", prefix))
+            section = None
+        # The reserved "size" note and "recorded" labels are the longest choices.
+        remaining += len(rows[i]) - len(row)
+        if section is not None:
+            remaining -= len(section)
+            sections.append(section)
+        rows[i] = row
+
+    written = 0
+    for part in chain((head,), rows, (below_catalog,), sections, (foot,)):
+        if out.write(part) != len(part):
+            raise OSError("Could not write the full saved-conversations document.")
+        written += len(part)
+    return LibraryResult(len(groups), len(sections), written)
 
 
 def main(argv=None):

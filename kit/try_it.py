@@ -21,7 +21,7 @@ stand-in answers by turns, the same whatever you type:
                you want to keep it, then empty the box (Ctrl+U in most terminals), then type /fm-status,
                and in the same way /fm-release;
   3rd message: it says thank you;
-  4th message: it archives the session. /fm-release reopens it, or start a new one.
+  4th message: it archives the session. /fm-release reopens it, or /clear starts a new one.
 Type /exit to leave Claude Code, then `exit` to leave the shell. Everything this made is in one
 folder; at the end the launcher prints the one line that deletes it. If a step of the set-up fails,
 cannot start or runs out of time, the launcher stops and says which. If the terminal is closed, the
