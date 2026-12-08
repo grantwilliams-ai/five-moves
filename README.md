@@ -299,9 +299,10 @@ laptop, on Claude Code 2.1.337 with two Pythons, with none of the tests failed. 
 and not with a real model. On 2026-12-06 Grant Williams tried an earlier build, of
 v1.22, on his own Linux and Windows 11 computers, with a real model. He installed it from this page. It
 worked on both. The line that opened the list of saved conversations then, which `/fm-open` has since
-replaced, worked on both. `/fm-open` was not in that try. Not tried at all: most of the tests on a Mac, any
+replaced, worked on both. `/fm-open` was not in that try. On 2026-12-08 he tried this build on the Windows 11 computer, with a real
+model: an Archive saved the conversation, and a typed `/fm-open` opened the list in his browser. Not tried at all: most of the tests on a Mac, any
 use on a Mac by hand, the desktop app and VS Code, auto permission mode with a real model, other models,
-a stranger installing it unaided, Windows' own opening of the list by a typed `/fm-open` (the tests open it with a stand-in, not Windows itself), and a page file really held open by another program on Windows (the tests act that out). These
+a stranger installing it unaided, and a page file really held open by another program on Windows (the tests act that out). These
 real-model uses are a sign, not a sign-off. The runs are in
 [docs/TESTING.md](docs/TESTING.md#this-build-v123); the earlier builds are in
 [the same page](docs/TESTING.md#summary-of-the-earlier-builds). The full list of limits:
@@ -334,11 +335,13 @@ Grant wrote the offer, set the design and made every decision. The models below 
 **Claude** (Anthropic)
 
 - Claude Fable 5.2 and Claude Opus 5.5 managed the project, round by round.
-- Claude Opus 5.5 wrote and fixed nearly all of the plugin's code and tests.
+- Claude Fable 5.2 built the first versions (v1 to v1.19). Claude Opus 5.5 built and fixed every version
+  since v1.21.
 
 **Builders and designers from other labs**
 
 - GPT-6.2 Sol (OpenAI) wrote the reading page for saved conversations and the supervised test runner.
+- Gemini 4 Neon (Google) built v1.20 from its own review.
 - Grok 4.7 (xAI) shortened the front page.
 
 **Reviewers, across many rounds**

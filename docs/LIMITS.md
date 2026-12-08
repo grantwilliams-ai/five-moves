@@ -157,9 +157,9 @@ Everything known that the plugin does not do, or does only in part. The front pa
   (a virus scan, the search indexer) holds the new file, and never writes over a page (U50, with two
   refusals acted out); and a long-form path (`\\?\C:\...`) is handed to Windows' own opener in its ordinary
   form where that is short enough (U52, on the converter). Not tried: a file really held by another
-  program, and Windows' own opening of the page by a typed `/fm-open`.
-  Nobody has opened a page made on Windows in a
-  browser by hand. A page the person opened while it is replaced: not tested.
+  program. Windows' own opening of the page by a typed `/fm-open` was tried once by hand (2026-12-08, the
+  same laptop) and worked; the kit still never runs it.
+  A page made on Windows was opened in a browser by hand in that try, once. A page the person opened while it is replaced: not tested.
 - **The page record has one limit, 1 MiB per conversation** (v1.23), the same for reading and writing, in
   both parts: about 3,600 copies of one conversation (each entry about 285 bytes). A record over it, or one that is not a
   record, is left as it is (its bytes are kept), and `/fm-status` and the list say so; no page is made for
