@@ -1,6 +1,6 @@
 # Five Moves: the full list of limits
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 Everything known that the plugin does not do, or does only in part. The front page names the few a person must know first.
 

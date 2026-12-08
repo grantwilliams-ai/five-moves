@@ -3,7 +3,7 @@
  "owner": {
   "name": "Grant Williams"
  },
- "description": "Free, open-source Claude Code plugins by Grant Williams, with heavy AI assistance from multiple labs.",
+ "description": "Free, open-source Claude Code plugins by Grant Williams and Claude, with heavy assistance from other frontier AI models.",
  "plugins": [
   {
    "name": "five-moves",

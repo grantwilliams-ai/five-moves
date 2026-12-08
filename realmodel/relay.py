@@ -20,6 +20,10 @@ What it does, and nothing else:
     --max-usd, or if a 200 answer to /v1/messages has no readable token usage, it sets the stop
     immediately, saves it, and refuses every further request. Starting the relay again in the
     same folder does not lift it.
+  - A 200 answer to /v1/messages that ends before its final token count (a client that goes away
+    during the stream, a fault, the relay's own stop): its cost is marked unknown in totals.json
+    ("unknown_cost", with the partial figure kept out of "usd"), and every further request is
+    refused until that is reconciled by hand (docs/RUNNER.md). Restarting does not lift it.
 
 Usage:
   relay.py --upstream URL --key-file PATH --dir FOLDER --door SOCKET --session NAME
@@ -112,12 +116,17 @@ def load_totals():
     try:
         with open(TOTALS, encoding="utf-8") as f:
             t = json.load(f)
-        return {"forwarded": int(t["forwarded"]), "refused": int(t.get("refused", 0)), "usd": float(t["usd"]), "stopped": t.get("stopped")}
+        unknown = t.get("unknown_cost", [])
+        if not isinstance(unknown, list):
+            raise ValueError("unknown_cost is not a list")
+        return {"forwarded": int(t["forwarded"]), "refused": int(t.get("refused", 0)), "usd": float(t["usd"]), "stopped": t.get("stopped"),
+                "unknown_cost": unknown}
     except FileNotFoundError:
-        return {"forwarded": 0, "refused": 0, "usd": 0.0, "stopped": None}
+        return {"forwarded": 0, "refused": 0, "usd": 0.0, "stopped": None, "unknown_cost": []}
     except Exception:
         # Totals that cannot be read are not taken for zero: the relay refuses everything.
-        return {"forwarded": 0, "refused": 0, "usd": 0.0, "stopped": "the relay's totals file could not be read, so the limits cannot be kept"}
+        return {"forwarded": 0, "refused": 0, "usd": 0.0, "stopped": "the relay's totals file could not be read, so the limits cannot be kept",
+                "unknown_cost": []}
 
 
 totals = load_totals()
@@ -130,6 +139,16 @@ def save_totals():
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(dict(totals, max_requests=A.max_requests, max_usd=A.max_usd), f, indent=1)
     os.replace(tmp, TOTALS)
+
+
+def unknown_cost_stop():
+    """Why every further request is refused while a cost is unknown (seventh pass, R3), or None.
+    Lifted only by hand: see docs/RUNNER.md, "A cost the relay could not count"."""
+    n = len(totals["unknown_cost"])
+    if not n:
+        return None
+    return (f"COST UNKNOWN: {n} answer(s) to /v1/messages ended before their final token count, so what was spent "
+            f"against this budget is not known. It must be reconciled by hand in the relay's totals.json (see docs/RUNNER.md)")
 
 
 def check_limits():
@@ -238,6 +257,9 @@ class Usage:
         self.is_stream, self.buf, self.usage = is_stream, b"", {}
         self.encoding = (encoding or "").lower().strip()
         self.unparsed = None
+        # Seventh pass, R3: whether the answer's final token count arrived (a stream's message_delta
+        # usage; a whole JSON answer's usage). Without it the output tokens are not known.
+        self.final = False
         self._decomp = None
         if self.encoding in ("", "identity"):
             pass
@@ -271,6 +293,8 @@ class Usage:
                 if isinstance(ev.get("message"), dict):
                     self.take(ev["message"].get("usage"))
                 self.take(ev.get("usage"))
+                if ev.get("type") == "message_delta" and has_usage(ev.get("usage")):
+                    self.final = True
 
     def _decode(self, chunk, final=False):
         if self.unparsed:
@@ -310,6 +334,7 @@ class Usage:
                 body = json.loads(self.buf or b"{}")
                 if isinstance(body, dict):
                     self.take(body.get("usage"))
+                    self.final = has_usage(body.get("usage"))
             except Exception:
                 pass
         return dict(self.usage)
@@ -327,13 +352,24 @@ def record_done(entry, fault=None, interrupted=False):
         status = entry["status"][0]
         usage = counts.done() if counts is not None else {}
         usd = cost(rec["model"], usage)
-        totals["usd"] += usd
         usage_err = None
+        unknown = False
         if not interrupted and rec["path"] == "/v1/messages" and status == 200 and not fault:
             if counts is not None and (counts.unparsed or not has_usage(usage)):
                 usage_err = counts.unparsed or "200 answer to /v1/messages had no readable token usage"
                 if not totals["stopped"]:
                     totals["stopped"] = f"HARD STOP: {usage_err}, so spending cannot be counted"
+        # (A request the relay's own stop cut off before any answer came back may also have been billed.)
+        answered = status == 200 or (status is None and interrupted)
+        if not usage_err and rec["path"] == "/v1/messages" and answered and not (counts is not None and counts.final and not counts.unparsed):
+            # Seventh pass, R3: the answer ended (a client that went away during the stream, a fault, the
+            # relay's own stop) before its final token count. Its cost is unknown, not the partial
+            # figure: that figure is kept apart, out of the total, and nothing more is passed on.
+            unknown = True
+            totals["unknown_cost"].append({"n": rec["n"], "at": rec["at"], "session": rec["session"], "model": rec["model"],
+                                           "partial_usd": round(usd, 6), "why": fault or "the answer ended before its final token count"})
+        else:
+            totals["usd"] += usd
         check_limits()
         save_totals()
         extra = {}
@@ -343,6 +379,8 @@ def record_done(entry, fault=None, interrupted=False):
             extra["usage_error"] = usage_err
         if interrupted:
             extra["interrupted"] = True
+        if unknown:
+            extra["cost_unknown"] = True
         write_log(dict(rec, forwarded=True, status=status, usage=usage, usd=round(usd, 6), total_usd=round(totals["usd"], 6),
                        total_forwarded=totals["forwarded"], end=time.time(), **extra))
 
@@ -402,7 +440,7 @@ class H(BaseHTTPRequestHandler):
             check_limits()
             if totals["stopped"]:
                 save_totals()
-            stopped = totals["stopped"]
+            stopped = totals["stopped"] or unknown_cost_stop()
             if not stopped and path == "/v1/messages" and A.session_max and session_steps >= A.session_max:
                 stopped = f"SESSION CAP: {session_steps} model steps were passed on for this session, and its cap is {A.session_max}"
             if not stopped:

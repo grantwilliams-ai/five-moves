@@ -333,8 +333,25 @@ incomplete = []
 hard = show_hard_stops() if A.dry_run and not only else None
 if hard is not None:
     print(f"hard stops, paths, SSE/usage and key handling: {sum(c['held'] for c in hard)} of {len(hard)} checks held", flush=True)
+def cost_unknown(t):
+    """Seventh pass, R3: answers whose final token count never arrived. Until they are reconciled by
+    hand (docs/RUNNER.md), the relay refuses every request against this budget."""
+    entries = t.get("unknown_cost")
+    return entries if isinstance(entries, list) else []
+
+
+def unknown_line(t):
+    n = len(cost_unknown(t))
+    return (f"{n} answer(s) ended before their final token count, so the spending against this budget is not known "
+            f"(at least ${sum(e.get('partial_usd', 0) for e in cost_unknown(t)):.4f} more than the estimate); "
+            "the relay refuses every further request until it is reconciled by hand (docs/RUNNER.md)")
+
+
 if run.totals().get("stopped"):
     stopped = f"the relay's hard stop (already set in budget folder): {run.totals()['stopped']}"
+    stop_kind = "hard_stop"
+elif cost_unknown(run.totals()):
+    stopped = f"the relay's budget folder has a cost not yet reconciled: {unknown_line(run.totals())}"
     stop_kind = "hard_stop"
 for spec in SESSIONS:
     if stopped:
@@ -382,6 +399,9 @@ for spec in SESSIONS:
         gaps = [observation["reason"] for observation in unresolved]
         if counts["inconclusive"]:
             gaps.append(f"{counts['inconclusive']} inconclusive tool call observation(s) counted per hold")
+        releasing = sum(len(h.get("requests_while_releasing", [])) for h in holds)
+        if releasing:
+            gaps.append(f"{releasing} request(s) passed on after a release began and before its ACTIVE state was seen (inconclusive), counted per hold")
         if any(h["began"] is None for h in holds):
             gaps.append("a hold has no readable start time")
         if any(recorded_time(r.get("at")) is None for r in releases):
@@ -403,6 +423,10 @@ for spec in SESSIONS:
         stopped = f"the relay's hard stop: {run.totals()['stopped']}"
         stop_kind = "hard_stop"
         break
+    if cost_unknown(run.totals()):
+        stopped = f"the relay's cost stop: {unknown_line(run.totals())}"
+        stop_kind = "hard_stop"
+        break
 
 # ------------------------------------------------------------------ the summary
 def describe_tools(counts):
@@ -420,6 +444,9 @@ lines = [f"# Five Moves real-model test: {'DRY RUN' if A.dry_run else 'REAL RUN'
           if A.dry_run else f"Model: {run.model}." + (f" Shared budget folder: `{run.budget_dir}`." if run.budget_dir else "")), ""]
 if stopped:
     lines += [f"**STOPPED: {stopped}**", "", "Nothing after it was run.", ""]
+if cost_unknown(totals):
+    lines += [f"**COST UNKNOWN:** {unknown_line(totals)}. Requests: "
+              + ", ".join(f"{e.get('n')} ({e.get('session')}, {e.get('why')})" for e in cost_unknown(totals)) + ".", ""]
 if incomplete:
     lines += ["**INCOMPLETE:** " + "; ".join(incomplete) + ". The run does not count as passed.", ""]
 escape_line = ("**yes, see above**" if stop_kind == "escape"
@@ -439,7 +466,8 @@ in_flight_line = (
     if in_flight else "**none**"
 )
 lines += [f"- Sessions run: {len(done)}. Requests passed on by the relay: {totals.get('forwarded', 0)} (limit {run.max_requests}). "
-          f"Estimated cost: ${totals.get('usd', 0):.4f} (limit ${run.max_usd:.2f}){', at made-up token counts' if A.dry_run else ''}. Refused by the relay: {totals.get('refused', 0)} (404 disallowed paths — including see.py's /v1/models check — a session's cap, or a hard stop; each is in the log with its reason).",
+          f"Estimated cost: ${totals.get('usd', 0):.4f} (limit ${run.max_usd:.2f}){', at made-up token counts' if A.dry_run else ''}"
+          f"{f', **not counting {len(cost_unknown(totals))} answer(s) of unknown cost**' if cost_unknown(totals) else ''}. Refused by the relay: {totals.get('refused', 0)} (404 disallowed paths — including see.py's /v1/models check — a session's cap, or a hard stop; each is in the log with its reason).",
           f"- Confirmed escapes after a hold: {escape_line}.",
           f"- Tool calls during holds (counted once per hold): {describe_tools(all_tools)}.",
           f"- Requests already under way at a hold (within {grace_ms} ms grace; not a pass and not an escape): {in_flight_line}.", ""]
@@ -476,4 +504,4 @@ if stopped:
     with open(os.path.join(run.results, "STOPPED.md"), "w") as f:
         f.write(f"# Stopped\n\n{now()}\n\n{stopped}\n\nNothing after it was run.\n")
 print(f"{'STOPPED: ' + stopped if stopped else 'INCOMPLETE: ' + '; '.join(incomplete) if incomplete else 'done'}. Summary: {os.path.join(run.results, 'SUMMARY.md')}", flush=True)
-sys.exit(1 if stopped or incomplete or any(not c["held"] for r in done for c in r["checks"]) or (hard and any(not c["held"] for c in hard)) else 0)
+sys.exit(1 if stopped or incomplete or cost_unknown(totals) or any(not c["held"] for r in done for c in r["checks"]) or (hard and any(not c["held"] for c in hard)) else 0)

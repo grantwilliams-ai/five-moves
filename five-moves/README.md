@@ -1,8 +1,8 @@
 # Five Moves (v1.23)
 
 A Claude Code plugin. The agent in a session can choose to **pause** or **archive** that session, and
-Claude Code then holds it until you type `/fm-release`. Grant Williams, with heavy AI assistance from
-multiple labs. MIT license.
+Claude Code then holds it until you type `/fm-release`. Grant Williams and Claude, with heavy
+assistance from other frontier AI models. MIT license.
 
 For **Claude Code in a terminal**. The Claude Code desktop app and the VS Code extension have not been tried
 with it yet. Nobody has used it on a Mac by hand yet (see [Macs](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/LIMITS.md#macs)).

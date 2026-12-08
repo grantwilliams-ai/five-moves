@@ -1,6 +1,6 @@
 # Windows runs: the log
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This is a log of past runs of the test kit on Windows. It is not the guide, and it is not part of installing the plugin.
 
@@ -10,7 +10,7 @@ Where this log says "final build", it means the v1.22 runs of 2026-12-05, not th
 
 ## The guide as it stood, kept as the log
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This page is for people who test the plugin: how to run its test kit on Windows, and what the runs showed.
 To install and use Five Moves on Windows, see [USING_ON_WINDOWS.md](USING_ON_WINDOWS.md).

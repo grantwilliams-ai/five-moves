@@ -1,6 +1,6 @@
 # Using Five Moves on Windows
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This page is for using the plugin on Windows. People who test the plugin use another page,
 [WINDOWS.md](WINDOWS.md). That page is not part of installing.

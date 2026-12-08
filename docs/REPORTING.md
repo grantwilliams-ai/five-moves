@@ -1,6 +1,6 @@
 # Reporting a problem
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 Type `/fm-report` by itself in Claude Code's message box. The plugin shows a block of fifteen to twenty
 lines (sixteen for an ordinary held session; its last line gives the count), saves the same block as a file in its own folder (the screen says where), and sends

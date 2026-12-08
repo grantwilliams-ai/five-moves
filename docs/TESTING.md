@@ -1,6 +1,6 @@
 # Testing Five Moves
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 Everything here runs against a scripted stand-in for the model on `127.0.0.1`: no account, no key,
 no real model. Every launch gets an empty Claude Code config folder and home of its own, so nothing of
@@ -19,7 +19,7 @@ your own Claude Code is read or changed.
 | `kit/try_it.py` | A launcher for trying the install by hand, on Linux or macOS, from a copy of this repository (it needs git as well as Python): `python3 kit/try_it.py`. No account and no model. It opens a shell of its own with an empty Claude Code, a scripted stand-in for the model, and a local copy of this repository behind the front page's install lines. |
 | `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2); and the v1.22 build of commit 0d8ac36 (1.22.0, the build on Grant's two computers), for the update from it (I8, v1.23). Not plugins to install. [kit/old/README.md](../kit/old/README.md) says so in the folder. |
 | `names.json` | The marketplace name and the repository name the install tests use. |
-| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. Its own offline tests are `test_scoring.py` (21 tests); `offline.py test` runs them. |
+| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. Its own offline tests are `test_scoring.py` (30 tests); `offline.py test` runs them. |
 
 ## Repeating a run (Linux)
 
@@ -163,7 +163,7 @@ on 2.1.337 (18 cases: 17 passed, 1 known limit; 106 of 106); T34 on 2.1.337 and 
 
 After the second and third pass, `kit/offline.py test` also runs `realmodel/test_scoring.py`
 and `kit/reading/test_library.py`. After the fifth pass the offline tests are 700. After the sixth pass they are 704, `agree.py` has 112 checks, and the kit has U53, U54 and U55; U52 gains a path of 268 UTF-16 units, and U49 and U51 check more. The reading suite is
-37 (`test_library` 12, with heading pairs and the UTC heading). The scoring tests are 21. New kit cases: A22, A23, A24, H13, T36,
+37 (`test_library` 12, with heading pairs and the UTC heading). The scoring tests were 21; after the seventh pass (the runner only: a release's two times, lines split at LF only, a cost that is unknown) they are 30. New kit cases: A22, A23, A24, H13, T36,
 T37, T38, U47, U48, U49, U50, U51, U52. U1 checks the note of a release in another session at four events. U49's
 impossible date now reaches the date check. U45 no longer skips the same-size change on Windows. U40, U45, U46 and T34 now read the one-page library. I8 reads the front page's
 "Updating" section's two fenced commands. A22 checks the view's time. U47 has 3 more words and 4 more receipts.

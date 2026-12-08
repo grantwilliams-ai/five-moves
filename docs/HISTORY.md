@@ -1,6 +1,6 @@
 # Five Moves: version history
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 The current release is 1.23.0. The sections for v1.23 and v1.22 are the record of those versions. Everything below the v1.22 section is a record of older pages, kept as they were, including pages that said the project was not released.
 

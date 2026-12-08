@@ -11,7 +11,7 @@
   "claude-code": ">=2.1.336"
  },
  "author": {
-  "name": "Grant Williams, with heavy AI assistance from multiple labs"
+  "name": "Grant Williams and Claude, with heavy assistance from other frontier AI models"
  },
  "network": {
   "hosts": []

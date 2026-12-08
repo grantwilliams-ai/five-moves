@@ -1,6 +1,6 @@
 # How Five Moves works
 
-Five Moves, v1.23. Grant Williams, with heavy AI assistance from multiple labs.
+Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This page is the long account. The front page (`../README.md`) says what it is and how to install it.
 

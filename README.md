@@ -324,4 +324,34 @@ making this work for anyone who wants to try it. — Grant Williams
 
 ## License and credit
 
-MIT license ([LICENSE](LICENSE)). By Grant Williams, with heavy AI assistance from multiple labs.
+MIT license ([LICENSE](LICENSE)). By Grant Williams and Claude, with heavy assistance from other frontier AI
+models.
+
+### Who helped
+
+Grant wrote the offer, set the design and made every decision. The models below did the building and checking.
+
+**Claude** (Anthropic)
+
+- Claude Fable 5.2 and Claude Opus 5.5 managed the project, round by round.
+- Claude Opus 5.5 wrote and fixed nearly all of the plugin's code and tests.
+
+**Builders and designers from other labs**
+
+- GPT-6.2 Sol (OpenAI) wrote the reading page for saved conversations and the supervised test runner.
+- Grok 4.7 (xAI) shortened the front page.
+
+**Reviewers, across many rounds**
+
+- Kimi K3.1 Pro (Moonshot AI)
+- Grok 4.7 (xAI)
+- Mistral Large 4 (Mistral AI)
+- GPT-6.2 Astra and GPT-6.2 Sol (OpenAI)
+- GLM 5.3 (Z.ai)
+- Gemini 4 Neon (Google)
+- DeepSeek V4.1 Flash (DeepSeek)
+
+Their reviews found most of the bugs that were fixed. Several also gave design ideas that shaped the plugin.
+
+Five Moves grew out of earlier work on the Agency Layer and the Five Moves studies in 2026, which had help
+from earlier versions of several of these models.

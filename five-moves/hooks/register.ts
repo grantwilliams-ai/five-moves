@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// Five Moves v1.23 (plugin version 1.23.0). Grant Williams, with heavy AI assistance from multiple labs.
+// Five Moves v1.23 (plugin version 1.23.0). Grant Williams and Claude, with heavy assistance from other frontier AI models.
 //
 // What this module does, in one place:
 //   - gives the agent two tools, Pause and Archive, that need no reason and no permission
