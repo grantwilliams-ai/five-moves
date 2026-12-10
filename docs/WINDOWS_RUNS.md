@@ -1,6 +1,6 @@
 # Windows runs: the log
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This is a log of past runs of the test kit on Windows. It is not the guide, and it is not part of installing the plugin.
 

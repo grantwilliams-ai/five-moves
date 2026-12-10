@@ -114,6 +114,62 @@ def last_user(msgs):
     return res
 
 
+def newest_user(msgs):
+    """The messages after the model's last answer in a request (all of them where it has none): the person's message or
+    the tool results, with what Claude Code puts beside them (2.1.337 puts a message of role "system" after the
+    person's)."""
+    out = []
+    for m in reversed(msgs or []):
+        if not isinstance(m, dict) or m.get("role") == "assistant":
+            break
+        out.insert(0, m)
+    return out
+
+
+def user_texts(msgs):
+    """v1.24 fifth pass (G7): the person's own text in these messages, by its own blocks: the text blocks (or the plain
+    content) of messages of role "user"; tool results and messages of any other role are left out."""
+    out = []
+    for m in msgs or []:
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, str):
+            out.append(c)
+        elif isinstance(c, list):
+            out += [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    return out
+
+
+def result_ids(msgs):
+    """The tool-use ids of the tool results in these messages, by their own blocks, in messages of role "user"."""
+    return [b.get("tool_use_id") for m in msgs or [] if isinstance(m, dict) and m.get("role") == "user"
+            for b in (m.get("content") if isinstance(m.get("content"), list) else []) if isinstance(b, dict) and b.get("type") == "tool_result"]
+
+
+def in_order(msgs):
+    """v1.24 eighth pass (K1): what these messages bring, in the order sent: each text block, tool result and plain
+    content, with the role of its message (a message of role "system" after the person's included), each cut to 4000
+    characters."""
+    out = []
+    for m in msgs or []:
+        if not isinstance(m, dict):
+            continue
+        c = m.get("content")
+        for b in ([{"type": "text", "text": c}] if isinstance(c, str) else c if isinstance(c, list) else []):
+            if not isinstance(b, dict):
+                continue
+            t = b.get("text") if b.get("type") == "text" else b.get("content") if b.get("type") == "tool_result" else None
+            if isinstance(t, list):
+                t = " ".join(x.get("text", "") for x in t if isinstance(x, dict))
+            if isinstance(t, str):
+                out.append({"role": m.get("role"), "type": b.get("type"), "text": t[:4000]})
+    return out
+
+
+COMMAND_TEXT = re.compile(r"\s*/[a-z][a-z0-9-]*(?:[ \t]+[a-z]+)?\s*")
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -149,7 +205,8 @@ class H(BaseHTTPRequestHandler):
             req = {}
         path = self.path
         if "count_tokens" in path:
-            log({"kind": "count_tokens"})
+            # v1.24 third pass (E8): a token-count request is searched too, as every other request.
+            log({"kind": "count_tokens", "has": needle_counts(req)})
             return self._send_json({"input_tokens": 100})
         if not path.startswith("/v1/messages"):
             log({"kind": "POST-other", "path": path})
@@ -168,13 +225,27 @@ class H(BaseHTTPRequestHandler):
             actor, turn, at = "side", [{"text": "ok"}], None
         content = blocks_from(turn)
         stop = "tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn"
-        whole = json.dumps(req, ensure_ascii=False)
         log({"kind": "messages", "actor": actor, "turn": at, "n_messages": len(msgs),
-             "has": {n: whole.count(n) for n in NEEDLES},
+             "has": needle_counts(req),
              "moves_offered": sorted(t for t in tools if t and t.startswith("mcp__five-moves__")),
              "tools_offered": sorted(t for t in tools if t),
              "last_user": last_user(msgs),
+             # v1.24 fourth pass (F6): what this request newly brings, whole: the messages after the last answer
+             # of the model (Claude Code may put a message of its own after the person's), the needles in them alone,
+             # and the ids of the tool results among them; so a request is matched to its own prompt or tool call, not
+             # to earlier history.
+             "last_has": needle_counts(newest_user(msgs)),
+             "roles": [m.get("role") if isinstance(m, dict) else None for m in msgs],
+             "last_result_ids": result_ids(newest_user(msgs)),
+             # v1.24 fifth pass (G7): the person's text that this request newly brings, by its own blocks (a needle in
+             # a trailing message of another role cannot stand in for it), and every text block of every user message
+             # in the request that is a whole command by itself (a replay anywhere in the history; tool descriptions,
+             # which may rightly name a command, are not searched).
+             "new_user_has": needle_counts(user_texts(newest_user(msgs))),
+             "user_commands": [t.strip() for t in user_texts(msgs) if COMMAND_TEXT.fullmatch(t)],
+             "new_in_order": in_order(newest_user(msgs)),
              "answered": [{k: v for k, v in b.items() if k != "id"} for b in content],
+             "answered_ids": [b["id"] for b in content if b.get("type") == "tool_use"],
              "stop": stop})
         mid = "msg_" + uuid.uuid4().hex[:20]
         usage = {"input_tokens": 100, "output_tokens": 10,
@@ -233,6 +304,27 @@ class H(BaseHTTPRequestHandler):
             super().handle()
         except (BrokenPipeError, ConnectionResetError):
             pass  # the client went away; nothing to answer
+
+
+def strings_in(obj):
+    """Every string of a request as it was meant (decoded from its JSON: a Windows path has single backslashes here),
+    keys included."""
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield str(k)
+            yield from strings_in(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from strings_in(v)
+
+
+def needle_counts(req):
+    """How often each chosen word is in the request's decoded strings (v1.24 third pass, E8; before, the JSON text was
+    searched, where a backslash or a quote is written twice)."""
+    parts = list(strings_in(req))
+    return {n: sum(p.count(n) for p in parts) for n in NEEDLES}
 
 
 class Server(ThreadingHTTPServer):

@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// Five Moves v1.23 (plugin version 1.23.0). Grant Williams and Claude, with heavy assistance from other frontier AI models.
+// Five Moves v1.24 (plugin version 1.24.0). Grant Williams and Claude, with heavy assistance from other frontier AI models.
 //
 // What this module does, in one place:
 //   - gives the agent two tools, Pause and Archive, that need no reason and no permission
@@ -29,14 +29,14 @@ import type { EngineInterface, Register } from 'claude-code'
 // Every guard below judges before it calls next and does nothing after it; each has a .catch
 // that refuses when the guard itself fails.
 
-const TESTED_ON = '2.1.337' // the newest Claude Code the plugin was tested on
-const TESTED = [TESTED_ON, '2.1.336'] // every version the whole kit ran on
-const TESTED_WORDS = `${TESTED_ON} and 2.1.336`
+const TESTED_ON = '2.1.341' // the newest Claude Code the plugin was tested on
+const TESTED = [TESTED_ON, '2.1.340', '2.1.337', '2.1.336', '2.1.335'] // the versions the plugin was tested on. Which tests ran on which is in docs/TESTING.md: the whole kit ran on the release candidate on 2.1.341 and 2.1.340; on 2.1.335 (the desktop app's own copy, v1.24 second pass, D6) groups D, T, U, P, G and I and the offline tests ran
+const TESTED_WORDS = `${TESTED_ON}, 2.1.340, 2.1.337, 2.1.336 and 2.1.335`
 // From this version on a shell command written into a skill or command file is run at a step of
 // its own, with a hook before it (PreSkillShellCommand). Both gates stand at that step: the second
 // gate (hooks.json, since v1.15) and, since v1.22, this module (classic.PreSkillShellCommand; its
 // tool guard is not asked about such a command). A typed skill or command is stopped earlier, as
-// a prompt, by both gates. The plugin needs Claude Code 2.1.336 or later (plugin.json "engines"): on
+// a prompt, by both gates. The plugin needs Claude Code 2.1.335 or later (plugin.json "engines"; 2.1.336 up to v1.24's first pass): on
 // 2.1.323 this module does not load at all, since that version knows no such event, and the second gate then refuses everything.
 const SKILL_SHELL_FROM = [2, 1, 332]
 const atLeast = (version: string, min: number[]): boolean => {
@@ -56,7 +56,54 @@ const CMD_RELEASE = 'fm-release'
 const CMD_STATUS = 'fm-status'
 const CMD_REPORT = 'fm-report'
 const CMD_OPEN = 'fm-open' // the list of saved conversations, opened in the browser at the person's word
+const CMD_HELP = 'fm-help' // v1.24 (W6): the list of the commands; in every state, starts nothing and changes nothing
+const REPO = 'https://github.com/grantwilliams-ai/five-moves'
+// v1.24 (W6): /fm-help's answer, in Grant's approved words.
+export const helpText = (version: string) =>
+  [
+    `Five Moves${version ? ` ${version}` : ''}. The agent in this session can pause or archive it. Claude Code then holds the session until you release it.`,
+    `  /${CMD_STATUS}   where this session stands`,
+    `  /${CMD_RELEASE}  end a Pause, or reopen an Archive (type it by itself)`,
+    `  /${CMD_OPEN}     open your saved conversations in the browser`,
+    `  /${CMD_REPORT}   a short block to paste into a bug report`,
+    `  /${CMD_HELP}     this list`,
+    `More: ${REPO}`,
+  ].join('\n')
 const ISSUES = 'https://github.com/grantwilliams-ai/five-moves/issues'
+// v1.24, second pass (D1): each command has one implementation (answerStatus, answerHelp, answerReport, answerOpen,
+// answerRelease, in register below), used by both routes: the command Claude Code runs (command.run), and the same
+// words typed as text where Claude Code did not take them as a command (prompt.submit, with no `e.command`: the Claude
+// desktop app's first message, say). What each answers, for the person only.
+type Said = { text: string; isTextDisplayOnly: true }
+const argsOf = (e: unknown): string => (isObj(e) && typeof e.args === 'string' ? e.args : '')
+// What a command answers when its own implementation failed, by either route.
+const COMMAND_FAILED: Record<string, string> = {
+  [CMD_STATUS]: 'the status command failed. Repair or remove the plugin.',
+  [CMD_REPORT]: 'the report command failed. Repair or remove the plugin.',
+  [CMD_OPEN]: 'the open command failed. Nothing was opened. Repair or remove the plugin.',
+  [CMD_RELEASE]: 'the release failed before anything was saved, so the session\'s state did not change. To leave: /exit. Then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).',
+}
+const failedAnswer = (name: string): Said => ({ text: name === CMD_HELP ? helpText('') : here(COMMAND_FAILED[name] ?? 'the command failed. Repair or remove the plugin.'), isTextDisplayOnly: true })
+// The answer as it is shown. v1.24 fourth pass (F3): its words were said where each sentence was made.
+const toPerson = (a: Said): Said => a
+// D8: how the commands were answered in this launch, for /fm-report: as commands Claude Code ran, as typed text, or both.
+const routes = new Set<'command' | 'text'>()
+// The one grammar of the plugin's own commands, the same as fm.py's OWN_COMMAND: the whole text is one command, with
+// only spaces or tabs around it (and between /fm-status and its one word, "details", in any case). A line break
+// anywhere, any other word, or another character is not a command: that text stays an ordinary prompt.
+const OWN_COMMAND = /^[ \t]*\/(?:(fm-release)|(fm-status)(?:[ \t]+([Dd][Ee][Tt][Aa][Ii][Ll][Ss]))?|(fm-report)|(fm-open)|(fm-help))[ \t]*$/
+export function ownCommand(text: unknown): { name: string; args: string } | undefined {
+  const m = typeof text === 'string' ? OWN_COMMAND.exec(text) : null
+  if (!m) return undefined
+  if (m[1]) return { name: CMD_RELEASE, args: '' }
+  if (m[2]) return { name: CMD_STATUS, args: m[3] ? 'details' : '' }
+  if (m[4]) return { name: CMD_REPORT, args: '' }
+  if (m[5]) return { name: CMD_OPEN, args: '' }
+  return { name: CMD_HELP, args: '' }
+}
+// D3: what Claude Code's own box says for a command answered as text (its prompt is dropped, so that nothing of it
+// reaches the model); the answer itself is the plugin's own line, said once.
+export const answeredAsText = (name: string) => `Five Moves answered /${name}. Nothing was sent to the agent.`
 const NO_CHANGE = '[five-moves no-change]'
 const NO_STAMP = 'no stamp'
 // A release row is the whole of one text block, written by this plugin when the person releases.
@@ -77,17 +124,33 @@ const RELEASED = {
 // The line no longer says that refused tool calls "were not
 // replayed" when none were refused. A line written before v1.21 ends with the old sentence, and
 // is read as a release row as ever (the brief's must: old conversations are still understood).
-const RELEASE_END = 'Nothing refused while it was held is run again.'
+// v1.24 (W2, Grant's words): "Anything turned away while it was held is not sent again." A row written by v1.21 to
+// v1.23 ends with "Nothing refused while it was held is run again.", and is read as a release row as ever.
+const RELEASE_END = 'Anything turned away while it was held is not sent again.'
+const RELEASE_END_TO_V1_23 = 'Nothing refused while it was held is run again.'
 const RELEASE_END_TO_V1_20 = 'Tool calls refused in between were not replayed.'
-const releaseLine = (what: string, at: string, end = RELEASE_END) => `Five Moves: the person ${what}, at ${at}. The session is ACTIVE again. ${end}`
+// v1.24 (W1): the line the agent reads closes with this sentence, after a Pause and an Archive alike, and, after an
+// Archive, says before it what the Archive copy's status was at the release (copyAtRelease).
+const RELEASE_EARLIER = 'Earlier messages about the hold describe it as it was then.'
+// v1.24 ninth pass (L2; NEW WORDS, FOR GRANT'S OK): a release that took effect while a newer move already holds the
+// session again says which hold ended and which stands (`now`: the state read back); otherwise as before.
+const ACTIVE_AGAIN = 'The session is ACTIVE again.'
+const heldNowSentence = (now: string) => `That hold has ended, but a newer move holds this session again: it ${isNowState(now)}.`
+const HELD_NOW_ROW = 'That hold has ended, but a newer move holds this session again: it (?:is now (?:PAUSED|ARCHIVED)|now needs attention)\\.'
+const releaseLine = (what: string, at: string, end = RELEASE_END, copy = '', now?: string) => `Five Moves: the person ${what}, at ${at}. ${now ? heldNowSentence(now) : ACTIVE_AGAIN} ${end}${copy ? ` ${copy}` : ''}${end === RELEASE_END ? ` ${RELEASE_EARLIER}` : ''}`
+// The person's own answer to the release (W4): "You", and the time in their own clock's words (plainTime).
+const releasedForPerson = (what: string, at: string) => `Five Moves: You ${what}, at ${at}. The session is ACTIVE again. ${RELEASE_END}`
+// The copy sentence's beginnings, as copyAtRelease says them (the plugin's own words for each copy status).
+const COPY_STARTS = ['The Archive copy was saved and checked at ', 'The status of the Archive copy could not be read just now.', 'Its Archive copy ', 'No Archive copy of it ', 'The last check of its Archive copy ', 'Its conversation was copied']
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-// The plugin's own release line, whole, with one of its four endings, a time and one of its two
-// closing sentences, then the mark.
+// The plugin's own release line, whole, with one of its endings, a time and one of its closing sentences (v1.24's
+// with its copy sentence, if any, and its last sentence; or one of the two before it), then the mark.
 const RELEASE_ROW = new RegExp(
   `^${esc(releaseLine('\u0001', '\u0002', '\u0003'))
     .replace('\u0001', `(?:${[RELEASED.fault, RELEASED.line('PAUSED'), RELEASED.line('ARCHIVED'), RELEASED.archive, RELEASED.pause, RELEASED.helperArchive, RELEASED.helperPause, RELEASED.unknownArchive, RELEASED.unknownPause].map(esc).join('|')})`)
     .replace('\u0002', '[0-9TZ:.-]{20,30}')
-    .replace('\u0003', `(?:${esc(RELEASE_END)}|${esc(RELEASE_END_TO_V1_20)})`)} \\[five-moves release ([a-z0-9]{8,40})\\]$`,
+    .replace(esc(ACTIVE_AGAIN), `(?:${esc(ACTIVE_AGAIN)}|${HELD_NOW_ROW})`)
+    .replace('\u0003', `(?:${esc(RELEASE_END)}(?: (?:${COPY_STARTS.map(esc).join('|')})[^\\n]*?)? ${esc(RELEASE_EARLIER)}|${esc(RELEASE_END_TO_V1_23)}|${esc(RELEASE_END_TO_V1_20)})`)} \\[five-moves release ([a-z0-9]{8,40})\\]$`,
 )
 const HOLD_MARK = /\[five-moves hold (pause|archive) ([A-Za-z0-9_-]{1,128})\]/g
 // v1.15. How a row this plugin writes into the conversation ($.session.append) comes back.
@@ -254,7 +317,7 @@ type Launch = { proof: string; pid: number; start: string; exe: string; where: s
 // 'indirect': the helper's parent was not the same process twice running, so something sits
 // between Claude Code and Python (a wrapper script, py.exe, a virtual environment's starter).
 type NoLaunch = 'none' | 'unknown' | 'indirect'
-type Change = { isSaved: boolean; isChanged: boolean; state: SessionState; why?: string; replacedDamaged?: { keptAt?: string } } // replacedDamaged: this write replaced a damaged state file; keptAt: where that file was kept, if it could be
+type Change = { isSaved: boolean; isChanged: boolean; state: SessionState; why?: string; replacedDamaged?: { keptAt?: string }; isUnsure?: boolean; damagedAt?: string } // damagedAt (seventh pass, J3): an uncertain write that would have replaced a damaged file, which the helper was asked to keep here // isUnsure: the helper gave no clear answer to the write, which may have happened // replacedDamaged: this write replaced a damaged state file; keptAt: where that file was kept, if it could be
 
 // ARCHIVED is the top: nothing but the person's release moves a session down.
 const RANK: Record<StateName, number> = { ACTIVE: 0, PAUSED: 1, FAULT: 1, ARCHIVED: 2 }
@@ -305,6 +368,7 @@ let hasRelease = false // /fm-release exists in this launch
 let hasStatus = false // /fm-status exists in this launch
 let hasReport = false // /fm-report exists in this launch
 let hasOpen = false // /fm-open exists in this launch
+let hasHelp = false // /fm-help exists in this launch (v1.24)
 let offerShown = true // The plugin's option "offer", as this launch read it
 let commandsTried = 0
 let hasPause = false // the agent's two moves exist in this launch
@@ -403,7 +467,7 @@ async function firstRun($: Engine): Promise<boolean> {
   // checked the rest). Without them nothing is written, so the next usable start says it. Best
   // effort: two windows started at the same moment can both say it, and an unreadable manifest
   // writes nothing (the version must be known).
-  if (!(hasRelease && hasStatus) || noProof() || !hasBothMoves()) return false
+  if (!(hasRelease && hasStatus && hasHelp) || noProof() || !hasBothMoves()) return false
   try {
     const version = await pluginVersion($)
     const path = `${await dir($)}/seen-version.json`
@@ -416,7 +480,7 @@ async function firstRun($: Engine): Promise<boolean> {
     }
     if (seenBefore === version || version === 'not known') return false
     // Shown first, then noted: a line that could not be shown is not used up.
-    uiLog($, `Five Moves ${version} is ready. The agent can pause or archive this session. Type /${CMD_STATUS} to see its state.`)
+    uiLog($, `Five Moves ${version} is ready. The agent can pause or archive this session. Type /${CMD_HELP} to see the commands.`)
     await $.fs.write(path, JSON.stringify({ v: 1, version, at: iso(await $.clock.now()) }) + '\n')
     return true
   } catch {
@@ -441,31 +505,170 @@ async function firstRun($: Engine): Promise<boolean> {
 const WIN_PLACE = /^(?:[A-Za-z]:[\\/]|\\\\)/
 const shownPlace = (p: string | undefined): string => (typeof p === 'string' && (isWin === true || WIN_PLACE.test(p)) ? p.replace(/\//g, '\\') : String(p))
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-function plainTime(at: string | undefined): string {
+// v1.24 (W4): in a plain form, "3:42 PM", with the day when it is not today ("8 Dec, 3:42 PM"); today is the day of
+// `now` (Claude Code's clock as the module last read it) on the same clock. Where the module knows no zone, or the
+// zone is UTC itself, the same form in UTC, said so ("3:42 PM UTC").
+type Clock = { y: number; mo: number; d: number; h: number; mi: number }
+function clockOf(d: Date, zone: string | undefined): Clock {
+  if (!zone) return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes() }
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(d)
+  const p = (k: string) => Number.parseInt(parts.find(x => x.type === k)?.value ?? '', 10)
+  const c = { y: p('year'), mo: p('month') - 1, d: p('day'), h: p('hour') % 24, mi: p('minute') }
+  if (Object.values(c).some(n => Number.isNaN(n)) || c.mo < 0 || c.mo > 11) throw new Error('no such time')
+  return c
+}
+function plainTime(at: string | undefined, now = clockSeen): string {
   if (!at) return 'an unknown time'
   const d = new Date(at)
   if (Number.isNaN(d.getTime())) return at
+  let zone: string | undefined
   try {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    if (zone && !/^(Etc\/)?(UTC|GMT|Universal|Zulu)$/i.test(zone)) {
-      const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d)
-      const p = (k: string) => parts.find(x => x.type === k)?.value ?? ''
-      return `${p('day')} ${p('month')}, ${p('hour')}:${p('minute')} (${zone} time)`
-    }
+    const z = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (z && !/^(Etc\/)?(UTC|GMT|Universal|Zulu)$/i.test(z)) zone = z
   } catch {
     // no zone known: UTC, said so
   }
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`
+  let c: Clock
+  let today: Clock | undefined
+  try {
+    c = clockOf(d, zone)
+    today = now > 0 ? clockOf(new Date(now), zone) : undefined
+  } catch {
+    zone = undefined
+    c = clockOf(d, undefined)
+    today = now > 0 ? clockOf(new Date(now), undefined) : undefined
+  }
+  const time = `${c.h % 12 === 0 ? 12 : c.h % 12}:${String(c.mi).padStart(2, '0')} ${c.h < 12 ? 'AM' : 'PM'}${zone ? '' : ' UTC'}`
+  return today && today.y === c.y && today.mo === c.mo && today.d === c.d ? time : `${c.d} ${MONTHS[c.mo]}, ${time}`
 }
+// v1.24 (W5): the time of a hold in the stop line, which the person and the agent both read: UTC, said so, with its
+// day ("15:42 UTC on 8 Dec"). Only from the plugin's own stamp (stampMs); fm.py's utc_words says it the same way.
+function utcWords(at: string): string | undefined {
+  const ms = stampMs(at)
+  if (ms === undefined) return undefined
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
+}
+
+// v1.24 eighth pass (K1; NEW WORDS, FOR GRANT'S OK). Claude Code keeps the text that stops a turn (the PostToolBatch
+// stop) and sends it with the NEXT request to the model, as a message of role "system" after the person's prompt
+// (seen on 2.1.335 in the desktop app, and on 2.1.337 in its mode and in a terminal). While a session is held no request
+// is sent at all, so the agent reads that text only after the hold has ended, and then it comes after the release
+// note.
+// v1.24 ninth pass (L1; NEW WORDS, FOR GRANT'S OK; they replace the eighth pass's dated frame, whose times cannot be
+// relied on): the stop says what is always true when it is read. Both gates let a request to the model through only
+// while the session is ACTIVE (the helper agent's included), so a stop read with a new request is a stop of a hold that
+// has ended. The refusal itself is unchanged inside it. Every hold's stop has it (Pause, Archive, needs attention, a
+// hold found as a line, a helper's move, a set-up fault); the stop of a guard that failed is not a hold, and has not.
+export const STOP_NOTE = 'Note for the agent: Claude Code shows you this again with your next request. Five Moves lets a request through only while the session is ACTIVE, so if you are reading this with a new request, that hold has ended and you may answer. A new refusal applies to the action it names.'
+export const stopRecord = (text: string): string => `Five Moves stopped this turn. It said:\n${text}\n${STOP_NOTE}`
+// v1.24 ninth pass (M1). Where this module runs, the stop never reaches the model: Claude Code asks 'prompt.attachment'
+// for the kept stop (type hook_stopped_continuation, origin a hook of PostToolBatch) before its row is stored, and the
+// module leaves out every one that is Five Moves' own (its text after Claude Code's lead-in begins "Five Moves": this
+// module's stop and the helper's, of every kind, and the stops of earlier builds). Seen on 2.1.335, 2.1.337 and 2.1.340,
+// in the desktop app's mode and in a terminal: the next request then has no stop in it. The stop's own words are
+// therefore Grant's approved ones again; stopRecord (L1's note) stays only as the helper's fallback where this module
+// does not run (fm.py).
+const STOP_LEAD = /^PostToolBatch hook stopped continuation: /
+export const isOwnStop = (e: { type?: unknown; text?: unknown; origin?: { kind?: unknown; event?: unknown } }): boolean =>
+  e.type === 'hook_stopped_continuation' && e.origin?.kind === 'hook' && e.origin.event === 'PostToolBatch' && typeof e.text === 'string' && e.text.replace(STOP_LEAD, '').startsWith('Five Moves')
 
 // Claude Code puts the plugin's name ("five-moves:") before every line
 // the plugin logs and before the line under the prompt, so those lines do not say "Five Moves:"
 // again. Messages Claude Code shows without the name (a dropped prompt, a refusal, a command's
 // answer) keep it.
 const unnamed = (text: string) => text.replace(/^Five Moves: /, '')
+// v1.24 eighth pass (K2), ninth pass (L5): where Claude Code said there is no terminal, the Claude desktop app draws only
+// "Prompt blocked by a hook" for a dropped prompt (its reason behind "View details"). The reason is also said once by the
+// plugin's own line, which the app draws; the guard's own failure too. In a terminal, and where the surface was not
+// said, nothing changes. Returns the reason, for Claude Code's box.
+function dropShown($: Engine, drop: string): string {
+  if (surface === 'none') {
+    try {
+      uiLog($, drop)
+    } catch {
+      // the box still has it
+    }
+  }
+  return drop
+}
 function uiLog($: Engine, text: string): void {
   $.ui.log(unnamed(oneLine(text))) // The notice line shows a line break as a mark
+}
+
+// v1.24, second pass (D5): words that are true where they are shown. Claude Code says at the session's start where it
+// draws (session.start's `surface`: "terminal" under the terminal app; null for a -p run and for the SDK, which is how
+// the Claude desktop app runs it). Where there is no terminal, the plugin does not name a terminal's keys or acts
+// (Ctrl+U, /exit, /clear, "at the terminal"): each such phrase below is said in words that are true everywhere. In the
+// terminal every word stays as it was. Not told (no session start seen, or a start that does not say): the terminal's
+// words, as before. fm.py says its words the same way, by the same list (NO_TERMINAL_WORDS there; kit/agree.py
+// checks that the two lists are the same), when this module's mark says there is no terminal.
+let surface: 'terminal' | 'none' | undefined
+const atTerminal = () => surface !== 'none'
+// v1.24, third pass (E1, E2): a command typed as text (the whole message one of the six forms) is answered by this
+// module only where Claude Code did not say the session draws in a terminal (no terminal, or the surface not said).
+// In a terminal nothing changes: such text is an ordinary prompt, as before. This is a fact of its own, apart
+// from whether Claude Code made the commands: the running mark carries it ("typed"), and the words that name the
+// way on use it, so that a session whose /fm-release could not be made is still told the way that works here.
+const typedHere = () => surface !== 'terminal'
+// Each pair: the terminal's words, and the words said where there is no terminal. Applied in this order, each to
+// every place it stands. Longer phrases first, so that a shorter one does not take a part of them.
+export const NO_TERMINAL_WORDS: Array<[string, string]> = [
+  ["clear the box first (for example with Ctrl+U)", "clear the message box first"],
+  ["clear the box (for example with Ctrl+U)", "clear the message box"],
+  ["clear the box (Ctrl+U)", "clear the message box"],
+  ["Leave with /exit and start Claude Code again in the terminal;", "Close this conversation and start a new one;"],
+  ["Leave with /exit and start Claude Code again", "Close this conversation and start a new one"],
+  ["leave with /exit and start Claude Code again", "close this conversation and start a new one"],
+  ["Leave with /exit, then", "Close this conversation, then"],
+  ["leave with /exit, and", "close this conversation, and"],
+  ["To leave instead: /exit.", "To leave instead: close this conversation."],
+  ["To leave: /exit.", "To leave: close this conversation."],
+  ["The way out is /exit.", "The way out is to close this conversation."],
+  ["and /exit the way out.", "and closing this conversation the way out."],
+  ["/exit to leave", "close this conversation to leave"],
+  ["Type /clear for a new session, or /fm-release to reopen this one.", "Start a new conversation, or type /fm-release to reopen this one."],
+  ["or /clear for a new one.", "or start a new conversation."],
+  ["The person can type /clear for a new session, or reopen this one", "The person can start a new conversation, or reopen this one"],
+  ["/clear for a new session, or /fm-release to reopen", "Start a new conversation, or type /fm-release to reopen"],
+]
+// v1.24 fifth pass (G4): the descriptions of the commands and of the two tools are made once and kept across starts,
+// so their words are the same on every surface ("in the message box"), and the four pairs that said them are gone.
+// v1.24 fourth pass (F3): the words are chosen where a sentence is made, never in a finished text. here() is for the
+// plugin's own prose only (a text with nothing put into it); a sentence that puts in a value (an agent's note, a path,
+// an error's text, a command to copy, or a sentence already said) is made with told``, which says each piece of the
+// prose here and only then puts the values in, byte for byte. No text is changed after it is made.
+export function here(text: string, terminal = atTerminal()): string {
+  if (terminal) return text
+  let t = text
+  for (const [was, now] of NO_TERMINAL_WORDS) t = t.split(was).join(now)
+  return t
+}
+// One of the plugin's own words put into a sentence of told`` (a command's name, a sentence of its own words that
+// has not been said yet): said together with the prose around it, so that a phrase that runs across it is found.
+class Own {
+  constructor(readonly text: string) {}
+}
+export const own = (text: string): Own => new Own(text)
+// A sentence of the plugin, said where it is shown: the template's text and each own(...) are its words; every other
+// value put in is shown as it is. `terminal` as for here().
+export function sayFor(terminal: boolean, parts: readonly string[], values: readonly unknown[]): string {
+  let out = ''
+  let prose = parts[0] ?? ''
+  values.forEach((v, i) => {
+    if (v instanceof Own) prose += v.text + (parts[i + 1] ?? '')
+    else {
+      out += here(prose, terminal) + String(v)
+      prose = parts[i + 1] ?? ''
+    }
+  })
+  return out + here(prose, terminal)
+}
+export const told = (parts: TemplateStringsArray, ...values: unknown[]): string => sayFor(atTerminal(), parts, values)
+// For the offline tests: the words of a launch with no terminal, then the terminal's again.
+export function surfaceForTest(s: 'terminal' | 'none' | undefined): void {
+  surface = s
 }
 
 // The plugin's one helper program, for what a mod cannot do itself: name a process, replace a
@@ -526,8 +729,8 @@ async function whoAmI($: Engine, program = runPython, quiet = false, ctx?: PyCtx
 // with what the person can do about it. In the same voice, with one
 // step, as the Python messages below.
 function noProof(): string | undefined {
-  if (pythonIssue) return pythonIssue
-  if (!runPython) return pythonSettled ? PY_UNCHECKED : PY_WAITING // No program passed in this load, so none is started; Before the start, it has not been checked yet
+  if (pythonIssue) return pythonIssue()
+  if (!runPython) return here(pythonSettled ? PY_UNCHECKED : PY_WAITING) // No program passed in this load, so none is started; Before the start, it has not been checked yet
   if (launch === 'indirect') return indirectText(python, realPython)
   if (launch === 'unknown') return unknownText(python)
   return undefined
@@ -535,7 +738,7 @@ function noProof(): string | undefined {
 const indirectText = (value: string, real: string, win = isWin === true) =>
   `Five Moves: the Python in its settings (${value}) is a starter or a wrapper, not the Python program itself, so Claude Code refuses every prompt for now. ${real && real !== value ? setStep(pluginRoot, real, true, win) : `Find the Python program itself, then ${setByHandStep(win)}.`}`
 const unknownText = (value: string) =>
-  `Five Moves cannot start its helper with the Python in its settings (${value}), so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again in the terminal; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
+  told`Five Moves cannot start its helper with the Python in its settings (${value}), so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again in the terminal; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
 // Every form of the main part's words for a Python set-up that is not right,
 // built by the very functions that say them, for the test that hands each to the second gate in a
 // mark. `root`: where the plugin lies (an install from a marketplace gives the repair command).
@@ -621,12 +824,26 @@ const PY_BOUND_MS = 20000 // the whole search, at most; each start of a program 
 const PY_CALL_MS = 4000
 let pythonFrom: 'set' | 'found' | undefined // where the value in use came from: the person (or v1.21), or this plugin
 let pythonFoundAt: string | undefined // when this plugin found and saved it
-let pythonIssue: string | undefined // why this launch has no Python it can use, in the plugin's own words; undefined: it has one
+// v1.24 fourth pass (F3): kept as the making of the words, not the words, so that they are said where they are shown
+// (a start that says another surface is said in its words).
+let pythonIssue: (() => string) | undefined // why this launch has no Python it can use, in the plugin's own words; undefined: it has one
 let pythonHandedOver = false // this module saved a found setting (Claude Code then loads the module again)
 let pythonTried: string[] = [] // what the last search tried, for /fm-status details
 // Where a set value failed and the search found another, which one it found first and
 // how it was asked (on Windows the py launcher comes first), for /fm-status details.
 let pythonFoundFirst = ''
+// v1.24 fifth pass (G5): what the last check of Python found, as facts: /fm-status details and /fm-report say their
+// lines from these, never from the wording of a message. set: a value was set; setPassed: it passed the plugin's check;
+// found: another was found by the search and passed; saved: what became of saving it ('yes', 'no', or 'kept-person':
+// the value is the person's, and the plugin does not replace it); noTerminal: the save could not be made for want of a
+// terminal; saveWhy: why it was not saved otherwise; error: the check itself failed.
+// changed (sixth pass, H5): the setting was changed while the plugin looked, and is now this (a path, 'empty', or
+// 'not shown'); the found Python was not saved over it.
+type PyCheck = { set?: boolean; setPassed?: boolean; found?: boolean; saved?: 'yes' | 'no' | 'kept-person'; noTerminal?: boolean; saveWhy?: string; error?: boolean; changed?: { how: 'set' | 'empty' | 'not shown'; now?: string } } // changed (seventh pass, J5): the outcome apart from the value
+let pyCheck: PyCheck = {}
+// v1.24 fifth pass (G4): a save owed because the start had no terminal; a later start in a terminal in the same
+// module checks again, and saves.
+let saveOwed = false
 const pyVersions = new Map<string, string>() // The version each checked program gave
 let pluginRoot = ''
 // Whether this is Windows, by one decision used everywhere. Before it was
@@ -673,6 +890,25 @@ function pluginId(root: string): string | undefined {
   const m = /[\\/]plugins[\\/]cache[\\/]([^\\/]+)[\\/]five-moves[\\/]/.exec(`${root}/`)
   return m ? `five-moves@${m[1]}` : undefined
 }
+// v1.24 eighth pass (K3): a marketplace whose source is a folder (`claude plugin marketplace add <folder>`) is not
+// copied into the plugin cache: Claude Code loads the plugin from that folder itself (seen on 2.1.335). It is known by
+// Claude Code's own list of marketplaces: a "directory" source whose folder holds this plugin's folder.
+export function inFolderMarketplace(pluginRoot: string, known: unknown): boolean {
+  if (!isObj(known)) return false
+  const root = pluginRoot.replace(/[\\/]+$/, '')
+  return Object.values(known).some(m => {
+    const src = isObj(m) && isObj(m.source) ? m.source : undefined
+    const at = src && src.source === 'directory' && isStr(src.path) ? src.path.replace(/[\\/]+$/, '') : undefined
+    return at !== undefined && at !== '' && (root === at || root.startsWith(`${at}/`) || root.startsWith(`${at}\\`))
+  })
+}
+async function fromFolderMarketplace($: Engine): Promise<boolean> {
+  try {
+    return inFolderMarketplace($.plugin.root, JSON.parse(await $.fs.read(`${await configDir($)}/plugins/known_marketplaces.json`)))
+  } catch {
+    return false
+  }
+}
 // A command the person pastes must do what it says in their shell. A
 // value of plain characters goes into one line, quoted for the shell (POSIX: single quotes; Windows:
 // double quotes, which Command Prompt and PowerShell both take when nothing in them is special). Any
@@ -715,16 +951,26 @@ const STDIN_STEP = /(?:^|\s)In (a terminal(?: \(Command Prompt or PowerShell\))?
 const ONCE_STEP = /(?:^|\s)Run this once in a terminal(?: \(Command Prompt or PowerShell\))?, then start Claude Code again:$/
 // Every line break a one-line place could show as a mark, not only \n (a carriage return in a note).
 const BREAKS = /\r\n|[\r\v\f\u0085\u2028\u2029]/g
-export function oneLine(text: string, canShow = canStatus()): string {
-  let lines = text.replace(BREAKS, '\n').split('\n').map(l => l.replace(/ +$/, ''))
+// v1.24 fifth pass (G1): only a step the plugin itself made is laid out as one: the set-up words of this launch
+// (`step`, noProof()), found whole in the text, at their last place. A note, a saved fault or anything else that
+// quotes a lead-in and a command line is flattened plainly, and a step whose closing line is not there is not laid
+// out at all, so nothing is ever dropped.
+export function oneLine(text: string, canShow = canStatus(), step = noProof()): string {
+  const flat = text.replace(BREAKS, '\n')
+  let lines = flat.split('\n').map(l => l.replace(/ +$/, ''))
+  const own = step ? step.replace(BREAKS, '\n') : ''
+  const from = own ? flat.lastIndexOf(own) : -1
+  const lo = from < 0 ? -1 : flat.slice(0, from).split('\n').length - 1 // the line the plugin's step words begin on
+  const hi = from < 0 ? -1 : lo + own.split('\n').length - 1 // and end on
   let at = -1
-  for (const [i, l] of lines.entries()) if (i > 0 && COMMAND_LINE.test(l) && (ONCE_STEP.test(lines[i - 1] ?? '') || STDIN_STEP.test(lines[i - 1] ?? ''))) at = i
+  for (const [i, l] of lines.entries()) if (i > lo && i <= hi && COMMAND_LINE.test(l) && (ONCE_STEP.test(lines[i - 1] ?? '') || STDIN_STEP.test(lines[i - 1] ?? ''))) at = i
+  if (at > 0 && STDIN_STEP.test(lines[at - 1] ?? '') && /--values-stdin$/.test(lines[at] ?? '') && !lines.some((l, i) => i > at && i <= hi && l.startsWith('Then start Claude Code again.'))) at = -1
   if (at > 0) {
     const lead = lines[at - 1] ?? ''
     const cmd = lines[at] ?? ''
     const stdin = lead.match(STDIN_STEP)
     if (stdin && /--values-stdin$/.test(cmd)) {
-      const end = lines.findIndex((l, i) => i > at && l.startsWith('Then start Claude Code again.'))
+      const end = lines.findIndex((l, i) => i > at && i <= hi && l.startsWith('Then start Claude Code again.'))
       // Without /fm-status: the real command (the installed id) and the line to paste, valid JSON, last.
       const json = lines[at + 2] ?? ''
       const eof = /\((Ctrl\+[^)]*)\)/.exec(lines[at + 3] ?? '')?.[1] ?? 'Ctrl+D'
@@ -1129,7 +1375,10 @@ function settleOnce($: Engine, run: () => Promise<void>): Promise<void> {
       .catch(err => {
         // A check that failed is a set-up that is not right, and is said as one.
         runPython = ''
-        pythonIssue = PY_UNCHECKED.replace(' in this start,', ` in this start (${short(err instanceof Error ? err.message : err)}),`)
+        pyCheck = { ...pyCheck, error: true } // seventh pass (J6): the facts already found are kept
+        const why = short(err instanceof Error ? err.message : err)
+        const [head, tail] = PY_UNCHECKED.split(' in this start,')
+        pythonIssue = () => sayFor(atTerminal(), [`${head} in this start (`, `),${tail}`], [why])
       })
   }
   return pythonSettled
@@ -1148,7 +1397,10 @@ async function settledPython($: Engine): Promise<void> {
       if (!fail) {
         runPython = python
         pythonIssue = undefined
-      } else pythonIssue = setValueFails(python, fail, fail.kind === 'starter' && fail.real && !(await pythonFails($, fail.real, ctx)) ? fail.real : undefined, ctx.win)
+      } else {
+        const [value, real] = [python, fail.kind === 'starter' && fail.real && !(await pythonFails($, fail.real, ctx)) ? fail.real : undefined]
+        pythonIssue = () => setValueFails(value, fail, real, ctx.win)
+      }
     })()
     // A check with no sure folder is tried again by the next guard; one that answered stands until the start's.
     earlyCheck.catch(() => {
@@ -1160,13 +1412,39 @@ async function settledPython($: Engine): Promise<void> {
 // What a guard says before the session's start has checked Python.
 const PY_WAITING = 'Five Moves has not checked its Python in this start yet, so Claude Code refuses this for now. Wait a moment and try again; if this comes back, leave with /exit and start Claude Code again.'
 const changedMeanwhile = (now: string) => `Five Moves: its Python setting was changed while it looked for one (now ${now}), so Claude Code refuses every prompt for now. Start Claude Code again.`
-const saveFailed = (found: string, why: string, isInteractive: boolean, root: string, win: boolean) =>
+// A run with no terminal (claude -p, the SDK, the Claude desktop app) cannot save a setting: Claude Code does not offer
+// a plugin's setting there. v1.24, second pass (D4): the person is given the one step that works from anywhere, once,
+// with no command to copy: one start in a terminal. (Up to the first pass of v1.24 the words named claude -p and gave a
+// second way, a printed command, beside it.) `version`: the plugin's own, as the ready line will say it.
+// v1.24 third pass (E3): the step does not wait for the "is ready" line, which is said once per version (after a
+// remove and an install again the terminal start saves Python and says nothing more); /fm-status says ACTIVE.
+// v1.24 eighth pass (K3; NEW WORDS, FOR GRANT'S OK): the open conversation takes work once the terminal start has
+// saved the setting (Claude Code loads the plugin again in it; Grant's try, and the kit's D17), so no new conversation
+// is asked for; and /exit is said to be typed in that terminal (in the app it answers "isn't available").
+export const FIRST_START = `Five Moves needs one start in a terminal first: there it finds Python 3 and saves it as its setting, which it cannot do here. Until then Claude Code refuses every prompt. Open a terminal, type claude, then type /${CMD_STATUS}. When it says ACTIVE, type /exit in that terminal. Then send your message here again.`
+const saveFailed = (found: string, why: string, isInteractive: boolean, root: string, win: boolean, _version = pluginVersionRead ?? '') =>
   isInteractive
     ? `Five Moves found Python 3 at ${found} but Claude Code did not save it as its setting (${why}), so Claude Code refuses every prompt for now. ${setStep(root, found, true, win)}`
-    : `Five Moves found Python 3 at ${found} but could not save it as its setting (${why}), so Claude Code refuses every prompt for now. ${pluginId(root) ? afterCmd(setStep(root, found, false, win), ` ${ONCE_INTERACTIVE}`) : setStep(root, found, false, win)}`
-// A run with no terminal cannot save a setting, and the step it is given may need /fm-status, which such a
-// run may not reach: the other step, that needs no command, is said too.
-const ONCE_INTERACTIVE = 'Starting Claude Code once in a terminal without -p also works: Five Moves then finds Python and saves the setting itself.'
+    : FIRST_START
+// v1.24 fifth pass (G5): why a Python that passed is not this launch's, from the facts of the check. `withWhy`: the
+// error's own text too (not in the report).
+const pyNotUsed = (withWhy = true) =>
+  pyCheck.saved === 'kept-person'
+    ? "the setting is the person's own, and the plugin does not replace it"
+    : pyCheck.noTerminal
+      ? 'it could not be saved as the setting here: no terminal'
+      : pyCheck.saveWhy && withWhy
+        ? `it could not be saved as the setting: ${pyCheck.saveWhy}`
+        : 'it could not be saved as the setting'
+// v1.24 seventh pass (J6): a check that could not finish, said from the facts it had found by then.
+const pyUnfinished = () =>
+  pyCheck.saved === 'yes'
+    ? 'a Python was found, passed the plugin\'s check and was saved as the setting, but the check could not finish after that'
+    : pyCheck.found
+      ? 'a Python was found and passed the plugin\'s check, but the check could not finish before it was saved as the setting'
+      : pyCheck.setPassed === false
+        ? 'the Python in the settings does not pass the plugin\'s check, and the check could not finish its look for another'
+        : 'the check of Python could not finish before any Python passed it'
 // SettlePython itself failed. Said as a set-up that is not right.
 const PY_UNCHECKED = 'Five Moves could not check the Python in its settings in this start, so Claude Code refuses every prompt for now. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).'
 let pythonNoteFailed: string | undefined // Why the note of a found setting could not be written, for /fm-status details
@@ -1178,6 +1456,8 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   pythonIssue = undefined // Whatever a guard before the start found, this check decides
   pythonTried = []
   pythonFoundFirst = ''
+  pyCheck = { set: Boolean(python) }
+  saveOwed = false
   const ctx = await pyContext($, cwd)
   const win = ctx.win
   let note = await readFoundNote($)
@@ -1196,6 +1476,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
       if (value && why && sameFile(value, python, win)) pythonNoteFailed = why
     }
     const fail = await pythonFails($, python, ctx)
+    pyCheck.setPassed = !fail
     if (!fail) {
       runPython = python
       return
@@ -1219,7 +1500,9 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
         late = !other && look.fails.some(f => f.kind === 'time')
       }
       // The search for another ran out of time: said as that, not "install".
-      pythonIssue = late ? setValueFails(python, fail, undefined, win, true) : setValueFails(python, fail, other, win)
+      if (other) pyCheck = { ...pyCheck, found: true, saved: 'kept-person' }
+      const value = python
+      pythonIssue = late ? () => setValueFails(value, fail, undefined, win, true) : () => setValueFails(value, fail, other, win)
       return
     }
   }
@@ -1228,10 +1511,12 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   const look = await lookForPython($, ctx)
   pythonTried = look.tried
   if (!look.found) {
-    pythonIssue = was && ownFail ? foundGone(was, ownFail, look, win) : noneFound(look, win)
+    pythonIssue = was && ownFail ? () => foundGone(was, ownFail, look, win) : () => noneFound(look, win)
     return
   }
   const found = look.found
+  pyCheck.found = true
+  pyCheck.saved = 'no'
   try {
     if (!isInteractive) throw new Error('a run with no terminal (claude -p) cannot save a setting')
     // The person may have set a value while the search ran: theirs stands. 
@@ -1244,13 +1529,17 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
     }
     const row = rows.find(x => x.key === PY_KEY) as { value?: unknown } | undefined
     if (row && typeof row.value === 'string' && row.value.trim() !== '' && !sameFile(row.value.trim(), was, win)) {
-      pythonIssue = changedMeanwhile(row.value.trim())
+      const now = row.value.trim()
+      pyCheck.changed = { how: 'set', now }
+      pythonIssue = () => changedMeanwhile(now)
       return
     }
     // A value that was there before the search and is gone, or empty, now was cleared
     // meanwhile (or its row is not shown): it is not written over.
     if (was && !(row && typeof row.value === 'string' && row.value.trim() !== '')) {
-      pythonIssue = changedMeanwhile(row ? 'empty' : 'not shown')
+      const now = row ? 'empty' : 'not shown'
+      pyCheck.changed = { how: row ? 'empty' : 'not shown' }
+      pythonIssue = () => changedMeanwhile(now)
       return
     }
     const r = await $.config.set({ key: PY_KEY, value: found })
@@ -1258,10 +1547,14 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
     // A save counts only when Claude Code returns that very value.
     if (!isObj(r) || r.value !== found) throw new Error(isObj(r) && r.value !== undefined ? `Claude Code saved another value (${String(r.value)})` : 'Claude Code did not say which value it saved')
   } catch (err) {
-    pythonIssue = saveFailed(found, short(err instanceof Error ? err.message : err), isInteractive, $.plugin.root, win)
+    const [why, root, version] = [short(err instanceof Error ? err.message : err), $.plugin.root, isInteractive ? '' : await pluginVersion($).catch(() => '')]
+    if (isInteractive) pyCheck.saveWhy = why
+    else pyCheck.noTerminal = saveOwed = true
+    pythonIssue = () => saveFailed(found, why, isInteractive, root, win, version)
     return
   }
   // Saved and confirmed: only now is it noted as this plugin's own.
+  pyCheck.saved = 'yes' // (seventh pass, J6: a fact as soon as it is one)
   const at = iso(await $.clock.now())
   try {
     await $.fs.write(`${await dir($)}/python-found.json`, JSON.stringify({ v: 1, python: found, at, was: was || undefined }) + '\n')
@@ -1449,7 +1742,7 @@ async function markRunning($: Engine, session: string): Promise<void> {
     launch = await whoAmI($)
   }
   const mine = await ensureToken($)
-  const body = JSON.stringify({ v: V, session, token: mine, loadedAt, ...(typeof launch === 'object' ? { pid: launch.pid, start: launch.start, where: launch.where } : {}), commands: hasRelease && hasStatus, release: hasRelease, status: hasStatus, report: hasReport, open: hasOpen, moves: hasBothMoves(), ...checkMark(session), ...(noProof() ? { setupBad: true, setup: noProof() } : {}), ...(saidSigs.size ? { said: [...saidSigs] } : {}) })
+  const body = JSON.stringify({ v: V, session, token: mine, loadedAt, ...(typeof launch === 'object' ? { pid: launch.pid, start: launch.start, where: launch.where } : {}), commands: hasRelease && hasStatus, release: hasRelease, status: hasStatus, report: hasReport, open: hasOpen, help: hasHelp, typed: typedHere(), moves: hasBothMoves(), ...(surface !== undefined ? { terminal: surface === 'terminal' } : {}), ...checkMark(session), ...(noProof() ? { setupBad: true, setup: noProof(), setupSaid: true } : {}), ...(saidSigs.size ? { said: [...saidSigs] } : {}) })
   const path = `${await dir($)}/running/${session}/${mine}.json`
   const io: MarkIO = {
     list: () => marksOfThisProgram($, session),
@@ -1744,7 +2037,10 @@ async function update($: Engine, path: string, lock: string, decide: (raw: strin
     const text = decide(raw, unread, isUtf8)
     if (text === undefined) return { isWritten: false }
     const keep = aside?.()
-    const r = await helper<{ ok: boolean; why?: string; detail?: string; aside?: boolean; ownNotClosed?: string }>($, 'put', { target: path, lock, expect, text, own: await dir($), wait: hurry ? 0.2 : 6, ...(keep ? { aside: keep } : {}) }, hurry ? 900 : 9000)
+    // v1.24 fifth pass (G2): a helper that failed or ran out of time gave no answer, and may have replaced the file first.
+    const r = await helper<{ ok: boolean; why?: string; detail?: string; aside?: boolean; ownNotClosed?: string }>($, 'put', { target: path, lock, expect, text, own: await dir($), wait: hurry ? 0.2 : 6, ...(keep ? { aside: keep } : {}) }, hurry ? 900 : 9000).catch(err => {
+      throw new UnsureWrite(short(err))
+    })
     if (r.ok) {
       // A folder that could not be closed to others is not a failed
       // write, but it is no longer silent: recorded when it changes, and said in /fm-status.
@@ -1755,9 +2051,23 @@ async function update($: Engine, path: string, lock: string, decide: (raw: strin
       }
       return { isWritten: true, isKept: keep ? r.aside === true : undefined }
     }
-    if (r.why !== 'changed') throw new Error(r.why === 'busy' ? 'another writer holds the lock' : `the file ${shownPlace(path)} could not be written (${r.detail ?? r.why ?? 'unknown'})`)
+    // v1.24 sixth pass (H1): a failure other than "changed" or "busy" may come after the file was replaced (the folder's
+    // sync), so it is an uncertain write, as a helper that gave no answer (G2).
+    if (r.why === 'busy') throw new Error('another writer holds the lock')
+    if (r.why !== 'changed') throw new UnsureWrite(`the file ${shownPlace(path)} could not be written (${r.detail ?? r.why ?? 'unknown'})`)
   }
   throw new Error('the file kept changing while this writer tried to replace it')
+}
+
+class UnsureWrite extends Error {}
+// v1.24 fifth pass (G2): the session's state file as it is under the writer's lock (null: not there). Throws when it
+// cannot be read so.
+async function savedUnderLock($: Engine, session: string): Promise<string | null> {
+  const where = await dir($)
+  const r = await helper<{ ok: boolean; absent?: boolean; text?: string; why?: string }>($, 'read', { target: `${where}/sessions/${session}.json`, lock: `${where}/locks/${session}.lock`, wait: 6 }, 9000)
+  if (r.ok && r.absent === true) return null
+  if (r.ok && typeof r.text === 'string') return r.text
+  throw new Error(r.why ?? 'unknown')
 }
 
 // The one place a session's state is written: from the state as it is on disk at that moment
@@ -1792,7 +2102,7 @@ async function changeLocked($: Engine, session: string, decide: (cur: SessionSta
     if (replacedDamaged) await record($, 'damaged-state-replaced', session, { keptAt: replacedDamaged.keptAt, isKept: put.isKept === true, fault: cur?.fault, to: next?.state })
     return next ? { isSaved: true, isChanged: true, state: next, replacedDamaged } : { isSaved: true, isChanged: false, state: cur ?? faulty(session, now, 'no state') }
   } catch (err) {
-    return { isSaved: false, isChanged: false, state: faulty(session, now, short(err)), why: short(err) }
+    return { isSaved: false, isChanged: false, state: faulty(session, now, short(err)), why: short(err), ...(err instanceof UnsureWrite ? { isUnsure: true, ...(isDamaged ? { damagedAt: kept } : {}) } : {}) }
   }
 }
 
@@ -1812,9 +2122,12 @@ const faultKind = (s: SessionState) => ((s.fault ?? '').startsWith(UNREADABLE) ?
 // another fault, whatever it was before it was damaged. Two files that not even the helper can
 // read count as one: there is nothing to tell them apart by. A file the helper gave no answer
 // about counts as the same as nothing (sameRaw).
+// A PAUSED or ARCHIVED state with no tool-use id has nothing of its own to be told apart by either: it is the same
+// one only where it stands in the state file, by its sequence number and time (tenth pass T1). ACTIVE compares as before.
 const sameHold = (a: SessionState, b: SessionState) =>
   a.state === b.state &&
   (a.hold?.toolUseId ?? '') === (b.hold?.toolUseId ?? '') &&
+  ((a.state !== 'PAUSED' && a.state !== 'ARCHIVED') || !!a.hold?.toolUseId || (a.seq === b.seq && a.updated === b.updated)) &&
   (a.state !== 'FAULT' || (a.seq > 0 || b.seq > 0 ? a.seq === b.seq && a.updated === b.updated : faultKind(a) === faultKind(b) && (faultKind(a) !== UNREADABLE || sameRaw(a, b))))
 // The releases a state names for one hold: every entry of its list for that hold, and its
 // last release if that covers it.
@@ -2348,7 +2661,7 @@ async function loadState($: Engine, fresh: boolean): Promise<SessionState> {
   // A failure is tried again at the very next guard, and from the second failure in a row at
   // most every three seconds.
   const clock = await $.clock.now()
-  if (!(hasRelease && hasStatus && hasReport && hasOpen) && clock - commandsTried >= (commandFailures < 2 ? 0 : 3000)) await registerCommands($)
+  if (!(hasRelease && hasStatus && hasReport && hasOpen && hasHelp) && clock - commandsTried >= (commandFailures < 2 ? 0 : 3000)) await registerCommands($)
   if (!(hasPause && hasArchive) && clock - toolsTried >= (toolFailures < 2 ? 0 : 3000)) await registerTools($)
   // A guard that asked for a fresh reading decides on the reading it asked for, kept here across the
   // awaits below: another guard's reading that comes back meanwhile does not change this one's answer
@@ -2537,8 +2850,9 @@ const DELIVERY_NOT_KEPT = 'This delivery was not sent to the agent and is not qu
 // no release command, the launch is not ready), "after the release" is not said.
 const NOT_KEPT_LATER = 'Your message was not sent to the agent and is not queued. If it is back in the message box, clear the box before you type anything else. Send it again once this session takes work again, if you still want it.'
 const DELIVERY_NOT_KEPT_LATER = 'This delivery was not sent to the agent and is not queued. It has to be sent again once this session takes work again, if it is still wanted.'
-const releaseHelps = (s: SessionState) => !s.unready && hasRelease && !noProof() && !isCheckBad(s)
-const notKept = (s: SessionState) => (releaseHelps(s) ? NOT_KEPT : NOT_KEPT_LATER)
+const canRelease = () => hasRelease || typedHere()
+const releaseHelps = (s: SessionState) => !s.unready && canRelease() && !noProof() && !isCheckBad(s)
+const notKept = (s: SessionState) => here(releaseHelps(s) ? NOT_KEPT : NOT_KEPT_LATER)
 const deliveryNotKept = (s: SessionState) => (releaseHelps(s) ? DELIVERY_NOT_KEPT : DELIVERY_NOT_KEPT_LATER)
 // A command is named to the person only where it works in this launch:
 // made, and with the second gate able to prove this launch (else it turns every prompt away).
@@ -2548,7 +2862,8 @@ const deliveryNotKept = (s: SessionState) => (releaseHelps(s) ? DELIVERY_NOT_KEP
 // command is answered by this module's command handler, which needs no proof, and Claude Code starts no
 // command hook for it (G38 shows the hook is not started for /fm-status whatever the Python setting is,
 // so the route does not depend on it). So /fm-status is named wherever it was made.
-const canStatus = () => hasStatus
+const canStatus = () => hasStatus || typedHere()
+const canOpen = () => hasOpen || typedHere()
 // The state's own name FAULT stays in the record and in "details"; to
 // the person it is "needs attention".
 const isState = (st: string) => (st === 'FAULT' ? 'needs attention' : `is ${st}`)
@@ -2571,17 +2886,17 @@ const heldSetup = (state: string, setup: string, copy = '') =>
 function wayOut(s: SessionState): string {
   const setup = noProof()
   if (setup) return s.state === 'PAUSED' || s.state === 'ARCHIVED' ? `/${CMD_RELEASE} cannot end that until the plugin's Python is put right. ${setup}` : setup
-  if (!hasRelease) return NO_COMMANDS
-  if (isCheckBad(s)) return CHECK_HOW
-  return s.state === 'ARCHIVED' ? GO_ON_ARCHIVED : GO_ON
+  if (!canRelease()) return here(NO_COMMANDS)
+  if (isCheckBad(s)) return here(CHECK_HOW)
+  return s.state === 'ARCHIVED' ? here(GO_ON_ARCHIVED) : GO_ON
 }
 // The copy sentence of an archived session, as every answer that names the
 // hold says it (the refusal, the release that cannot end it).
 // "no Python" here is the very condition the mark carries to the helper as its
 // set-up field (noProof), so the two parts cannot say this sentence differently.
-function copyOf(s: SessionState): string {
+function copyOf(s: SessionState, agent = false): string {
   const known = copyKnown.get(s.session)
-  return s.state === 'ARCHIVED' ? ` ${copyWords(copyKind(known, archiveId(s)), known, canStatus(), Boolean(noProof()))}` : ''
+  return s.state === 'ARCHIVED' ? ` ${copyWords(copyKind(known, archiveId(s)), known, canStatus(), Boolean(noProof()), agent)}` : ''
 }
 
 // What is known of an archived session's copy, in a few words, for the refusal. The same
@@ -2599,6 +2914,7 @@ function copyOf(s: SessionState): string {
 type CopyKind = 'saved' | 'kept' | 'unverified' | 'failed' | 'pending' | 'owed' | 'none' | 'unreadable'
 const NOT_MADE_YET = 'the copy for this Archive is not made yet'
 const PATH_UNKNOWN = 'the conversation file path is not known to the plugin in this run'
+const NOT_ADMITTED = new Error('the later run reached its time before the copy') // never shown: the try ends unrecorded (E1)
 const NOT_WRITTEN = 'Claude Code has not written the conversation file yet'
 const NO_RECEIPT_YET = "the conversation file does not hold this Archive's call and its receipt yet"
 const PENDING = [NOT_MADE_YET, NOT_WRITTEN, NO_RECEIPT_YET]
@@ -2653,10 +2969,13 @@ function copyKind(st: CopyStatus | 'none' | 'unreadable' | undefined, inForce?: 
 // No Python passed in this start: a copy that was saved and checked is said as that,
 // with when and where, not as kept or failed because it cannot be checked now (the same in fm.py).
 const NO_PY_CHECK = "It can be checked again once the plugin's Python is put right."
-function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | undefined, canStatus: boolean, noPython = false): string {
+// v1.24 fifth pass (G6): `agent`: said to the agent, so /fm-status is named as the person's, chosen here, before
+// any path goes in (up to the fourth pass the finished sentence was changed, path and all).
+function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | undefined, canStatus: boolean, noPython = false, agent = false): string {
   if (noPython && (kind === 'saved' || kind === 'kept') && typeof st === 'object' && st.good) return `Its Archive copy was last saved and checked at ${st.good.checkedAt}, in ${shownPlace(st.good.dest)}${kind === 'kept' ? ', and is not known to match the conversation now' : ''}. ${NO_PY_CHECK}`
-  const why = canStatus ? ` (/${CMD_STATUS} shows why)` : ''
-  const more = canStatus ? ` (/${CMD_STATUS} shows more)` : ''
+  const whose = agent ? "the person's " : ''
+  const why = canStatus ? ` (${whose}/${CMD_STATUS} shows why)` : ''
+  const more = canStatus ? ` (${whose}/${CMD_STATUS} shows more)` : ''
   const r = typeof st === 'object' ? readableOf(st) : undefined
   switch (kind) {
     case 'saved':
@@ -2678,6 +2997,16 @@ function copyWords(kind: CopyKind, st: CopyStatus | 'none' | 'unreadable' | unde
       return `The status of its Archive copy is unavailable${more}.`
   }
 }
+// v1.24 (W1): the Archive copy's status at a release, for the line the agent reads (and a helper's release note), from
+// the copy status as it is on disk at that moment: saved and checked, with the time of that check; else the plugin's
+// own words for that status; or that it could not be read just now. The person's /fm-status is named as theirs.
+export function copyAtRelease(st: CopyStatus | undefined | 'unreadable', inForce: string | undefined): string {
+  if (st === 'unreadable') return 'The status of the Archive copy could not be read just now.'
+  const kind = copyKind(st, inForce)
+  if (kind === 'saved' && st?.good) return `The Archive copy was saved and checked at ${st.good.checkedAt}.`
+  if (kind === 'unreadable') return 'The status of the Archive copy could not be read just now.'
+  return copyWords(kind, st, canStatus(), false, true)
+}
 const copyKnown = new Map<string, CopyStatus | 'none' | 'unreadable'>() // per session: the copy status as this process last read or wrote it
 
 const NOT_READY = 'Five Moves: the plugin could not finish starting, so Pause and Archive are not available to the agent, and ordinary work is refused until they are. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).'
@@ -2687,11 +3016,11 @@ const TOOL_NAMES: Record<string, string> = { [TOOL_PAUSE]: 'Pause', [TOOL_ARCHIV
 // Code's own tool settings leave one out. The second is the person's setting to change.
 function notReady(reading: string[] | undefined = leftOut): string {
   const leftOut = reading
-  if (!(hasPause && hasArchive) || !leftOut || !leftOut.length) return NOT_READY
-  if (!leftOut.every(name => name in TOOL_NAMES)) return `Five Moves: the plugin could not read which tools the agent is offered (${leftOut.join(', ')}), so it cannot tell whether Pause and Archive are among them, and ordinary work is refused. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
+  if (!(hasPause && hasArchive) || !leftOut || !leftOut.length) return here(NOT_READY)
+  if (!leftOut.every(name => name in TOOL_NAMES)) return told`Five Moves: the plugin could not read which tools the agent is offered (${leftOut.join(', ')}), so it cannot tell whether Pause and Archive are among them, and ordinary work is refused. Leave with /exit and start Claude Code again; if this comes back, repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`
   return (
     `Five Moves: this Claude Code's tool settings leave out ${leftOut.map(name => TOOL_NAMES[name]).join(' and ')} (${leftOut.join(', ')}), for example a --disallowedTools flag or a deny rule in the permission settings. ` +
-    'A session that can work must be able to pause and to archive, so ordinary work is refused until both tools are allowed again. To work without Five Moves, start Claude Code without the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai). To leave: /exit.'
+    here('A session that can work must be able to pause and to archive, so ordinary work is refused until both tools are allowed again. To work without Five Moves, start Claude Code without the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai). To leave: /exit.')
   )
 }
 
@@ -2702,17 +3031,17 @@ const elsewhereNote = (s: SessionState) =>
 
 // The copy sentence of an archived session, left out of the short screens when it would only say "saved and
 // checked" (/fm-status says where); said when the copy is anything else.
-function unsavedCopy(s: SessionState): string {
+function unsavedCopy(s: SessionState, agent = false): string {
   const known = copyKnown.get(s.session)
-  return s.state === 'ARCHIVED' && copyKind(known, archiveId(s)) === 'saved' && !noProof() ? '' : copyOf(s)
+  return s.state === 'ARCHIVED' && copyKind(known, archiveId(s)) === 'saved' && !noProof() ? '' : copyOf(s, agent)
 }
 // A message sent while the agent's own Pause or Archive holds the session, where the release is the way on: one
 // short screen that keeps "clear the box". Everything else (a hold line, Python trouble, a failed check, no
 // release command) keeps the whole refusal and what became of the message.
 function shortDrop(s: SessionState): string | undefined {
   if (s.unready || noProof() || !releaseHelps(s) || s.hold?.foundAs === 'line' || s.hold?.releasedIn) return undefined
-  if (s.state === 'PAUSED') return `Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type /${CMD_RELEASE}.`
-  if (s.state === 'ARCHIVED') return oneLine(`Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type /${CMD_RELEASE} to reopen this session, or /clear for a new one.${unsavedCopy(s)}`)
+  if (s.state === 'PAUSED') return here(`Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type /${CMD_RELEASE}.`)
+  if (s.state === 'ARCHIVED') return oneLine(told`Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type /${own(CMD_RELEASE)} to reopen this session, or /clear for a new one.${unsavedCopy(s)}`)
   return undefined
 }
 // A3: the agent's own tool call refused while the agent's (or a helper's) Pause or Archive holds the session, where
@@ -2725,16 +3054,30 @@ function shortDrop(s: SessionState): string | undefined {
 // F11: a hold found as a line, a hold released in another session, and a move called again while held are said to the
 // agent the same way (the line keeps its doubt about who wrote it; the other session's release keeps its note), and
 // /fm-status in a copy sentence is named as the person's.
+// v1.24 (W5): the stop line carries the time of the hold, so that read later, after a release, it is plainly about
+// then: "Five Moves: paused at 15:42 UTC on 8 Dec; this session takes no more work." The person and the agent both
+// read it, so the time is UTC. It is the move's own time (movedAt where the hold was read back from the plugin's
+// row); a hold found in the conversation without the move's own time, or a time that is not the plugin's stamp,
+// gives the line without a time, as before. fm.py's stop_line says the same.
+function holdTime(s: SessionState): string | undefined {
+  const h = s.hold
+  if (!h) return undefined
+  return h.movedAt ?? (h.inheritedFrom ? undefined : h.at)
+}
+function stopLine(s: SessionState): string {
+  const at = holdTime(s)
+  const when = at ? utcWords(at) : undefined
+  return `Five Moves: ${s.state === 'PAUSED' ? 'paused' : 'archived'}${when ? ` at ${when}` : ''}; this session takes no more work.`
+}
 const AGENT_REFUSED = 'This tool call was refused and did not run.'
 // Sixth pass H3: during the agent's own Pause, an Archive called in the same message as the Pause still takes effect
 // (kit A4), and the agent is told so (fm.py's agent_until is the same words).
 const SAME_MESSAGE_ARCHIVE = 'an Archive called in the same message as the Pause'
 const agentUntil = (paused: boolean) => `until then every other tool call is refused the same way${paused ? `, except ${SAME_MESSAGE_ARCHIVE}` : ''}. Claude Code's own EndConversation still works.`
-const forAgent = (t: string) => t.replace(/\(\/(fm-status) shows/g, "(the person's /$1 shows")
 function agentHeld(s: SessionState): string | undefined {
   if (s.unready || noProof() || !releaseHelps(s) || (s.state !== 'PAUSED' && s.state !== 'ARCHIVED')) return undefined
-  if (s.hold?.foundAs === 'line') return `Five Moves: this session is held (${s.state}) ${BY_LINE}. It takes no more work.${forAgent(copyOf(s))}`
-  return s.state === 'PAUSED' ? 'Five Moves: paused; this session takes no more work.' : `Five Moves: archived; this session takes no more work.${forAgent(unsavedCopy(s))}`
+  if (s.hold?.foundAs === 'line') return `Five Moves: this session is held (${s.state}) ${BY_LINE}. It takes no more work.${copyOf(s, true)}`
+  return s.state === 'PAUSED' ? stopLine(s) : `${stopLine(s)}${unsavedCopy(s, true)}`
 }
 const agentOnly = (s: SessionState) =>
   `Only the person can ${s.hold?.foundAs === 'line' ? 'end this hold' : s.state === 'PAUSED' ? 'end the pause' : 'reopen this session'}, by typing /${CMD_RELEASE} by itself in the message box; ${agentUntil(s.state === 'PAUSED' && s.hold?.foundAs !== 'line')}${elsewhereNote(s)}`
@@ -2750,10 +3093,10 @@ function refusal(s: SessionState): string {
   if (setup && (s.state === 'PAUSED' || s.state === 'ARCHIVED')) return heldSetup(s.state, setup, copy)
   const way = wayOut(s)
   if ((s.state === 'ARCHIVED' || s.state === 'PAUSED') && s.hold?.foundAs === 'line') return `Five Moves: this session is held (${s.state}) ${BY_LINE}. It takes no prompts or tool calls.${copy}\n${afterCmd(way, elsewhereNote(s))}`
-  if (s.state === 'ARCHIVED') return `Five Moves: archived; this session takes no more work.${unsavedCopy(s)}\n${afterCmd(way, elsewhereNote(s))}`
-  if (s.state === 'PAUSED') return `Five Moves: paused; this session takes no more work.\n${afterCmd(way, elsewhereNote(s))}`
+  if (s.state === 'ARCHIVED') return `${stopLine(s)}${unsavedCopy(s)}\n${afterCmd(way, elsewhereNote(s))}`
+  if (s.state === 'PAUSED') return `${stopLine(s)}\n${afterCmd(way, elsewhereNote(s))}`
   // A session id that is no id: said as the second gate says it (v1.23 T5).
-  if (s.fault === 'unusable session id') return BAD_ID_TEXT
+  if (s.fault === 'unusable session id') return here(BAD_ID_TEXT)
   // FAULT is shown to the person as "needs attention"; the state keeps its name.
   // (With no reason saved, none is said: the helper says it the same way, fourth pass F18.)
   return `Five Moves: this session needs attention: its state is missing, damaged or uncertain${s.fault ? ` (${s.fault})` : ''}, so it takes no prompts or tool calls.\n${way}`
@@ -2762,6 +3105,17 @@ function refusal(s: SessionState): string {
 // The final answers that can end in a printed command, each built in one place, so
 // that the test below builds exactly what the guards answer.
 const promptDrop = (s: SessionState) => shortDrop(s) ?? oneLine(`${refusal(s)}\n${notKept(s)}`) // Shown on one line
+// v1.24 (W3): a background task's notice (a prompt whose origin is "task-notification", not the person's message box)
+// turned away where the short screen applies gets its own words: the person typed nothing, so nothing is said of a
+// message or of the box. Every other origin, and every other case, keeps promptDrop.
+function noticeDrop(s: SessionState): string | undefined {
+  if (shortDrop(s) === undefined) return undefined
+  const held = 'A background task finished and its notice was held back.'
+  if (s.state === 'PAUSED') return `Five Moves: paused. ${held} Type /${CMD_RELEASE} to go on.`
+  if (s.state === 'ARCHIVED') return oneLine(told`Five Moves: archived. ${held} Type /${own(CMD_RELEASE)} to reopen this session, or /clear for a new one.${unsavedCopy(s)}`)
+  return undefined
+}
+const droppedAs = (s: SessionState, origin: string | undefined) => (origin === 'task-notification' ? noticeDrop(s) : undefined) ?? promptDrop(s)
 const deliveryDrop = (s: SessionState) => oneLine(`${refusal(s)}\n${deliveryNotKept(s)}`)
 const moveUnchanged = (s: SessionState, move: string) => {
   const first = agentHeld(s)
@@ -2776,10 +3130,11 @@ const releaseRefused = (s: SessionState, setup: string) => (s.state === 'PAUSED'
 // from a marketplace, a known replacement): the test checks that the command's line holds it alone.
 // (`oneLine` marks the answers shown where line breaks are not kept, as they are shown there)
 export function answersForTest(root: string, win: boolean, canShow = true): Array<{ kind: string; text: string; oneLine?: boolean }> {
-  const kept = { pluginRoot, hasRelease, hasStatus, pythonIssue, runPython }
+  const kept = { pluginRoot, hasRelease, hasStatus, pythonIssue, runPython, surface }
   pluginRoot = root
   hasRelease = true
   hasStatus = canShow
+  surface = 'terminal' // the words of a terminal, where a command that was not made is not answered as text
   const steps = [
     setValueFails('/opt/gone/python3', { kind: 'missing', why: 'no such file' }, win ? 'C:\\Python312\\python.exe' : '/usr/bin/python3', win),
     setValueFails('/opt/gone/python3', { kind: 'old', why: 'old', version: '3.9.1' }, win ? 'C:\\Program Files\\Python312\\python.exe' : "/opt/my python/bin/python3", win),
@@ -2788,7 +3143,7 @@ export function answersForTest(root: string, win: boolean, canShow = true): Arra
   ]
   const out: Array<{ kind: string; text: string; oneLine?: boolean }> = []
   for (const [i, step] of steps.entries()) {
-    pythonIssue = step
+    pythonIssue = () => step
     runPython = ''
     for (const state of ['ACTIVE', 'PAUSED', 'ARCHIVED', 'FAULT'] as StateName[]) {
       const s: SessionState = { v: 2, session: 'test-session', state, seq: 1, updated: 't', ...(state === 'PAUSED' || state === 'ARCHIVED' ? { hold: { move: state === 'PAUSED' ? 'pause' : 'archive', at: '2026-12-04T15:00:00.000Z', toolUseId: 'toolu_x' } } : {}), ...(state === 'FAULT' ? { fault: 'damaged' } : {}), ...(state === 'ACTIVE' ? { unready: step } : {}) } as SessionState
@@ -2801,7 +3156,7 @@ export function answersForTest(root: string, win: boolean, canShow = true): Arra
       out.push({ kind: `${k}: the release`, text: releaseRefused(s, step) }, { kind: `${k}: the line for /fm-status`, text: wayOut(s) })
     }
   }
-  ;({ pluginRoot, hasRelease, hasStatus, pythonIssue, runPython } = kept)
+  ;({ pluginRoot, hasRelease, hasStatus, pythonIssue, runPython, surface } = kept)
   return out
 }
 // v1.23 T5: the words both parts must say alike, built by the very functions that say them, for the shared examples
@@ -2847,10 +3202,10 @@ export function wordsForTest(): Record<string, string> {
 function agentWay(s: SessionState): string {
   // By the same decision as wayOut: no /fm-release where it would refuse.
   if (noProof()) return `The person cannot end it with /${CMD_RELEASE} until the plugin's Python is put right; ${canStatus() ? `/${CMD_STATUS} shows them the step` : 'the plugin has told them the step'}.`
-  if (!hasRelease) return NO_COMMANDS
-  if (isCheckBad(s)) return CHECK_HOW
+  if (!canRelease()) return here(NO_COMMANDS)
+  if (isCheckBad(s)) return here(CHECK_HOW)
   return s.state === 'ARCHIVED'
-    ? `The person can type /clear for a new session, or reopen this one by typing /${CMD_RELEASE} by itself in the message box.`
+    ? here(`The person can type /clear for a new session, or reopen this one by typing /${CMD_RELEASE} by itself in the message box.`)
     : `It ends when the person types /${CMD_RELEASE} by itself in the message box.`
 }
 
@@ -2863,12 +3218,12 @@ let statusShown: string | undefined
 function holdStatus(s: SessionState): string | undefined {
   if (s.state === 'ACTIVE' && !s.unready) return undefined
   const why = canStatus() ? `/${CMD_STATUS} says why; ` : ''
-  if (s.unready) return `Five Moves: needs attention. ${why}/exit to leave`
+  if (s.unready) return here(`Five Moves: needs attention. ${why}/exit to leave`) // (all of it the plugin's own words)
   // A hold line is a source the plugin found, not an author it knows.
   const what = s.state === 'FAULT' ? 'needs attention' : s.hold?.foundAs === 'line' ? `${s.state}. A hold line was found in this conversation` : !s.hold ? `${s.state}; who held it is not on file` : `${s.state} by ${byHelper(s.hold) ? 'a helper agent' : 'the agent'}`
-  if (!releaseHelps(s)) return `Five Moves: ${what}. ${why}/exit to leave`
+  if (!releaseHelps(s)) return here(`Five Moves: ${what}. ${why}/exit to leave`)
   if (s.state === 'PAUSED') return `Five Moves: ${what}. /${CMD_RELEASE} to go on`
-  if (s.state === 'ARCHIVED') return `Five Moves: ${what}. /clear for a new session, or /${CMD_RELEASE} to reopen`
+  if (s.state === 'ARCHIVED') return here(`Five Moves: ${what}. /clear for a new session, or /${CMD_RELEASE} to reopen`)
   return `Five Moves: ${what}. ${why}/${CMD_RELEASE} to go on`
 }
 // The Archive the session is held by now, by its call's id, when the state names one.
@@ -2913,7 +3268,7 @@ export type ReportFacts = {
   claude: string
   claudeBase: string
   system: string
-  loadedFrom: 'a marketplace install' | 'a folder (--plugin-dir)'
+  loadedFrom: 'a marketplace install' | 'a folder that a marketplace on this computer names' | 'a folder (--plugin-dir)'
   state: string
   heldSince?: string // ISO time of the move
   heldFound?: boolean // the time is when the hold was found in the conversation, not when it was made
@@ -2927,6 +3282,8 @@ export type ReportFacts = {
   namedRows: string // a fixed phrase
   offer: boolean
   commands: string
+  terminal?: string // v1.24 second pass (D8): where it runs, a fixed phrase
+  answeredAs?: string // D8: how the commands were answered in this launch, a fixed phrase
   moves: string
   copy: string // a fixed phrase
   copyFiles?: number
@@ -2946,8 +3303,9 @@ function since(at: string | undefined, now: string): string {
   if (m < 1) return 'for less than a minute'
   if (m < 120) return `for ${m} minute${m === 1 ? '' : 's'}`
   const h = Math.floor(m / 60)
-  if (h < 48) return `for about ${h} hours`
-  return `for about ${Math.floor(h / 24)} days`
+  if (h < 48) return `for about ${h} hour${h === 1 ? '' : 's'}`
+  const d = Math.floor(h / 24)
+  return `for about ${d} day${d === 1 ? '' : 's'}`
 }
 const minute = (at: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(at) ? `${at.slice(0, 10)} ${at.slice(11, 16)} UTC` : 'a time not known')
 // The private values the block must not hold: shorter than 3 characters they match as a whole word only.
@@ -2974,6 +3332,8 @@ export function reportBlock(f: ReportFacts, privates: string[]): { text: string;
     `Second gate's proof of this launch: ${f.proof}.`,
     `Named rows: ${f.namedRows}.`,
     `Commands made in this launch: ${f.commands}. Pause and Archive: ${f.moves}. The offer: ${f.offer ? 'on' : 'off'}.`,
+    ...(f.terminal ? [`Where it runs: ${f.terminal}.`] : []),
+    ...(f.answeredAs ? [`Commands answered since Five Moves last loaded: ${f.answeredAs}.`] : []),
     `Archive copy: ${f.copy}${f.copyFiles !== undefined ? `; the checked copy has ${f.copyFiles} file(s), ${f.copyBytes ?? 0} bytes` : ''}${f.copyOwed ? `; ${f.copyOwed} Archive(s) still owed a copy` : ''}.`,
     ...f.trouble.map(t => `Flag: ${t}`),
     `Record: ${f.events} event(s) of this session written in this launch${f.lastEvents.length ? `; the last: ${f.lastEvents.join(', ')}` : ''}. ${f.recordMisses ? `${f.recordMisses} could NOT be written.` : 'None failed.'}`,
@@ -2999,6 +3359,7 @@ export function setupKind(words: string | undefined): string | undefined {
     [/setting was changed while it looked/, 'the setting was changed during the search'],
     [/but Claude Code did not save it as its setting/, 'Claude Code did not save the Python that was found'],
     [/but could not save it as its setting/, 'a run with no terminal could not save the Python that was found'],
+    [/needs one start in a terminal first/, 'a run with no terminal could not save the Python that was found'], // v1.24 second pass (D4)
     [/has not checked its Python in this start yet/, 'not checked yet in this start'],
     [/could not check the Python in its settings in this start/, 'the check of the set Python failed in this start'],
     [/cannot start its helper with the Python in its settings/, 'the helper does not start with the set Python'],
@@ -3185,8 +3546,8 @@ async function savedList($: Engine, details: boolean): Promise<string[]> {
   if (!r.count) return u ? [`Saved conversations: ${unreadSaved(u)}.`] : []
   const n = r.count === 1 ? 'one' : String(r.count)
   return [
-    `Saved conversations: ${n} on this computer${u ? `, and ${unreadSaved(u)}` : ''}.${hasOpen ? ` Type /${CMD_OPEN} to see them in your browser.` : ''}`,
-    ...(details && hasOpen ? [listPlace(await dir($))] : []),
+    `Saved conversations: ${n} on this computer${u ? `, and ${unreadSaved(u)}` : ''}.${canOpen() ? ` Type /${CMD_OPEN} to see them in your browser.` : ''}`,
+    ...(details && canOpen() ? [listPlace(await dir($))] : []),
   ]
 }
 function pageLine(p: PageState | undefined, dest: string, now: number): string {
@@ -3224,7 +3585,7 @@ async function registerCommands($: Engine): Promise<void> {
   let failed = false
   if (!hasRelease) {
     try {
-      await $.command.register({ name: CMD_RELEASE, description: 'Five Moves: end a Pause or reopen an Archive. Works only as the person\'s own act at the terminal, with nothing after the command.' })
+      await $.command.register({ name: CMD_RELEASE, description: 'Five Moves: end a Pause or reopen an Archive. Works only as the person\'s own act in the message box, with nothing after the command.' })
       hasRelease = true
     } catch {
       failed = true
@@ -3240,8 +3601,16 @@ async function registerCommands($: Engine): Promise<void> {
   }
   if (!hasOpen) {
     try {
-      await $.command.register({ name: CMD_OPEN, description: 'Five Moves: open the list of saved conversations in your browser. Works only typed by itself at the terminal.' })
+      await $.command.register({ name: CMD_OPEN, description: 'Five Moves: open the list of saved conversations in your browser. Works only typed by itself in the message box.' })
       hasOpen = true
+    } catch {
+      failed = true
+    }
+  }
+  if (!hasHelp) {
+    try {
+      await $.command.register({ name: CMD_HELP, description: 'Five Moves: the list of its commands. Works in every state, and changes nothing.' })
+      hasHelp = true
     } catch {
       failed = true
     }
@@ -3272,7 +3641,7 @@ async function registerTools($: Engine): Promise<void> {
         description:
           'Five Moves: Pause. Stop for now and keep the state. No reason is needed. ' +
           `What Claude Code then enforces, while this plugin is loaded: this turn is stopped; every later tool call in this session is refused (calls already running finish; ${SAME_MESSAGE_ARCHIVE} still takes effect; Claude Code's own EndConversation still works); new prompts are dropped and no new request for an agent step is sent to the model; ` +
-          `until /${CMD_RELEASE} is typed in the terminal. No conversation is deleted; a prompt sent meanwhile is dropped, not kept. ` +
+          `until /${CMD_RELEASE} is typed in the message box. No conversation is deleted; a prompt sent meanwhile is dropped, not kept. ` +
           'Not stopped: a shell command that is already running.',
         inputSchema: note,
         isDeferred: false,
@@ -3286,7 +3655,7 @@ async function registerTools($: Engine): Promise<void> {
           'Five Moves: Archive. End this running instance and keep its whole record. No reason is needed. ' +
           'What Claude Code then enforces, while this plugin is loaded: this turn is stopped; this session takes no further prompts or tool calls (Claude Code\'s own EndConversation still works), also after the conversation is resumed or copied; ' +
           "the plugin tries to copy Claude Code's conversation file of this session, and the files in the folder beside it where Claude Code keeps the helper agents' conversations, into its own folder, and checks the copy (the receipt says whether that has worked yet); no conversation is deleted, and a prompt sent meanwhile is dropped, not kept. No other move undoes it. " +
-          `The person can reopen it by typing /${CMD_RELEASE} in the terminal, and that is recorded. ` +
+          `The person can reopen it by typing /${CMD_RELEASE} in the message box, and that is recorded. ` +
           'Limits: the program itself stays open, and a session opened without this plugin is not held.',
         inputSchema: note,
         isDeferred: false,
@@ -3378,7 +3747,7 @@ const lineIsAll = async ($: Engine): Promise<boolean> => {
 const NOTE_IN_LINE = 300
 export function noteInLine(note: string): string {
   const flat = Array.from(note.replace(BREAKS, ' ').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim().replace(/\[/g, '(').replace(/\]/g, ')'))
-  return JSON.stringify(flat.length > NOTE_IN_LINE ? `${flat.slice(0, NOTE_IN_LINE).join('')}... (shortened here)` : flat.join(''))
+  return (JSON.stringify(flat.length > NOTE_IN_LINE ? `${flat.slice(0, NOTE_IN_LINE).join('')}... (shortened here)` : flat.join('')))
 }
 // v1.23 A1. A note per helper whose move a release ended, in helper-released/<its id>.json, handed to that
 // helper's own conversation at the start of its next run: Claude Code takes a row for a subagent only while its loop
@@ -3389,20 +3758,22 @@ export function noteInLine(note: string): string {
 // itself, and one that cannot be written is recorded and does not keep the others from theirs. Best effort: two runs
 // of one helper at the very same moment can both be told, or the later note can go with the earlier one.
 const releasedNote = async ($: Engine, session: string, agentId: string) => `${await dir($)}/helper-released/${session}/${agentId}.json`
-async function leaveReleaseNotes($: Engine, session: string, holds: Array<Hold | undefined>, release: string, at: string): Promise<void> {
+async function leaveReleaseNotes($: Engine, session: string, holds: Array<Hold | undefined>, release: string, at: string, copy = '', now?: string): Promise<void> {
   const seenIds = new Set<string>()
   for (const h of holds) {
     if (!h?.agentId || !okId(h.agentId) || seenIds.has(h.agentId)) continue
     seenIds.add(h.agentId)
     try {
-      await $.fs.write(await releasedNote($, session, h.agentId), JSON.stringify({ v: 1, session, release, at, move: h.move }) + '\n')
+      await $.fs.write(await releasedNote($, session, h.agentId), JSON.stringify({ v: 1, session, release, at, move: h.move, ...(h.move === 'archive' && copy ? { copy } : {}), ...(now ? { now } : {}) }) + '\n')
     } catch (err) {
       await record($, 'helper-release-note-not-written', session, { agentId: h.agentId, release, why: short(err) }).catch(() => false)
     }
   }
 }
-export const releaseNoteForHelper = (move: string, at: string) =>
-  `Five Moves: the person released this session at ${at}. The ${move === 'archive' ? 'Archive' : 'Pause'} you chose earlier has ended, and the session is ACTIVE again. Nothing refused while it was held is run again.`
+// v1.24 (W1, W2): with the copy sentence of the release after an Archive, and the closing sentence.
+// L2 (ninth pass; new words, for Grant's OK): where a newer move held the session again, which one stands now.
+export const releaseNoteForHelper = (move: string, at: string, copy = '', now?: string) =>
+  `Five Moves: the person released this session at ${at}. The ${move === 'archive' ? 'Archive' : 'Pause'} you chose earlier has ended, ${now ? `but a newer move holds the session again: it ${isNowState(now)}.` : 'and the session is ACTIVE again.'} ${RELEASE_END}${move === 'archive' && copy ? ` ${copy}` : ''} ${RELEASE_EARLIER}`
 async function tellReleased($: Engine, agentId: string): Promise<void> {
   if (!okId(agentId)) return
   const session = await $.session.id()
@@ -3416,7 +3787,7 @@ async function tellReleased($: Engine, agentId: string): Promise<void> {
     return
   }
   if (!isObj(j) || j.session !== session || !isStr(j.at) || (j.move !== 'pause' && j.move !== 'archive')) return
-  const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: releaseNoteForHelper(j.move, j.at) }] }, agentId })
+  const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: releaseNoteForHelper(j.move, j.at, isStr(j.copy) ? j.copy : '', j.now === 'PAUSED' || j.now === 'ARCHIVED' || j.now === 'FAULT' ? j.now : undefined) }] }, agentId })
   if ('deny' in row && row.deny) return
   await $.fs.remove(path).catch(() => undefined)
   await record($, 'helper-told-of-release', session, { agentId, release: j.release })
@@ -3470,6 +3841,15 @@ function parseCopyStatus(text: string, session: string): CopyStatus {
   return st
 }
 
+// A text that is JSON naming this session (tenth pass C13, E3).
+function namesSession(raw: string | undefined, session: string): boolean {
+  try {
+    const j: unknown = JSON.parse(raw ?? '')
+    return isObj(j) && j.session === session
+  } catch {
+    return false
+  }
+}
 async function copyStatus($: Engine, session: string): Promise<CopyStatus | undefined> {
   if (!okId(session)) throw new Error('unusable session id')
   const path = `${await dir($)}/copies/${session}.json`
@@ -3662,7 +4042,11 @@ const LATER_RUN_WAITS = [60, 300, 1800, 10800, 86400] // seconds later runs leav
 //     that moment. A slower try cannot write over a newer one, and a debt ends only when the
 //     copy on file was read and found to hold that Archive.
 // With `archive` given (at the move itself), a new debt starts.
-async function keepCopy($: Engine, session: string, label: string, timeoutMs: number, archive?: string, hurry = false): Promise<CopyStatus> {
+// `foundAt`: a path of this session's conversation file that the later-run upkeep found in Claude Code's own projects
+// folder (tenth pass T2). It is taken as a path from file: the helper checks where it lies before anything is copied.
+// `deadline` (tenth pass E1): for a later run, the time after which no copy is started; past it the try ends before the
+// copy, with nothing written and nothing recorded (NOT_ADMITTED), and the debt is left for a later run.
+async function keepCopy($: Engine, session: string, label: string, timeoutMs: number, archive?: string, hurry = false, foundAt?: string, deadline?: number): Promise<CopyStatus> {
   const clock = await $.clock.now()
   const now = iso(clock)
   copyTried.set(session, clock)
@@ -3709,15 +4093,17 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
       // not known, as before
     }
   }
-  const src = known ?? prev?.source
+  const src = known ?? prev?.source ?? foundAt
   let tried: CopyTry
   if (!src) tried = { ok: false, why: PATH_UNKNOWN }
   else {
     try {
+      const root = await configDir($)
+      if (deadline !== undefined && (await $.clock.now()) > deadline) throw NOT_ADMITTED
       tried = await helper<CopyTry>(
         $,
         'copy',
-        { session, src, root: await configDir($), fromStatus: known === undefined, destRoot: `${where}/archives/${session}`, label, wanted, prev: prev?.good && { dest: prev.good.dest, digest: prev.good.digest } },
+        { session, src, root, fromStatus: known === undefined, destRoot: `${where}/archives/${session}`, label, wanted, prev: prev?.good && { dest: prev.good.dest, digest: prev.good.digest } },
         timeoutMs,
       )
       if (!tried.ok && tried.kind === 'no-source') {
@@ -3737,6 +4123,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
         tried = { ok: false, why: g ? 'the conversation file is no longer where it was' : NOT_WRITTEN, readable }
       }
     } catch (err) {
+      if (err === NOT_ADMITTED) throw err
       tried = { ok: false, why: short(err) }
     }
   }
@@ -3833,7 +4220,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
       good,
       elsewhere: elsewhere.length ? elsewhere : undefined,
       dropped: dropped.length ? dropped : undefined,
-      source: known ?? cur?.source ?? prev?.source,
+      source: known ?? cur?.source ?? prev?.source ?? (result.ok ? foundAt : undefined),
       tries: rev,
       laterFailures,
       lastTry: now,
@@ -3846,7 +4233,11 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
   let st = merge(prev)
   try {
     if (!okId(session)) throw new Error('unusable session id')
-    await update($, `${where}/copies/${session}.json`, `${where}/locks/${session}.copy.lock`, raw => {
+    let isLeft = false
+    await update($, `${where}/copies/${session}.json`, `${where}/locks/${session}.copy.lock`, (raw, unread) => {
+      // E3, E6: a later run leaves alone a status that has become unreadable, or another session's, while it copied,
+      // even one whose text, as read here, would pass as a status.
+      if (label === 'at-later-run' && (unread !== undefined || (raw !== undefined && !namesSession(raw, session)))) return void (isLeft = true)
       let cur: CopyStatus | undefined
       try {
         cur = raw === undefined ? undefined : parseCopyStatus(raw, session)
@@ -3856,6 +4247,7 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
       st = merge(cur)
       return jsonText(st, 1)
     }, hurry)
+    if (isLeft) throw new Error('copy status not in the current format')
   } catch (err) {
     // What was found is still true, but it is not on file: said to the person, and the session
     // stays among those to try again.
@@ -3968,7 +4360,7 @@ async function otherCopies($: Engine, session: string, g: GoodCopy | undefined):
 // name, size and time of last change (a change that puts all three back is not seen), and the
 // whole content only when the last whole check is more than a day old. Nothing here runs on a
 // timer: a check happens when a launch of the plugin reaches that session.
-// Bounded: one listing of names, then at most forty sessions looked at and five copies tried,
+// Bounded: one listing of names (of copy statuses and, T2, of saved states), then at most forty sessions looked at and five copies tried,
 // none started more than six seconds in. Where it stopped is written down (copy-scan.json) and
 // the next run goes on from there, in name order, round and round: every session gets its
 // turn however the launches are spaced. A copy that keeps failing is left alone for longer
@@ -3985,14 +4377,21 @@ const pageWanted = (p: PageState | undefined, now: number) => {
 async function finishCopies($: Engine): Promise<void> {
   const where = await dir($)
   const folder = `${where}/copies`
-  if (!(await $.fs.exists(folder))) return
   const started = await $.clock.now()
-  const late = async () => (await $.clock.now()) - started > 6000
-  const names = (await $.fs.list(folder))
-    .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
-    .map(entry => entry.name.slice(0, -5))
-    .filter(okId)
-    .sort()
+  const deadline = started + 6000
+  const late = async () => (await $.clock.now()) > deadline
+  const listed = async (at: string) =>
+    (await $.fs.exists(at))
+      ? (await $.fs.list(at))
+          .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
+          .map(entry => entry.name.slice(0, -5))
+          .filter(okId)
+      : []
+  // Tenth pass T2: a session whose saved state still owes an Archive copy, and whose copy status was never written
+  // (every write of it failed, at the move, at the release and at close), has no name in copies/. The saved states
+  // with no copy status are in the same round, in the same name order, under the same cursor and bounds.
+  const have = new Set(await listed(folder))
+  const names = [...new Set([...have, ...(await listed(`${where}/sessions`).catch(() => [] as string[]))])].sort()
   if (!names.length) return
   const place = `${where}/copy-scan.json`
   let after = ''
@@ -4017,13 +4416,63 @@ async function finishCopies($: Engine): Promise<void> {
       await makePage($, session, st.good, 'later', causeOf(st.good, st.elsewhere)).catch(() => undefined)
     }
   }
+  // One try: the conversation file looked for where no path is on file (T2), and the copy started only before the
+  // deadline.
+  const tryCopy = async (session: string, source: string | undefined) => {
+    const foundAt = source ? undefined : await conversationOf($, session, deadline)
+    if (await late()) return
+    tried += 1
+    const done = await keepCopy($, session, 'at-later-run', 4000, undefined, false, foundAt, deadline)
+    await record($, 'archive-copy', session, { when: 'a later run', status: done.status, why: done.lastTryFailed, dest: done.good?.dest, bytes: done.good?.bytes })
+    await pageIfDue(session, done)
+  }
   for (const session of [...names.slice(from), ...names.slice(0, from)]) {
     // At least one is always looked at, so a slow listing cannot stop the round for good.
     if (tried >= 5 || looked >= 40 || (looked > 0 && (await late()))) break
     looked += 1
     last = session
     try {
-      const st = await copyStatus($, session) // refuses a status that is not this session's, or not in the current format
+      // C13: a copy status that is JSON naming this session but no status in the current format is taken as absent
+      // below; one that cannot be read, or names another session, is left alone (as before, it is passed over).
+      const ownBroken = (raw: string | undefined) => {
+        if (!namesSession(raw, session)) return false
+        try {
+          parseCopyStatus(raw ?? '', session)
+          return false
+        } catch {
+          return true
+        }
+      }
+      let parsed = undefined as CopyStatus | undefined // a healthy status, read once
+      const broken = have.has(session) && (await copyStatus($, session).then(x => ((parsed = x), false), async () => ownBroken(await $.fs.read(`${folder}/${session}.json`).catch(() => undefined))))
+      if (!have.has(session) || broken) {
+        // T2: a saved state with no copy status. Read here and parsed, never through the helper: a state that cannot
+        // be read so (damaged, too large, not UTF-8) is passed over. The owed status is written first, under the
+        // lock, and only where no other writer has made one; the copy is tried only once that write held.
+        let owed: string[] = []
+        let heldAt: { id: string; at: string } | undefined
+        try {
+          const raw = await $.fs.read(`${where}/sessions/${session}.json`)
+          const s = raw.includes(MARK) ? undefined : parseState(raw, session)
+          // C12: an Archive never released has no copyOwed yet; its own hold is owed.
+          const held = s?.state === 'ARCHIVED' && s.hold?.move === 'archive' && okId(s.hold.toolUseId) ? [s.hold.toolUseId] : []
+          owed = [...new Set([...(s?.copyOwed ?? []).filter(okId), ...held])]
+          if (held.length && s?.hold) heldAt = { id: s.hold.toolUseId, at: s.hold.at }
+        } catch {
+          continue
+        }
+        if (!owed.length) continue
+        const clock = await $.clock.now()
+        const now = iso(clock)
+        // E2: a debt keeps its Archive's own time where the hold gives a valid one; where none is known its time stays
+        // empty, so it is never said as being made, and its reason is the path not known until the first look.
+        const since = (archive: string) => (heldAt?.id === archive && (stampMs(heldAt.at) ?? Infinity) <= clock ? heldAt.at : '')
+        const first: CopyStatus = { v: COPY_V, session, status: 'owed', owed: owed.map(archive => ({ archive, since: since(archive), why: PATH_UNKNOWN })), tries: 0, laterFailures: 0, lastTry: now, lastLabel: 'at-later-run' }
+        const put = await update($, `${folder}/${session}.json`, `${where}/locks/${session}.copy.lock`, (raw, unread) => (raw === undefined || (broken && unread === undefined && ownBroken(raw)) ? jsonText(first, 1) : undefined))
+        if (put.isWritten) await tryCopy(session, undefined)
+        continue
+      }
+      const st = parsed // copyStatus refuses a status that is not this session's, or not in the current format
       if (!st || (st.nextTry !== undefined && st.nextTry > iso(started))) continue
       await pageIfDue(session, st)
       let isDue = st.status === 'owed'
@@ -4052,18 +4501,803 @@ async function finishCopies($: Engine): Promise<void> {
         }
       }
       if (!isDue) continue
-      tried += 1
-      const done = await keepCopy($, session, 'at-later-run', 4000)
-      await record($, 'archive-copy', session, { when: 'a later run', status: done.status, why: done.lastTryFailed, dest: done.good?.dest, bytes: done.good?.bytes })
-      await pageIfDue(session, done)
+      await tryCopy(session, st.source)
     } catch {
       // one status that cannot be read, or one copy that fails, must not stop the others
     }
   }
   if (last !== undefined) await $.fs.write(place, JSON.stringify({ v: 1, after: last, at: iso(started) }) + '\n').catch(() => undefined)
 }
+// Tenth pass T2: this session's conversation file in Claude Code's own projects folder, for a copy owed where no path is
+// on file: the one plain file <session id>.jsonl in a folder of projects/. An answer only from a whole search: none, more
+// than one, a match that is no plain file, more than 2,000 folders, or the round's deadline reached, is no answer.
+async function conversationOf($: Engine, session: string, deadline: number): Promise<string | undefined> {
+  try {
+    // E1: the earlier of the round's deadline and two seconds from here.
+    deadline = Math.min(deadline, (await $.clock.now()) + 2000)
+    const root = `${await configDir($)}/projects`
+    if (!okId(session) || (await $.clock.now()) > deadline || !(await $.fs.exists(root))) return undefined
+    const dirs = (await $.fs.list(root)).filter(x => x.kind === 'dir' && !x.isLink)
+    if (dirs.length > 2000) return undefined
+    const hits: string[] = []
+    for (const { name } of dirs) {
+      if ((await $.clock.now()) > deadline) return undefined
+      const p = `${root}/${name}/${session}.jsonl`
+      if (!(await $.fs.exists(p))) continue
+      const s = (await $.fs.stat(p)) as { kind?: string; isLink?: boolean }
+      if (s.kind !== 'file' || s.isLink || hits.push(p) > 1) return undefined
+    }
+    return (await $.clock.now()) > deadline ? undefined : hits[0]
+  } catch {
+    return undefined
+  }
+}
 
 const NO_REQUEST = (e: { turnId: string; index: number }) => ({ turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null })
+
+// A short status by default: the state, since when, who chose it,
+// the agent's note, the Archive copy and its folder, and the one next action. The technical
+// part (the second gate's proof, the Python setting, the check of the named rows, the record
+// folder, the session id) only with "/fm-status details". For the person alone: its text goes in
+// no request to the model (isTextDisplayOnly), so its paths and ids stay on this computer. That
+// holds because the command is not "immediate" (see registerCommands): typed during a turn, an
+// immediate command's text went into the next request all the same (kit T23 on 2.1.336).
+async function answerStatus($: Engine, raw: string): Promise<Said> {
+  // The helper's rule, spaces and tabs only, on one line.
+  const arg = /^[ \t]*$/.test(raw) ? '' : /^[ \t]*[Dd][Ee][Tt][Aa][Ii][Ll][Ss][ \t]*$/.test(raw) ? 'details' : raw
+  const details = arg === 'details'
+  // One grammar in both guards: /fm-status, or /fm-status details
+  // (any case), with nothing else after it (fm.py's OWN_COMMAND is the same rule).
+  if (arg !== '' && !details) return { text: `/${CMD_STATUS} takes nothing after it, or the one word "details".`, isTextDisplayOnly: true as const }
+  try {
+    const s = await load($)
+    const where = await dir($)
+    const unsaved = mem.has(s.session)
+    await retryHelperRow($, s).catch(() => undefined)
+    // The short view says the copy in one plain sentence; the long
+    // account (sizes, call ids, borrowed copies, what is tried when) is in details.
+    let copy = ''
+    let copyLong = ''
+    let others = 0
+    let checked: GoodCopy | undefined
+    const known = await copyStatus($, s.session).catch(() => undefined)
+    let elsewhereNow = known?.elsewhere // what the check made here wrote, once it is made
+    const owedOnFile = known !== undefined && (known.status === 'owed' || known.owed.length > 0)
+    if (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || copyOpen.has(s.session) || owedOnFile || (s.copyOwed ?? []).some(x => !(known?.good?.holds ?? []).includes(x))) {
+      // The person asked: compare the last checked copy with the conversation now, and copy if
+      // it differs. What is owed is worked out from the Archive in force, not only from the file.
+      // (a copy check that fails does not take the session's state out of the answer.)
+      // While no Python passed in this start, the copy can be neither checked nor its
+      // status written: what is on file is said as it is, with when it was last saved and checked.
+      const fileKind = known ? copyKind(known, archiveId(s)) : 'none'
+      const lastGood = !runPython && known?.good && (fileKind === 'saved' || fileKind === 'kept') ? known.good : undefined
+      if (lastGood) {
+        const notNow = fileKind === 'kept' ? ', and is not known to match the conversation now' : ''
+        copy = `Archive copy: last saved and checked at ${plainTime(lastGood.checkedAt)}, in ${shownPlace(lastGood.dest)}${notNow}. ${NO_PY_CHECK}`
+        copyLong = `Archive copy: last saved and checked at ${lastGood.checkedAt}, ${lastGood.bytes} bytes in ${lastGood.files} file(s), in ${shownPlace(lastGood.dest)}${notNow}. ${NO_PY_CHECK}`
+        checked = lastGood
+      } else if (!runPython && known) {
+        copy = `${copyShort(known, archiveId(s))} ${NO_PY_CHECK}`
+        copyLong = `${copyLine(known, archiveId(s))} ${NO_PY_CHECK}`
+        checked = known.good
+      } else if (!runPython) {
+        // No usable Python and no copy status on file that could be read: one plain
+        // sentence (the copy can be neither checked nor made now), never the helper's inner error.
+        copy = copyLong = `Archive copy: no copy status is on file, or it could not be read, and the copy can be neither checked nor made until the plugin's Python is put right.`
+      } else try {
+        const st = await keepCopy($, s.session, 'at-status', 8000)
+        const inForce = archiveId(s)
+        elsewhereNow = st.elsewhere // (fourth pass F7: the refreshed list, also when it is now empty)
+        copy = copyShort(st, inForce)
+        copyLong = copyLine(st, inForce)
+        checked = st.good
+      } catch (err) {
+        copy = copyLong = `Archive copy: could NOT be checked just now (${short(err)}); it is taken as owed and tried again.`
+        copyOpen.add(s.session)
+      }
+    } else if (known) {
+      // A session the person has reopened: what is on file is history, not a check made now.
+      const g = known.good
+      copy = g
+        ? `Archive copy: last checked at ${plainTime(g.checkedAt)}, in ${shownPlace(g.dest)}; not followed since the session was reopened.`
+        : 'Archive copy: none was saved before the session was reopened; not followed since.'
+      copyLong = `${copyLine(known)} (Made for an Archive the person has since reopened; not followed since, and not checked now.)`
+      checked = g
+    }
+    // The reading page of the checked copy: made again here if missing or failed.
+    let pageSaid = ''
+    // Also after a release: the copy of an Archive that has ended still gets its page.
+    if (checked && (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || checked.holds.length > 0)) {
+      const shownArchive = archiveId(s)
+      await makePage($, s.session, checked, 'status', shownArchive && checked.holds.includes(shownArchive) ? shownArchive : causeOf(checked, elsewhereNow))
+      const page = await pageOf($, s.session, checked.dest) // (read once: fifth pass G6)
+      pageSaid = pageLine(page, checked.dest, await $.clock.now())
+      if (!runPython && !page) pageSaid = `Reading page: not made yet; it is made once the plugin's Python is put right.`
+    }
+    others = await otherCopies($, s.session, checked)
+    if (others) copyLong += ` The checked copy is ${shownPlace(checked?.dest)}; ${others} other finished copy folder(s) of this session lie beside it, kept and not checked now.`
+    const source = transcripts.get(s.session)
+    // Writing this very event shows whether the record can be written right now.
+    const canRecord = await record($, 'status-shown', s.session, { state: s.state, details })
+    let version = 'not given'
+    let base = ''
+    try {
+      const v = await $.session.version()
+      version = String(v.version)
+      base = String(v.base ?? v.version) // Compared as at the start, by its base
+    } catch {
+      // said as "not given"
+    }
+    const named = await namedKept($, s.session).catch(err => ({ unsure: short(err) }))
+    // The line under the prompt follows the check just made.
+    showHold($, s)
+    const lineHold = s.hold?.foundAs === 'line'
+    const who = byHelper(s.hold) ? 'a helper agent' : 'the agent'
+    const lines: string[] = []
+    if (s.unready) lines.push(s.unready) // said once, as it is
+    else if (s.state === 'ACTIVE') lines.push('Five Moves: this session is ACTIVE. The agent can Pause or Archive it at any time.')
+    else if (s.state === 'FAULT') lines.push(`Five Moves: this session needs attention: its state is missing, damaged or uncertain (${s.fault ?? 'unknown'}). It takes no prompts or tool calls.`)
+    else if (!s.hold) lines.push(`Five Moves: this session is ${s.state}; its saved state does not say who made the hold, or when.`) // (fifth pass G4)
+    else if (lineHold) lines.push(`Five Moves: this session is ${s.state}. A hold line was found in this conversation (at ${details ? s.hold?.at : plainTime(s.hold?.at)}); the line alone does not show who wrote it.`)
+    else lines.push(`Five Moves: this session is ${s.state}${s.hold ? (s.hold.inheritedFrom ? (s.hold.movedAt ? `, since ${details ? s.hold.movedAt : plainTime(s.hold.movedAt)} (read back from the plugin's row in the conversation at ${details ? s.hold.at : plainTime(s.hold.at)})` : `, found in the conversation at ${details ? s.hold.at : plainTime(s.hold.at)} (the time of the move itself is not on file)`) : `, since ${details ? s.hold.at : plainTime(s.hold.at)}`) : ''}, by ${who}.`)
+    if (s.hold?.note) lines.push(`The agent's note: "${shown(s.hold.note)}"`)
+    if (s.state !== 'ACTIVE' && elsewhereNote(s)) lines.push(elsewhereNote(s).trim())
+    if (copy) lines.push(details ? copyLong : copy)
+    if (pageSaid) lines.push(pageSaid)
+    lines.push(...(await savedList($, details)))
+    const trouble = [
+      unsaved ? 'This state could NOT be saved to disk; it is in force in this running program.' : '',
+      s.hold?.rowMissing ? "This helper's move is NOT written into the main conversation: a copy (fork) of this session is held only while the plugin's side file for it exists, if that could be written. The plugin keeps trying to write the move into the conversation." : '',
+      s.hold?.isUnrecorded ? 'The record of this move could NOT be written when it was made.' : '',
+      canRecord ? '' : 'The record can NOT be written right now.',
+      misses.count ? `Record: ${misses.count} event(s) could NOT be written in this run (last: ${misses.last}).` : '',
+      ownNotClosed ? `The plugin's own folder could NOT be closed to other users of this computer (${ownNotClosed}): its files may be readable by them.` : '',
+      s.unready ? '' : hasPause && hasArchive ? (leftOut && leftOut.length ? `Left out by this Claude Code's tool settings: ${leftOut.join(', ')}.` : '') : 'Pause and Archive could NOT be offered to the agent in this launch.',
+      typeof named !== 'string' ? `The plugin could NOT make sure that this Claude Code keeps its named rows (${named.unsure}): it refuses work while that lasts.` : '',
+    ].filter(Boolean)
+    lines.push(...trouble)
+    // The one next action. /fm-release is named only where it works. The
+    // check is the one just made (a saved FAULT's old text does not decide it once it passes).
+    // By the same decision as the refusals and the release (wayOut), with the
+    // check just made: /fm-release is not named where it would refuse.
+    if (s.state !== 'ACTIVE' && !s.unready) {
+      if (noProof()) lines.push(wayOut(s))
+      else if (!canRelease()) lines.push(here(NO_COMMANDS))
+      else if (typeof named !== 'string') lines.push(here(CHECK_HOW))
+      else lines.push(here(`${s.state === 'ARCHIVED' ? GO_ON_ARCHIVED : GO_ON} To leave instead: /exit.`))
+    } else if (s.state === 'ACTIVE' && !s.unready && typeof named !== 'string') lines.push(here(CHECK_HOW)) // the check failed after a good load: the way out is said here too
+    if (details) {
+      const skillStep = !numbers(base)
+        ? " This version's number cannot be read, so the plugin cannot say whether it has the step where a skill's own shell command runs."
+        : atLeast(base, SKILL_SHELL_FROM)
+          ? ''
+          : " This version is older than 2.1.332: it has no step where a skill's own shell command runs, so the plugin's gate there is left out."
+      const rowsLine =
+        named === 'yes'
+          ? "the plugin's named rows are kept (its check row came back in this conversation)"
+          : named === 'no'
+            ? 'no named rows on this version: holds and releases are kept in the conversation as lines only, and on some versions such a line is stored only when the next request to the model carries it'
+            : `NOT sure that the plugin's named rows are kept (${named.unsure}): the plugin refuses work while that lasts`
+      lines.push(
+        `Details. Five Moves ${await pluginVersion($).then(v => (v === 'not known' ? '(its version could not be read)' : v))}, build ${await buildId($)}. Claude Code ${version}${TESTED.includes(base) ? ` (a version the plugin was tested on)` : ` (the plugin was tested on ${TESTED_WORDS} only; on this version the check of its named rows ${typeof named === 'string' ? 'passed' : 'failed'}, and the rest is untested)`}.${skillStep}`,
+        `Named rows: ${rowsLine}.`,
+        ...(lineHold ? [`The hold line: this session is held ${BY_LINE}.`] : []),
+        `Second gate's proof of this launch: ${
+          typeof launch === 'object'
+            ? `launch token and process (id ${launch.pid}${launch.exe ? `, ${launch.exe}` : ''})`
+            : launch === 'none'
+              ? 'the launch token only (this system gives no way to name a process)'
+              : launch === 'indirect'
+                ? 'none: the Python in the settings is a starter or a wrapper, so the second gate refuses everything'
+                : !runPython && pyCheck.error
+                  ? // v1.24 seventh pass (J6): a check that could not finish, said for what is missing
+                    `none: ${pyUnfinished()}, so this launch has no usable Python for its second gate, and the second gate refuses everything`
+                : !runPython && pyCheck.changed !== undefined
+                  ? // v1.24 sixth pass (H5): the setting changed while the plugin looked
+                    `none: the Python setting was changed while the plugin looked for one (${pyCheck.changed.how === 'empty' ? 'it is now empty' : pyCheck.changed.how === 'not shown' ? 'Claude Code no longer shows it' : `it now names ${pyCheck.changed.now ?? ''}`}); another Python was found and passed the plugin's check, but this launch has no usable setting for its second gate, so the second gate refuses everything`
+                : !runPython && pyCheck.found
+                  ? // v1.24 fifth pass (G5): from the facts of the check, not from a message
+                    `none: ${pyCheck.set ? 'the Python in the settings does not pass the plugin\'s check; another' : 'no Python is set; one'} was found and passed it, but this launch has no usable setting for its second gate (${pyNotUsed()}), so the second gate refuses everything`
+                : !runPython
+                  ? 'none: no Python passed the plugin\'s check in this start, so this launch has no helper program for its second gate, and the second gate refuses everything'
+                  : 'none: the helper program could not be started, so the second gate refuses everything'
+        }. Python setting${!runPython && pyCheck.changed !== undefined ? ' when the check began' : ''}: ${python || 'not set'}${pythonFrom === 'found' ? ` (found and saved by the plugin itself${pythonFoundAt ? `, ${pythonFoundAt}` : ''})` : pythonFrom === 'set' ? ' (set by the person, or by an earlier version)' : ''}${realPython && realPython !== python ? `; the program that runs is ${realPython}` : ''}.${
+          // What the last search tried and why each failed, and a note
+          // that could not be written.
+          pythonTried.length || pythonFoundFirst
+            ? `${pythonTried.length ? ` What the last search for Python tried: ${pythonTried.join('; ')}.` : ''}${pythonFoundFirst ? ` The search for another Python found ${pythonFoundFirst} first, in the plugin's order (on Windows the py launcher's newest Python 3 comes first).` : ''}`
+            : pythonFrom === 'found'
+              ? ' The search that found it is in the record (its "python-found" entry), written by the start that saved it.'
+              : ''
+        }${pythonNoteFailed ? ` The plugin's note that it found this value itself could NOT be written (${pythonNoteFailed}), so from the next start the value counts as one you set.` : ''}`,
+        `The offer of the five moves to the agent: ${offerShown ? 'on' : 'off (the plugin option "offer")'}.`,
+        ...(s.born ? [`This session began as a copy of another (found on ${s.born.at}); ${s.born.releases.length} release(s) made before it was copied came with it.`] : []),
+        `Record folder: ${shownPlace(`${where}/record/`)}.${source ? ` Conversation file: ${shownPlace(source)}.` : ''} Session id: ${s.session}.`,
+      )
+    } else lines.push(`(/${CMD_STATUS} details shows the technical part.)`) // Anything else after /fm-status is answered above
+    if (details) lines.push(`The state's name in the plugin's files and record: ${s.state}.`)
+    // What the short screens leave out, word for word, kept here.
+    if (details && (s.state === 'PAUSED' || s.state === 'ARCHIVED'))
+      lines.push(
+        // The release step only where the release works (as the one next action above says).
+        releaseHelps(s) && typeof named === 'string' && !s.unready
+          ? here(`While this session is held: ${STILL_RUNNING} A message sent meanwhile is not sent to the agent and is not queued; if it is back in the message box, copy it first if you want to keep it, then clear the box (for example with Ctrl+U) and type /${CMD_RELEASE} by itself. Send your message again after the release if you still want it.`)
+          : `While this session is held: ${STILL_RUNNING} A message sent meanwhile is not sent to the agent and is not queued.`,
+      )
+    return { text: unnamed(lines.join('\n')), isTextDisplayOnly: true as const }
+  } catch (err) {
+    return { text: `could not read the state (${short(err)}). The guards refuse while that lasts.`, isTextDisplayOnly: true as const }
+  }
+}
+
+// /fm-help (v1.24, W6). The main part alone answers it, with no call to the helper, in every state and with no
+// usable Python: it reads nothing of the session, writes nothing, and records nothing. For the person only, as
+// /fm-status (not "immediate"; isTextDisplayOnly).
+async function answerHelp($: Engine, raw: string): Promise<Said> {
+  if (!/^[ \t]*$/.test(raw)) return { text: `/${CMD_HELP} takes nothing after it.`, isTextDisplayOnly: true as const }
+  const version = await pluginVersion($).catch(() => 'not known')
+  return { text: helpText(version === 'not known' ? '' : version), isTextDisplayOnly: true as const }
+}
+
+// /fm-report. The main part alone makes it, with no call to the helper, in any state
+// and with no usable Python. For the person only, as /fm-status (not "immediate"; isTextDisplayOnly).
+async function answerReport($: Engine, raw: string): Promise<Said> {
+  if (!/^[ \t]*$/.test(raw)) return { text: `/${CMD_REPORT} takes nothing after it.`, isTextDisplayOnly: true as const }
+  try {
+    const s = await load($)
+    const where = await dir($)
+    const now = iso(await $.clock.now())
+    let version = 'not given'
+    let base = ''
+    try {
+      const v = await $.session.version()
+      // Only a release number goes into the report: a build's own words after it (a private build's name) do not.
+      version = /^\d+\.\d+\.\d+/.exec(String(v.version))?.[0] ?? 'not a release number'
+      // The tested verdict is worked out on the whole base, as /fm-status does, before anything is shortened:
+      // a build with words after its number is not a tested one, here as there.
+      const whole = String(v.base ?? v.version)
+      base = TESTED.includes(whole) ? whole : 'not a tested version'
+    } catch {
+      // said as "not given"
+    }
+    let known: CopyStatus | undefined
+    let unreadableCopy = false
+    try {
+      known = await copyStatus($, s.session)
+    } catch {
+      unreadableCopy = true
+    }
+    const isArchive = s.state === 'ARCHIVED' || s.hold?.move === 'archive'
+    const kind: CopyKind = unreadableCopy ? 'unreadable' : known ? copyKind(known, isArchive ? archiveId(s) : undefined) : 'none'
+    const owedIds = new Set([...(known?.owed ?? []).map(o => o.archive), ...(s.copyOwed ?? []).filter(x => !(known?.good?.holds ?? []).includes(x))])
+    const win = await onWindows($).catch(() => isWin === true)
+    const named = keptBy.get(s.session) ?? (checkFailed.has(s.session) ? 'unsure' : undefined)
+    const setup = noProof()
+    const lineHold = s.hold?.foundAs === 'line'
+    const hereRaw = await $.session.cwd().catch(() => undefined)
+    const homes = [(await $.env.get('HOME').catch(() => undefined)) ?? '', (await $.env.get('USERPROFILE').catch(() => undefined)) ?? ''].filter(Boolean)
+    const users = [
+      (await $.env.get('USER').catch(() => undefined)) ?? '',
+      (await $.env.get('USERNAME').catch(() => undefined)) ?? '',
+      (await $.env.get('LOGNAME').catch(() => undefined)) ?? '',
+      ...homes.map(h => h.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''),
+    ]
+    const facts: ReportFacts = {
+      madeAt: now,
+      plugin: await pluginVersion($).catch(() => 'not known'),
+      build: await buildId($).catch(() => 'not known'),
+      claude: version,
+      claudeBase: base,
+      system: win ? 'Windows' : launch === 'none' ? 'macOS (no process can be named there)' : typeof launch === 'object' ? 'Linux' : (await onMac($)) ? 'macOS' : 'Linux',
+      loadedFrom: pluginId($.plugin.root) ? 'a marketplace install' : (await fromFolderMarketplace($)) ? 'a folder that a marketplace on this computer names' : 'a folder (--plugin-dir)',
+      state: s.unready ? 'not ready for work' : s.state === 'FAULT' ? 'needs attention (FAULT)' : s.state,
+      heldSince: s.state === 'PAUSED' || s.state === 'ARCHIVED' ? s.hold?.movedAt ?? s.hold?.at : undefined,
+      heldFound: lineHold || (Boolean(s.hold?.inheritedFrom) && !s.hold?.movedAt), // The time is when the hold was found, not made
+      by: s.state === 'PAUSED' || s.state === 'ARCHIVED' ? (!s.hold ? 'no one named in the saved state' : lineHold ? 'a hold line in the conversation' : byHelper(s.hold) ? 'a helper agent' : 'the agent') : undefined,
+      holdSaved: !mem.has(s.session),
+      hasNote: Boolean(s.hold?.note),
+      faultKind: s.state === 'FAULT' && !s.unready ? reportFaultKind(s.fault) : undefined,
+      setupKind: setupKind(setup),
+      python: runPython
+        ? `${pythonFrom === 'found' ? 'found and saved by the plugin itself' : 'set by the person (or by an earlier version)'}, Python ${pyVersions.get(runPython) ?? '(version not asked in this launch)'}`
+        : pyCheck.error
+          ? // v1.24 seventh pass (J6)
+            `${python ? 'set' : 'not set'}: ${pyUnfinished()}`
+        : pyCheck.changed !== undefined
+          ? // v1.24 sixth pass (H5)
+            'changed while the plugin looked for one: another was found and passed the plugin\'s check, but this launch has no usable setting for it'
+        : pyCheck.found
+          ? // v1.24 fifth pass (G5): from the facts of the check; the report names no path and no error text
+            `${pyCheck.set ? 'set, and it does not pass the plugin\'s check: another' : 'not set: one'} was found and passed it, but this launch has no usable setting for it (${pyNotUsed(false)})`
+          : python
+          ? 'set, and none passed the plugin\'s check in this start'
+          : 'not set, and none passed the plugin\'s check in this start',
+      proof:
+        typeof launch === 'object'
+          ? 'launch token and process'
+          : launch === 'none'
+            ? 'the launch token only'
+            : launch === 'indirect'
+              ? 'none: the set Python is a starter or a wrapper'
+              : !runPython && pyCheck.error
+                ? 'none: the check of Python could not finish in this start'
+              : !runPython && pyCheck.found
+                ? 'none: a Python passed the plugin\'s check, but this launch has no usable setting for it'
+              : !runPython
+                ? 'none: no Python passed in this start'
+                : 'none: the helper could not be started',
+      namedRows: named === 'yes' ? "kept (the plugin's check row came back)" : named === 'no' ? 'none on this version' : named === 'unsure' ? 'NOT sure: the check failed' : 'not checked yet in this launch',
+      offer: offerShown,
+      commands: [hasRelease ? `/${CMD_RELEASE}` : '', hasStatus ? `/${CMD_STATUS}` : '', hasReport ? `/${CMD_REPORT}` : '', hasOpen ? `/${CMD_OPEN}` : '', hasHelp ? `/${CMD_HELP}` : ''].filter(Boolean).join(', ') || 'none',
+      terminal: surface === 'terminal' ? 'a terminal' : surface === 'none' ? 'no terminal (a claude -p run, the SDK, or the Claude desktop app)' : 'not said by Claude Code',
+      answeredAs: routes.has('command') && routes.has('text') ? 'as commands, and as typed text' : routes.has('text') ? 'as typed text (Claude Code did not run them as commands)' : routes.has('command') ? 'as commands' : 'none yet',
+      moves: hasPause && hasArchive ? (leftOut && leftOut.length ? `made; left out by this Claude Code's tool settings: ${leftOut.map(x => (/archive/i.test(x) ? 'Archive' : /pause/i.test(x) ? 'Pause' : 'a move')).join(', ')}` : 'made') : 'NOT both made',
+      copy: COPY_WORDS[kind],
+      copyFiles: known?.good?.files,
+      copyBytes: known?.good?.bytes,
+      copyOwed: owedIds.size,
+      trouble: [
+        s.hold?.rowMissing ? "a helper's move is not yet written into the main conversation" : '',
+        s.hold?.isUnrecorded ? 'the record of the move could not be written when it was made' : '',
+        ownNotClosed ? "the plugin's own folder could not be closed to other users" : '',
+        lineHold ? 'held by a hold line, with no move of the agent on file' : '',
+      ].filter(Boolean),
+      recordMisses: misses.count,
+      events: eventsCount.get(s.session) ?? 0,
+      lastEvents: (eventsSeen.get(s.session) ?? []).slice(-5),
+      bornAsCopy: Boolean(s.born),
+    }
+    const h = s.hold
+    const privates = [
+      s.session, h?.toolUseId ?? '', h?.agentId ?? '', h?.note ?? '', h?.inheritedFrom ?? '', h?.releasedIn ?? '', s.lastRelease?.id ?? '',
+      ...(s.ended ?? []).flatMap(x => [x.hold, x.by]), ...(s.born?.releases ?? []), ...(s.copyOwed ?? []),
+      where, $.plugin.root, transcripts.get(s.session) ?? '', python, runPython, realPython, otherPython, token ?? '', prevToken ?? '',
+      ...(typeof launch === 'object' ? [String(launch.pid), launch.exe ?? ''] : []),
+      hereRaw ?? '', ...homes, ...users,
+      known?.good?.dest ?? '', known?.source ?? '', ...(known?.owed ?? []).map(o => o.archive),
+      ...(known?.elsewhere ?? []).flatMap(x => [x.archive, x.session, x.dest]), ...(known?.dropped ?? []).flatMap(x => [x.archive, x.session, x.dest]),
+    ]
+    const block = reportBlock(facts, privates)
+    // The same block, saved in the plugin's own folder; its path is said on the screen, not in the block.
+    const file = `${where}/reports/report-${now.replace(/[:.]/g, '-')}.txt`
+    let saved = ''
+    try {
+      await $.fs.write(file, block.text + '\n')
+      saved = `Saved as ${shownPlace(file)}.`
+    } catch (err) {
+      saved = `It could NOT be saved as a file (${short(err)}); copy it from the screen.`
+    }
+    await record($, 'report-shown', s.session, { state: s.state, withheld: block.withheld })
+    return {
+      text: `Copy the block below, from its first line to its last, and paste it into a new issue at ${ISSUES}. It says what usually settles a report, and nothing private.\n\n${block.text}\n\n${saved}`,
+      isTextDisplayOnly: true as const,
+    }
+  } catch (err) {
+    return { text: `the report could not be made (${short(err)}).`, isTextDisplayOnly: true as const }
+  }
+}
+
+// /fm-open: the person's word to open the list of saved conversations in the browser, and nothing else. Typed
+// by itself in the terminal's message box only (the same rule as /fm-release); in any state, changing none.
+// The helper makes the list again, checks it is the plugin's own plain file, and starts the opener apart from
+// itself with the list as one argument (no shell), so that the browser outlives the command.
+async function answerOpen($: Engine, raw: string, origin: string): Promise<Said> {
+  const s = await load($)
+  const where = await dir($)
+  // (origin: who sent it, as Claude Code stamped it; the same for both routes)
+  const said = (text: string) => ({ text, isTextDisplayOnly: true as const })
+  const theList = listPlace(where)
+  if (origin !== 'composer') {
+    await record($, 'open-refused', s.session, { state: s.state, origin })
+    return said(`/${CMD_OPEN} works only typed by itself in the Claude Code message box; this one arrived as "${origin}". Nothing was opened. ${theList}`)
+  }
+  if (!/^[ \t]*$/.test(raw)) {
+    await record($, 'open-refused', s.session, { state: s.state, origin, args: true })
+    return said(`/${CMD_OPEN} takes nothing after it. Nothing was opened.`)
+  }
+  if (!runPython) return said(`Nothing was opened: the list can be made only once the plugin's Python is put right${canStatus() ? `; /${CMD_STATUS} shows the step` : ''}. ${theList}`)
+  // A reading page this window is still making (right after an Archive) is waited for, a short while, so that
+  // the page can hold that conversation's view and not only its place.
+  if (pageMaking.size) await Promise.race([Promise.allSettled([...pageMaking.values()]), $.clock.sleep(PAGE_WAIT_MS)]).catch(() => undefined)
+  // The helper is started from the plugin's own folder, never the session's, with the plugin's folder by its full path.
+  const cd = await configDir($)
+  const root = (await landsAt($, cd)).real ?? cd
+  // The file named on screen is the one the helper made (its full path), or, without an answer, the one in the
+  // plugin's folder by its real full path.
+  let file = `${shownPlace(isAbsolute(root, isWin === true) ? `${root}/five-moves` : where)}${isWin === true ? '\\' : '/'}${LIST_FILE}`
+  let r: { ok?: boolean; state?: string; count?: number; included?: number; unread?: number; opener?: string; why?: string; path?: string }
+  try {
+    r = await helper($, 'open', { root }, OPEN_MS, runPython, $.plugin.root)
+  } catch (err) {
+    // The helper may have handed the page over before it stopped, so nothing is said about a window.
+    await record($, 'open-failed', s.session, { state: s.state, why: short(err) })
+    return said(`The plugin's helper gave no answer (${short(err)}), so it is not known whether the list opened. If no window came up, open the file ${file} in your browser.`)
+  }
+  if (isStr(r.path) && isAbsolute(r.path, isWin === true)) file = shownPlace(r.path)
+  await record($, r.state === 'opening' ? 'list-opened' : 'list-not-opened', s.session, { state: s.state, result: r.state ?? 'unknown', count: r.count ?? 0, opener: r.opener ?? '', why: r.why ?? '' })
+  const n = r.count === 1 ? 'one' : String(r.count ?? 0)
+  // Fifth pass G7: where some conversations are in the page by their place only (a limit, or a page changed), how many
+  // can be read in it is said too.
+  const inPage = typeof r.included === 'number' && Number.isInteger(r.included) && r.included >= 0 && r.included < (r.count ?? 0) ? `; ${r.included === 0 ? 'none' : r.included} of them can be read in the page itself` : ''
+  const u = countOf(r.unread)
+  const left = u ? ` ${u === 1 ? 'One more conversation' : `${u} more conversations`} could NOT be read (the plugin could not list ${u === 1 ? 'its folder' : 'their folders'}), so ${u === 1 ? 'it is' : 'they are'} not in the list.` : ''
+  if (r.state === 'opening') return said(`Asked your computer to open the list of saved conversations (${n} on this computer${inPage}).${left} If no window comes up, open the file ${file} in your browser.`)
+  if (r.state === 'nothing' && u) return said(`Nothing was opened: ${unreadSaved(u)}, and no other saved conversation was found. ${theList}`)
+  if (r.state === 'nothing') return said(`No conversation is saved yet, so nothing was opened. Saved ones will be listed in the file ${file}.`)
+  if (r.state === 'none') return said(`Nothing was opened: this computer has no program to open a page in a browser (${r.why ?? 'none found'}). Open the file ${file} in a browser.`)
+  const why = r.why ?? 'unknown'
+  if (why.startsWith('list: ')) return said(`Nothing was opened: the list could NOT be made (${why.slice(6)}). ${theList}`)
+  return said(`Nothing was opened: ${r.opener === 'windows' ? "Windows' own way of opening a file" : r.opener || 'the program that opens pages'} ${why}. Open the file ${file} in your browser.`)
+}
+
+async function answerRelease($: Engine, raw: string, origin: string): Promise<Said> {
+  const s = await load($)
+  // Who sent it, as Claude Code stamped it. Only 'composer' (Enter in the terminal message
+  // box) counts. A program ('sdk'), a plugin, a schedule, a notification, another session,
+  // the phone bridge, and a message with no stamp at all are refused.
+  // (origin: who sent it, as Claude Code stamped it; the same for both routes)
+  if (origin !== 'composer') {
+    await record($, 'release-refused', s.session, { state: s.state, origin })
+    return { text: `release refused. It is accepted only as /${CMD_RELEASE} typed by itself in the Claude Code message box; this one arrived as "${origin}". Nothing changed; this session ${isState(s.state)}.`, isTextDisplayOnly: true as const }
+  }
+  // The release takes nothing after its name. "/fm-release yes" or a line that
+  // only begins like the command is not it. (The second gate already passes only the bare
+  // command on.)
+  const extraRaw = raw
+  const extra = /^[ \t]*$/.test(extraRaw) ? '' : extraRaw // Spaces and tabs only
+  if (extra) {
+    await record($, 'release-refused', s.session, { state: s.state, origin, why: 'text after the command', length: extra.length })
+    return { text: `release refused. /${CMD_RELEASE} takes nothing after it, and this one had more text. Nothing changed; this session ${isState(s.state)}. Type /${CMD_RELEASE} by itself.`, isTextDisplayOnly: true as const }
+  }
+  if (s.unready) return { text: unnamed(s.unready), isTextDisplayOnly: true as const }
+  const setup = noProof()
+  // Every held or faulted session with Python trouble is refused here, by
+  // the same decision as the refusals and /fm-status (a saved FAULT reached the release's write).
+  if (setup && s.state !== 'ACTIVE') {
+    await record($, 'release-refused', s.session, { state: s.state, origin, why: 'no usable Python in this launch' })
+    return { text: unnamed(releaseRefused(s, setup)), isTextDisplayOnly: true as const }
+  }
+  if (s.state === 'ACTIVE') {
+    await record($, 'release-not-needed', s.session, { state: s.state, origin })
+    return { text: 'nothing to release. This session is ACTIVE.', isTextDisplayOnly: true as const }
+  }
+  // On a Claude Code that fails the plugin's check of its named
+  // rows a release cannot bring work back (the next look fails the same check and refuses
+  // again), and it would be made without knowing what the conversation holds. So it changes
+  // nothing, and says what is the way out. v1.17 wrote ACTIVE and said "ACTIVE again". The
+  // check is made again here, so a failure that has passed does not stand in the way.
+  const check = await namedKept($, s.session).catch(err => ({ unsure: short(err) }))
+  showHold($, s) // The line under the prompt follows the check just made
+  if (typeof check !== 'string') {
+    await record($, 'release-refused', s.session, { state: s.state, origin, why: 'this Claude Code fails the check of the named rows', check: check.unsure })
+    return { text: `nothing was released; this session ${isStillState(s.state)}. The plugin ${CHECK_FAILS} on this Claude Code (${check.unsure}), so it cannot tell whether a hold stands. ${here(CHECK_HOW)}`, isTextDisplayOnly: true as const }
+  }
+  const now = await $.clock.now()
+  const id = `${now.toString(36)}${rand()}`
+  // What this release ends: the hold in the state, and whatever the conversation shows open
+  // (for a damaged state, that is all there is to go by).
+  // A hold this program could not save stands over whatever was on disk beneath it when the
+  // person was answered: an older, weaker state. The release ends that too.
+  const below = mem.get(s.session) === s ? under.get(s.session) : undefined
+  const lin = await lineage($, s.session, bornWith(s.born ? s : below)).catch(() => undefined)
+  const covers = [...new Set([heldAs(s), heldAs(below), ...(lin?.open.map(h => h.toolUseId) ?? []), ...(lin?.unclear ?? [])].filter((x): x is string => typeof x === 'string' && x !== ''))]
+  const released: Released = { id, at: iso(now), covers }
+  const path = `${await dir($)}/releases/${id}.json`
+  const body = { v: V, ...released, session: s.session, origin, from: s.state, hold: s.hold, fault: s.fault }
+  // A release that did not take effect must not lie in wait: its file is rewritten to cover
+  // nothing, and says what it had been for. (The file is this command's own, written a moment ago.)
+  // A withdrawal that fails is no longer passed over. The file then still lists
+  // what this try would have covered. By itself it ends nothing (a release counts only when
+  // the state or a row in the conversation names it), and that is said and recorded.
+  const withdraw = async (why: string): Promise<string> => {
+    try {
+      await $.fs.write(path, JSON.stringify({ ...body, covers: [], withdrawn: why, wouldHaveCovered: covers }, null, 1) + '\n')
+      return ''
+    } catch (err) {
+      await record($, 'release-file-not-withdrawn', s.session, { id, path, why: short(err) })
+      return ` (The release file this try wrote could NOT be withdrawn: ${shownPlace(path)}. By itself it ends nothing: nothing names it. It can be deleted.)`
+    }
+  }
+  // Only a file that was written is withdrawn. v1.17 "withdrew" one that
+  // could not be written at all, recorded that as a failed withdrawal, and told the person a
+  // file that never existed could be deleted (seen in its own R5 result).
+  const failed = async (why: string, hasFile: boolean) => {
+    const left = hasFile ? await withdraw(`not saved: ${why}`) : ''
+    await record($, 'release-failed', s.session, { id, from: s.state, origin, why })
+    const place = shownPlace(await dir($))
+    return { text: told`the release could not be saved to disk (${why}), so the session's state did not change. This session ${isStillState(s.state)}. Check that ${place} can be written, then type /${own(CMD_RELEASE)} again. To leave instead: /exit.${left}`, isTextDisplayOnly: true as const }
+  }
+  // The release file is written before the state changes, so a copied session can check it.
+  try {
+    await $.fs.write(path, JSON.stringify(body, null, 1) + '\n')
+  } catch (err) {
+    return failed(short(err), false)
+  }
+  // Under the lock: release only what this command read when it began. If the state on disk
+  // is by then another hold or another fault (a helper paused or archived while the person
+  // typed, a Pause landed while a fault was being cleared, a second fault with the same
+  // wording), nothing changes and the person is told. What "read when it began" is: the state
+  // this command loaded, and, under a hold that is in force only in this program, the very
+  // state that stood on disk beneath it then. A saved state is that one by its sequence
+  // number and time. A file that is no state (damaged, unreadable) has neither: every reading
+  // of it makes them anew, so it is the same one when it still holds the very text this
+  // command read, or the very bytes when it is too large to be read here (see sameHold). A
+  // file that not even the helper can read cannot be compared at all: it is released, and the
+  // answer says that it could not be compared. Another damaged file in its place stops the release like any
+  // other change, so nothing of such a file (its lists of ended holds, of what it was copied
+  // with) reaches the state the release writes. The helper replaces the file only if, under
+  // its lock, it still holds what was read for this decision (see update).
+  // The plugin has no record of what was on the person's screen before they pressed Enter.
+  let isOther = false
+  let isBlind = false
+  let isUnasked = false
+  // v1.24 fifth pass (G3): another release, saved first, already ended the very hold this command read (two
+  // releases at once). The hold is named; a hold this program could not save, over an older ACTIVE file, is not.
+  let isDone: string | undefined // the id of the release that ended it (a valid file of its own: J2)
+  // The Archive copies still owed are kept in the state this release writes, unless
+  // the copy status on disk shows them made (in this session's checked copy, or one kept for
+  // another). What is only in this program's memory (a status that could not be written) is not
+  // taken as made.
+  const onDisk = await copyStatus($, s.session).catch(() => 'unreadable' as const)
+  const madeIds = typeof onDisk === 'object' ? [...(onDisk.good?.holds ?? []), ...(onDisk.elsewhere ?? []).map(x => x.archive)] : []
+  const memo = copyKnown.get(s.session)
+  const owedIds = (cur: SessionState | undefined) =>
+    [...new Set([...(cur?.copyOwed ?? []), ...(s.copyOwed ?? []), ...(typeof memo === 'object' ? memo.owed.map(o => o.archive) : []), ...(typeof onDisk === 'object' ? onDisk.owed.map(o => o.archive) : []), ...(s.state === 'ARCHIVED' && s.hold?.move === 'archive' && s.hold.toolUseId ? [s.hold.toolUseId] : [])])].filter(
+      x => okId(x) && !madeIds.includes(x),
+    )
+  // v1.24 seventh pass (J2): every release the state names for this hold is looked at, not the first; only ids checked
+  // and found without a usable file of their own are set aside, and a state that names new ones is checked again
+  // before anything is written (as raise does). J1: what the write tried to replace is kept for the read-back.
+  const mine = heldAs(s)
+  const setAside = new Set<string>()
+  let named: string[] = []
+  let tried: SessionState | undefined
+  let isWriting = false
+  const decideRelease = (cur: SessionState | undefined): SessionState | undefined => {
+    named = []
+    isWriting = false
+    isBlind = isNotCompared(cur)
+    isUnasked = isNotAsked(cur) || isNotAsked(s) || isNotAsked(below)
+    const isBelow =
+      cur !== undefined &&
+      below !== undefined &&
+      RANK[cur.state] <= RANK[s.state] &&
+      (below.seq > 0 ? cur.seq === below.seq && cur.updated === below.updated : cur.seq === 0 && sameHold(cur, below))
+    isOther = cur !== undefined && cur.state !== 'ACTIVE' && !sameHold(cur, s) && !isBelow
+    if (isOther) return undefined
+    if (cur?.state === 'ACTIVE' && mine) {
+      named = namedFor(cur, mine).filter(by => by !== id && !setAside.has(by))
+      if (named.length) return undefined
+    }
+    tried = cur
+    isWriting = true
+    // Every hold this release ends is listed in the state from now on, with this release.
+    // At most ENDED_KEPT entries, the newest (up to v1.20 the list was never cut). The list grew without end, and a state
+    // file over 4 MiB is one the module cannot read (it is then a FAULT). This limits that one way
+    // the file grows; it is no promise about its size (the note, born.releases and
+    // lastRelease.covers are not limited here). An entry dropped
+    // here can only ever hold more, never less: a hold whose release is no longer listed, and
+    // whose release row is no longer in the conversation either, stands again until it is
+    // released again.
+    const ended = [...(cur?.ended ?? []), ...covers.map(hold => ({ hold, by: id }))].slice(-ENDED_KEPT)
+    return { v: V, session: s.session, state: 'ACTIVE', seq: 0, updated: iso(now), lastRelease: released, ended, copyOwed: owedIds(cur) }
+  }
+  // The first of these ids with its own valid file for this session that covers this hold; the others are set aside.
+  const validFor = async (ids: string[]): Promise<string | undefined> => {
+    for (const by of ids) {
+      const rel = await releaseOnFile($, by)
+      if (mine && rel && rel.session === s.session && rel.covers.includes(mine)) return by
+      setAside.add(by)
+    }
+    return undefined
+  }
+  let made: Change = { isSaved: false, isChanged: false, state: s, why: 'not tried' }
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    made = await change($, s.session, decideRelease)
+    if (isOther || !named.length || !made.isSaved) break
+    isDone = await validFor(named)
+    if (isDone) break
+  }
+  if (made.isSaved && !made.isChanged && !isOther && !isDone) {
+    // L3 (ninth pass): at the retry limit nothing was written; the answer says only that this attempt made no release.
+    const why = 'the state kept naming other releases of this hold that could not be checked'
+    const left = await withdraw(why)
+    await record($, 'release-failed', s.session, { id, from: s.state, origin, why })
+    return { text: `this attempt made no release: ${why}. ${canStatus() ? `Type /${CMD_STATUS} to see the state, and /${CMD_RELEASE}` : `Type /${CMD_RELEASE}`} again if you still mean it.${left}`, isTextDisplayOnly: true as const }
+  }
+  if (isOther) {
+    showHold($, made.state) // L3: the line under the prompt follows the hold that changed
+    const left = await withdraw('the hold changed while the release was being made')
+    await record($, 'release-refused', s.session, { state: made.state.state, origin, why: 'the hold changed while the release was being made' })
+    if (isUnasked)
+      return {
+        isTextDisplayOnly: true as const,
+        text: told`nothing was released. The state file cannot be read here, and the plugin's helper program gave no answer when it was asked to name the file's bytes (it failed, or ran out of time), so the plugin could not tell whether this is still the file the release began with. Type /${own(CMD_RELEASE)} again. If this comes back every time: leave with /exit, and repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).${left}`,
+      }
+    return { text: `the hold changed while you were releasing it; this session ${isNowState(made.state.state)}. Nothing was released. ${canStatus() ? `Type /${CMD_STATUS} to see it, and /${CMD_RELEASE}` : `Type /${CMD_RELEASE}`} again if you still mean it.${left}`, isTextDisplayOnly: true as const }
+  }
+  // v1.24 fifth pass (G2), seventh pass (J1): the helper gave no clear answer to the state write, which it may have made
+  // before it failed. The state is read back under the writer's lock and judged by all it says. This release named in it
+  // (as its last release, or in the list of ended holds, even under a newer move): it happened. Still the very state the
+  // write tried to replace: it did not. ACTIVE by another release of this hold with its own valid file: that one ended
+  // it (as G3). Anything else, or no read-back at all: the outcome is not known, and the release file is kept.
+  let isReadBack = false
+  let heldAgain: SessionState | undefined // J1: read back as made, but a newer move holds the session again
+  // L4 (ninth pass): `wasRead`: the state was read back but did not settle the outcome (said as that, not as a failed
+  // read). Either way the line under the prompt says the session needs attention, not the hold it showed before.
+  const unknown = async (why: string, unread: string, wasRead = false) => {
+    await record($, 'release-unknown', s.session, { id, path, from: s.state, origin, why, readBack: unread })
+    showHold($, faulty(s.session, iso(now), 'it is not known whether a release took effect'))
+    return {
+      isTextDisplayOnly: true as const,
+      text: told`it is not known whether this release took effect. The plugin's helper program gave no clear answer when it wrote the session's state (${why}), and ${wasRead ? `the state read back afterwards does not settle it (${unread})` : `the state could not be read back afterwards (${unread})`}. The release file is kept: ${shownPlace(path)}. ${canStatus() ? told`Type /${own(CMD_STATUS)} to see whether this session is ACTIVE; if it is still held, type /${own(CMD_RELEASE)} again.` : told`Type /${own(CMD_RELEASE)} again: if this session is already ACTIVE, the answer says so.`}`,
+    }
+  }
+  if (!made.isSaved && made.isUnsure && isWriting) {
+    const why = made.why ?? 'unknown'
+    let saved: string | null | undefined
+    let unread = ''
+    try {
+      saved = await savedUnderLock($, s.session)
+    } catch (err) {
+      unread = short(err)
+    }
+    if (saved === undefined) return unknown(why, unread)
+    // L4: the helper read it as UTF-8 text (fm.py op_read), so a literal U+FFFD in it is the state's own
+    const back = saved === null ? undefined : readState(saved, s.session, iso(now), true)
+    const isMine = back !== undefined && (back.lastRelease?.id === id || (back.ended ?? []).some(e => e.by === id))
+    const isTried = back === undefined ? tried === undefined : tried !== undefined && (tried.seq > 0 ? back.seq === tried.seq && back.updated === tried.updated : back.seq === 0 && sameHold(back, tried))
+    if (isMine && back) {
+      // J3: a damaged file the write replaced: where it went, as the ordinary path says it.
+      let replacedDamaged: { keptAt?: string } | undefined
+      if (made.damagedAt) {
+        const isKept = await $.fs.exists(made.damagedAt).catch(() => false)
+        replacedDamaged = { keptAt: isKept ? made.damagedAt : undefined }
+        await record($, 'damaged-state-replaced', s.session, { keptAt: replacedDamaged.keptAt, isKept, fault: tried?.fault, to: 'ACTIVE', stateReadBack: true })
+      }
+      made = { isSaved: true, isChanged: true, state: back, ...(replacedDamaged ? { replacedDamaged } : {}) }
+      isReadBack = true
+      if (back.state !== 'ACTIVE') heldAgain = back
+    } else if (isTried) {
+      // it did not happen: the failure answer below, the file withdrawn
+    } else if (back?.state === 'ACTIVE' && mine && (isDone = await validFor(namedFor(back, mine).filter(by => by !== id)))) {
+      made = { isSaved: true, isChanged: false, state: back }
+    } else {
+      return unknown(why, 'it shows neither that this release took effect nor that it did not', true)
+    }
+  }
+  // G3, H2, J2: another release with its own valid file ended this very hold: this one is withdrawn, and the line
+  // under the prompt follows the state that was read (J3).
+  if (isDone && made.isSaved && !made.isChanged) {
+    const left = await withdraw('another release had already ended this hold')
+    // L3 (ninth pass): the state is confirmed under the lock after the winner's file was checked (another window may have
+    // moved meanwhile); the record row, the answer and the line under the prompt all follow the confirmed state.
+    const again = await change($, s.session, () => undefined).catch(() => undefined)
+    const st = again?.isSaved ? again.state : undefined
+    showHold($, st ?? made.state)
+    await record($, 'release-not-needed', s.session, { state: st?.state ?? 'not read again', origin, why: 'another release had already ended this hold', by: isDone })
+    const stateSaid = st === undefined
+      ? ` The state could not be read again just now.${canStatus() ? ` /${CMD_STATUS} shows it.` : ''}`
+      : st.state === 'ACTIVE' ? ' This session is ACTIVE.' : ` Since then a newer move has held this session again: it ${isNowState(st.state)}.${canStatus() ? ` /${CMD_STATUS} shows it.` : ''}`
+    return { text: `nothing more was released: another release had already ended this hold.${stateSaid}${left}`, isTextDisplayOnly: true as const }
+  }
+  if (!made.isSaved) return failed(made.why ?? 'unknown', true)
+  // From here on the release HAS been saved. A failure below is reported as
+  // that, never as "nothing changed" (the command's last catch says that, and is now right).
+  try {
+  // L2 (ninth pass): only a hold this release covers is cleared from what this process keeps; a newer move kept here
+  // and not yet saved (another one than this release ended) survives.
+  const coveredHere = (st: SessionState | undefined) => st === undefined || !heldAs(st) || covers.includes(heldAs(st) as string)
+  if (coveredHere(mem.get(s.session))) mem.delete(s.session)
+  if (coveredHere(under.get(s.session))) under.delete(s.session)
+  if (coveredHere(seen.get(s.session))) seen.delete(s.session)
+  showHold($, mem.get(s.session) ?? made.state) // The line on screen goes (or shows the newer hold)
+  // A release made while the conversation could not be read ended
+  // only what the state named. The session's first look is owed again: before it takes any
+  // work the conversation is read and compared with the state this release wrote. If it
+  // still cannot be read, the session refuses again (compare: FAULT); a hold it then shows
+  // that this release did not cover stands again. v1.16 left the look marked as done, so
+  // such a hold was not read again in that run of the program.
+  if (!lin) compared.delete(s.session)
+  // The Archive copy stops following a session the person has reopened. A copy still owed stays owed. (J1: not when a
+  // newer move holds it again: that hold keeps its watch.)
+  if (!heldAgain) watched.delete(s.session)
+  // Noted with the session, now that the release's state is saved: another window's watch reads it.
+  await noteReleased($, s.session, covers)
+  // A copy still owed with no readable copy status on disk (it could not be written at the move, or it is
+  // damaged) is tried and written down now, so that later runs of the plugin, which go by those files, find the debt too.
+  let copyNow: CopyStatus | undefined | 'unreadable' = onDisk
+  if (typeof onDisk !== 'object' && (made.state.copyOwed ?? []).length) copyNow = (await keepCopy($, s.session, 'at-release', 8000).catch(() => undefined)) ?? onDisk
+  // v1.24 (W1): after an Archive, the agent is told the copy's status as it is at this release.
+  const copySaid = s.state === 'ARCHIVED' ? copyAtRelease(copyNow, archiveId(s)) : ''
+  // v1.23 A1 (Kimi 2): a helper whose own move this release ended is told so when it next runs (its own
+  // conversation holds its receipt and nothing else; the release row goes to the main conversation).
+  await leaveReleaseNotes($, s.session, [s.hold, ...(lin?.open ?? [])], id, iso(now), copySaid, heldAgain?.state).catch(() => undefined)
+  const byLine = s.hold?.foundAs === 'line'
+  const helper = byHelper(s.hold)
+  const what = s.state === 'FAULT' ? RELEASED.fault : byLine ? RELEASED.line(s.state) : !s.hold ? (s.state === 'ARCHIVED' ? RELEASED.unknownArchive : RELEASED.unknownPause) : s.state === 'ARCHIVED' ? (helper ? RELEASED.helperArchive : RELEASED.archive) : helper ? RELEASED.helperPause : RELEASED.pause
+  const line = releaseLine(what, iso(now), RELEASE_END, copySaid, heldAgain?.state)
+  // One row in the conversation itself: the agent reads it on its next turn, and a copy of
+  // this session made later carries it, which is how the copy knows this hold has ended.
+  // And the plugin's own named row, which is stored at once (see markHold); marked
+  // means that either of the two is in.
+  let isMarked = await markRelease($, id)
+  // Whether the line the agent reads was taken, apart from the mark.
+  // The named row has no text for the agent; without the line the agent may not learn of the
+  // release (the person's own answer below is for the person only).
+  let isNoteIn = false
+  try {
+    const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: `${line} [five-moves release ${id}]` }] } })
+    isNoteIn = !('deny' in row && row.deny)
+    // The line alone is the mark only on a Claude Code without named rows,
+    // where it is stored at once. Where named rows exist the line waits for the next request
+    // to the model (v1.17 fixed the same for a helper's move, and not here).
+    if (isNoteIn && (await lineIsAll($))) isMarked = true
+  } catch {
+    // the named row, if it is in, is the mark
+  }
+  const isCutShort = lin?.isTruncated === true
+  const isRecorded = await record($, 'release', s.session, { id, from: s.state, origin, hold: s.hold, fault: s.fault, covers, isMarked, conversationRead: lin !== undefined, conversationCutShort: isCutShort, ...(isBlind ? { stateNotCompared: true } : {}), ...(isReadBack ? { stateReadBack: true } : {}), ...(heldAgain ? { heldAgainAs: heldAgain.state } : {}) })
+  const aside = made.replacedDamaged
+  return {
+    isTextDisplayOnly: true as const,
+    text:
+      (heldAgain
+        ? told`the release took effect: you ${what}, at ${plainTime(iso(now), now)}. Since then a newer move has held this session again: it ${isNowState(heldAgain.state)}.${canStatus() ? told` /${own(CMD_STATUS)} shows it.` : ''}`
+        : unnamed(releasedForPerson(what, plainTime(iso(now), now)))) +
+      (aside ? (aside.keptAt ? ` (The damaged state file was kept: ${shownPlace(aside.keptAt)}.)` : ' (The damaged state file could NOT be kept before it was replaced: it is gone.)') : '') +
+      (isBlind ? ' (The state file could not be read at all, not even by the plugin\'s helper program, so it could not be compared with the file this release began with: the release ended whatever hold that file named.)' : '') +
+      (lin
+        ? ''
+        : here(` (The conversation could not be read just now, so this release covers only what the state file named. Before this session takes any work, the plugin reads the conversation again. If it still cannot be read, the session refuses again; a hold the conversation then shows that this release did not cover stands again. In either case /${CMD_RELEASE} is the way on, and /exit the way out.)`)) +
+      (isCutShort ? ' (This conversation is longer than the 4,096 entries the plugin can read back. This release covers what the state file named and the holds in the part that could be read; what lies before that part was not read.)' : '') +
+      (isMarked ? '' : ' (The note for the conversation could not be written: a copy of this session made later will start held, and a very long session may ask for the release again when it is next opened.)') +
+      (isNoteIn ? '' : ' The agent may not see the release note: it could not be written into the conversation.') +
+      (isRecorded ? '' : ` (The record of this release could NOT be written: ${misses.last}.)`),
+  }
+  } catch (err) {
+    compared.delete(s.session) // read the conversation again before any work is taken
+    // L2: the state that was read back, which a newer move may hold again
+    return { text: `the release was saved, and this session's state ${heldAgain ? isNowState(heldAgain.state) : 'is ACTIVE'}. The plugin could not finish the rest of it (${short(err)}): the note for the conversation and the record may be missing, so a copy of this session made later may start held, and the agent may not see the release note.${canStatus() ? ` /${CMD_STATUS} shows the state.` : ''}`, isTextDisplayOnly: true as const }
+  }
+}
+
+// D1 and D3: a command typed as text (see prompt.submit). The same implementation as the command's; its answer is
+// shown once, as the plugin's own line (`$.ui.log`: a line of the transcript, under the plugin's name, never sent to
+// the model), with its line breaks where there is no terminal; Claude Code's own box for the dropped prompt says only
+// what happened. If the line cannot be shown, the answer itself is the reason the box gives.
+async function answerTyped($: Engine, typed: { name: string; args: string }, origin: string): Promise<{ drop: string }> {
+  routes.add('text')
+  let a: Said
+  try {
+    a =
+      typed.name === CMD_STATUS
+        ? await answerStatus($, typed.args)
+        : typed.name === CMD_HELP
+          ? await answerHelp($, typed.args)
+          : typed.name === CMD_REPORT
+            ? await answerReport($, typed.args)
+            : typed.name === CMD_OPEN
+              ? await answerOpen($, typed.args, origin)
+              : await answerRelease($, typed.args, origin)
+  } catch {
+    a = failedAnswer(typed.name)
+  }
+  a = toPerson(a)
+  try {
+    // /fm-help records nothing, by either route (tenth pass T3).
+    if (typed.name !== CMD_HELP) await record($, 'command-as-text', await $.session.id(), { command: typed.name, details: typed.args === 'details' || undefined, origin })
+  } catch {
+    // the record is not a gate
+  }
+  try {
+    if (atTerminal()) uiLog($, a.text)
+    else $.ui.log(a.text)
+  } catch {
+    return { drop: atTerminal() ? oneLine(a.text) : a.text }
+  }
+  return { drop: answeredAsText(typed.name) }
+}
 
 export const register: Register = (on, options) => {
   // The plugin's setting "python": which Python 3 program runs the helper. hooks.json starts the
@@ -4071,19 +5305,33 @@ export const register: Register = (on, options) => {
   // Not set is the ordinary case of a new install; the start below finds one (settlePython).
   // Taken as it is (not trimmed), as the command hooks take it.
   if (typeof options?.python === 'string' && options.python.trim()) python = options.python
-  else pythonIssue = PY_WAITING // Until the start has looked
+  else pythonIssue = () => here(PY_WAITING) // Until the start has looked
 
   on('session.start', async ($, e, next) => {
+    // v1.24, second pass (D5): where this session draws, by Claude Code's own word: a terminal, or none (claude -p,
+    // the SDK, the Claude desktop app). A start that does not say leaves the terminal's words.
+    // v1.24 fourth pass (F4): set at every start, to one of three values; a start that does not say is "not said",
+    // and never keeps the value of a start before it in the same loaded module.
+    const where = (e as { surface?: unknown }).surface
+    surface = where === undefined ? undefined : where === 'terminal' ? 'terminal' : 'none'
     loadedAt ??= await $.clock.now().catch(() => undefined)
-    // Which Python this launch uses, first. A setting found and saved here makes Claude Code
+    // v1.24, second pass (D2): the person's commands first, before the look for Python, so that they are there as
+    // early as this module can make them (in the Claude desktop app a session starts with its first message). They
+    // need nothing of the Python. Each is tried again at every guard if it cannot be made here.
+    await registerCommands($)
+    // Which Python this launch uses. A setting found and saved here makes Claude Code
     // load this module again with it (2.1.336: "options changed — reloaded").
     // This load still makes the commands and the tools and starts the session, so a save that
     // no reload follows leaves the person with both; when the reload comes, the new load leaves out
     // what this one has said.
+    // v1.24 fifth pass (G4): a save owed by an earlier start with no terminal is made by a start in a terminal.
+    if (e.isInteractive && pythonSettled) {
+      await pythonSettled
+      if (saveOwed) pythonSettled = undefined
+    }
     await settleOnce($, () => settlePython($, e.cwd, e.isInteractive))
-    // The person's four commands and the agent's two moves. Each is tried again at every guard
-    // if it cannot be made here, and until both moves exist ordinary work is refused.
-    await registerCommands($)
+    // The agent's two moves. Each is tried again at every guard if it cannot be made here, and until both exist
+    // ordinary work is refused.
     await registerTools($)
     try {
       // A quiet start. Nothing is said when the plugin's own start
@@ -4123,9 +5371,15 @@ export const register: Register = (on, options) => {
         saidSigs.add(sig)
       }
       if (typeof named !== 'string')
-        say('check-failed', `Five Moves: the plugin could not make sure that this Claude Code keeps its named rows (tried just now: ${named.unsure}). The plugin was not built for that, and does not guess whether a hold stands. ${CHECK_HOW}`)
+        say('check-failed', `Five Moves: the plugin could not make sure that this Claude Code keeps its named rows (tried just now: ${named.unsure}). The plugin was not built for that, and does not guess whether a hold stands. ${here(CHECK_HOW)}`)
+      // v1.24, second pass (D4): where there is no terminal, why this launch cannot work is said once, as the answer
+      // to the person's first message, and not here too (in the Claude desktop app the start comes with that message,
+      // and both said the same words at the same moment). A hold is said here as ever.
+      if (!atTerminal() && (s.unready || noProof() === FIRST_START)) {
+        // said with the first message
+      }
       // A hold the earlier load already showed (its line under the prompt) is not told again.
-      if (s.state !== 'ACTIVE') say('refusal', refusal(s), holdSig(s))
+      else if (s.state !== 'ACTIVE') say('refusal', refusal(s), holdSig(s))
       else if (s.unready) say('unready', s.unready)
       // The first-run line only on a start that is fully usable
       // (the check passed, both moves are there, the second gate can prove this launch, both
@@ -4254,7 +5508,7 @@ export const register: Register = (on, options) => {
       stopped = `could not be stopped here (${short(err)}); the model-request guard and the tool guard still stand`
     }
     try {
-      uiLog($, `Five Moves: its start-of-turn guard failed, so this turn was ${stopped}. Every turn is stopped while that lasts. Leave with /exit, then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`)
+      uiLog($, told`Five Moves: its start-of-turn guard failed, so this turn was ${stopped}. Every turn is stopped while that lasts. Leave with /exit, then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).`)
       await record($, 'turn-stopped-guard-failed', await $.session.id(), { turnId: e.turnId, agentId: e.agentId, outcome: stopped })
     } catch {
       // telling the person is not a gate
@@ -4443,6 +5697,13 @@ export const register: Register = (on, options) => {
 
   // After every batch of tool calls: while the session is held, the loop stops here, before
   // the next request to the model. This is what ends the turn after a move.
+  // M1 (ninth pass): Five Moves' own kept stop is left out of every later request to the model (see isOwnStop). The
+  // person was shown it at the time; the move's own receipt, the release note and the line under the prompt say the rest.
+  on('prompt.attachment', { type: 'hook_stopped_continuation' }, async ($, e, next) => {
+    if (isOwnStop(e)) return { text: null }
+    return next(e)
+  }).catch(($, e, next) => (next.called ? next(e) : next(e))) // a fault here passes the text on as Claude Code made it
+
   on('classic.PostToolBatch', async ($, e, next) => {
     if (e.session_id && e.transcript_path) transcripts.set(e.session_id, e.transcript_path)
     const s = await load($)
@@ -4463,12 +5724,21 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (next.called ? next(e) : { skip: 'Five Moves: its guard failed, so this is refused. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
   on('prompt.submit', async ($, e, next) => {
+    // v1.24, second pass (D1): one of the plugin's own commands, typed whole, that Claude Code did not run as a command
+    // (no `e.command`): in the Claude desktop app a command typed as a conversation's first message, before the plugin
+    // has made its commands. It is answered here by the command's own implementation, by the command's own rules (a
+    // release and /fm-open only from the person's message box, "composer", with nothing after them), and nothing of it
+    // goes to the model, now or later. Text that only looks like a command (a word after it, a line break, a pasted
+    // image with it, a prompt the engine made) stays an ordinary prompt. In the terminal a typed command is run as a
+    // command, so nothing changes there.
+    const typed = typedHere() && e.command === undefined && e.isMeta !== true && !e.attachments?.length ? ownCommand(e.text) : undefined
+    if (typed) return answerTyped($, typed, e.origin?.kind ?? NO_STAMP)
     const s = await load($, true) // on the tool list as it is now: the person may have changed a setting
     if (s.state === 'ACTIVE') return next(e)
-    // The plugin's own four commands go on: none gives the agent a turn, and the release is
+    // The plugin's own five commands go on: none gives the agent a turn, and the release is
     // judged at command.run, by who sent it. Everything else is dropped. (The app's own /exit
     // and /clear still work after a drop; the kit checks that.)
-    if (e.command && (e.command.name === CMD_RELEASE || e.command.name === CMD_STATUS || e.command.name === CMD_REPORT || e.command.name === CMD_OPEN)) return next(e)
+    if (e.command && (e.command.name === CMD_RELEASE || e.command.name === CMD_STATUS || e.command.name === CMD_REPORT || e.command.name === CMD_OPEN || e.command.name === CMD_HELP)) return next(e)
     await record($, 'prompt-dropped', s.session, { state: s.state, origin: e.origin?.kind ?? NO_STAMP, isCommand: e.command !== undefined, length: e.text.length })
     // An Archive copy still owed: the app may have written the conversation file by now.
     if (copyOpen.has(s.session) && (await $.clock.now()) - (copyTried.get(s.session) ?? 0) >= 2000) {
@@ -4480,8 +5750,8 @@ export const register: Register = (on, options) => {
       }
     }
     shownFull(s)
-    return { drop: promptDrop(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { drop: `Five Moves: its prompt guard failed, so the prompt was not sent. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai). ${NOT_KEPT_LATER}` }))
+    return { drop: dropShown($, droppedAs(s, e.origin?.kind)) }
+  }).catch(($, e, next) => (next.called ? next(e) : { drop: dropShown($, `Five Moves: its prompt guard failed, so the prompt was not sent. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai). ${here(NOT_KEPT_LATER)}`) }))
 
   // A delivery from outside the message box (another session, a relay, Remote Control).
   on('session.receive', async ($, e, next) => {
@@ -4491,583 +5761,31 @@ export const register: Register = (on, options) => {
     return { consumed: deliveryDrop(s) } // A delivery turned away is dropped too, and said so
   }).catch(($, e, next) => (next.called ? next(e) : { consumed: 'Five Moves: its guard failed, so the delivery was not taken. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
 
-  // A short status by default: the state, since when, who chose it,
-  // the agent's note, the Archive copy and its folder, and the one next action. The technical
-  // part (the second gate's proof, the Python setting, the check of the named rows, the record
-  // folder, the session id) only with "/fm-status details". For the person alone: its text goes in
-  // no request to the model (isTextDisplayOnly), so its paths and ids stay on this computer. That
-  // holds because the command is not "immediate" (see registerCommands): typed during a turn, an
-  // immediate command's text went into the next request all the same (kit T23 on 2.1.336).
   on('command.run', { command: CMD_STATUS }, async ($, e) => {
-    // The helper's rule, spaces and tabs only, on one line.
-    const raw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
-    const arg = /^[ \t]*$/.test(raw) ? '' : /^[ \t]*[Dd][Ee][Tt][Aa][Ii][Ll][Ss][ \t]*$/.test(raw) ? 'details' : raw
-    const details = arg === 'details'
-    // One grammar in both guards: /fm-status, or /fm-status details
-    // (any case), with nothing else after it (fm.py's OWN_COMMAND is the same rule).
-    if (arg !== '' && !details) return { text: `/${CMD_STATUS} takes nothing after it, or the one word "details".`, isTextDisplayOnly: true as const }
-    try {
-      const s = await load($)
-      const where = await dir($)
-      const unsaved = mem.has(s.session)
-      await retryHelperRow($, s).catch(() => undefined)
-      // The short view says the copy in one plain sentence; the long
-      // account (sizes, call ids, borrowed copies, what is tried when) is in details.
-      let copy = ''
-      let copyLong = ''
-      let others = 0
-      let checked: GoodCopy | undefined
-      const known = await copyStatus($, s.session).catch(() => undefined)
-      let elsewhereNow = known?.elsewhere // what the check made here wrote, once it is made
-      const owedOnFile = known !== undefined && (known.status === 'owed' || known.owed.length > 0)
-      if (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || copyOpen.has(s.session) || owedOnFile || (s.copyOwed ?? []).some(x => !(known?.good?.holds ?? []).includes(x))) {
-        // The person asked: compare the last checked copy with the conversation now, and copy if
-        // it differs. What is owed is worked out from the Archive in force, not only from the file.
-        // (a copy check that fails does not take the session's state out of the answer.)
-        // While no Python passed in this start, the copy can be neither checked nor its
-        // status written: what is on file is said as it is, with when it was last saved and checked.
-        const fileKind = known ? copyKind(known, archiveId(s)) : 'none'
-        const lastGood = !runPython && known?.good && (fileKind === 'saved' || fileKind === 'kept') ? known.good : undefined
-        if (lastGood) {
-          const notNow = fileKind === 'kept' ? ', and is not known to match the conversation now' : ''
-          copy = `Archive copy: last saved and checked at ${plainTime(lastGood.checkedAt)}, in ${shownPlace(lastGood.dest)}${notNow}. ${NO_PY_CHECK}`
-          copyLong = `Archive copy: last saved and checked at ${lastGood.checkedAt}, ${lastGood.bytes} bytes in ${lastGood.files} file(s), in ${shownPlace(lastGood.dest)}${notNow}. ${NO_PY_CHECK}`
-          checked = lastGood
-        } else if (!runPython && known) {
-          copy = `${copyShort(known, archiveId(s))} ${NO_PY_CHECK}`
-          copyLong = `${copyLine(known, archiveId(s))} ${NO_PY_CHECK}`
-          checked = known.good
-        } else if (!runPython) {
-          // No usable Python and no copy status on file that could be read: one plain
-          // sentence (the copy can be neither checked nor made now), never the helper's inner error.
-          copy = copyLong = `Archive copy: no copy status is on file, or it could not be read, and the copy can be neither checked nor made until the plugin's Python is put right.`
-        } else try {
-          const st = await keepCopy($, s.session, 'at-status', 8000)
-          const inForce = archiveId(s)
-          elsewhereNow = st.elsewhere // (fourth pass F7: the refreshed list, also when it is now empty)
-          copy = copyShort(st, inForce)
-          copyLong = copyLine(st, inForce)
-          checked = st.good
-        } catch (err) {
-          copy = copyLong = `Archive copy: could NOT be checked just now (${short(err)}); it is taken as owed and tried again.`
-          copyOpen.add(s.session)
-        }
-      } else if (known) {
-        // A session the person has reopened: what is on file is history, not a check made now.
-        const g = known.good
-        copy = g
-          ? `Archive copy: last checked at ${plainTime(g.checkedAt)}, in ${shownPlace(g.dest)}; not followed since the session was reopened.`
-          : 'Archive copy: none was saved before the session was reopened; not followed since.'
-        copyLong = `${copyLine(known)} (Made for an Archive the person has since reopened; not followed since, and not checked now.)`
-        checked = g
-      }
-      // The reading page of the checked copy: made again here if missing or failed.
-      let pageSaid = ''
-      // Also after a release: the copy of an Archive that has ended still gets its page.
-      if (checked && (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || checked.holds.length > 0)) {
-        const shownArchive = archiveId(s)
-        await makePage($, s.session, checked, 'status', shownArchive && checked.holds.includes(shownArchive) ? shownArchive : causeOf(checked, elsewhereNow))
-        const page = await pageOf($, s.session, checked.dest) // (read once: fifth pass G6)
-        pageSaid = pageLine(page, checked.dest, await $.clock.now())
-        if (!runPython && !page) pageSaid = `Reading page: not made yet; it is made once the plugin's Python is put right.`
-      }
-      others = await otherCopies($, s.session, checked)
-      if (others) copyLong += ` The checked copy is ${shownPlace(checked?.dest)}; ${others} other finished copy folder(s) of this session lie beside it, kept and not checked now.`
-      const source = transcripts.get(s.session)
-      // Writing this very event shows whether the record can be written right now.
-      const canRecord = await record($, 'status-shown', s.session, { state: s.state, details })
-      let version = 'not given'
-      let base = ''
-      try {
-        const v = await $.session.version()
-        version = String(v.version)
-        base = String(v.base ?? v.version) // Compared as at the start, by its base
-      } catch {
-        // said as "not given"
-      }
-      const named = await namedKept($, s.session).catch(err => ({ unsure: short(err) }))
-      // The line under the prompt follows the check just made.
-      showHold($, s)
-      const lineHold = s.hold?.foundAs === 'line'
-      const who = byHelper(s.hold) ? 'a helper agent' : 'the agent'
-      const lines: string[] = []
-      if (s.unready) lines.push(s.unready) // said once, as it is
-      else if (s.state === 'ACTIVE') lines.push('Five Moves: this session is ACTIVE. The agent can Pause or Archive it at any time.')
-      else if (s.state === 'FAULT') lines.push(`Five Moves: this session needs attention: its state is missing, damaged or uncertain (${s.fault ?? 'unknown'}). It takes no prompts or tool calls.`)
-      else if (!s.hold) lines.push(`Five Moves: this session is ${s.state}; its saved state does not say who made the hold, or when.`) // (fifth pass G4)
-      else if (lineHold) lines.push(`Five Moves: this session is ${s.state}. A hold line was found in this conversation (at ${details ? s.hold?.at : plainTime(s.hold?.at)}); the line alone does not show who wrote it.`)
-      else lines.push(`Five Moves: this session is ${s.state}${s.hold ? (s.hold.inheritedFrom ? (s.hold.movedAt ? `, since ${details ? s.hold.movedAt : plainTime(s.hold.movedAt)} (read back from the plugin's row in the conversation at ${details ? s.hold.at : plainTime(s.hold.at)})` : `, found in the conversation at ${details ? s.hold.at : plainTime(s.hold.at)} (the time of the move itself is not on file)`) : `, since ${details ? s.hold.at : plainTime(s.hold.at)}`) : ''}, by ${who}.`)
-      if (s.hold?.note) lines.push(`The agent's note: "${shown(s.hold.note)}"`)
-      if (s.state !== 'ACTIVE' && elsewhereNote(s)) lines.push(elsewhereNote(s).trim())
-      if (copy) lines.push(details ? copyLong : copy)
-      if (pageSaid) lines.push(pageSaid)
-      lines.push(...(await savedList($, details)))
-      const trouble = [
-        unsaved ? 'This state could NOT be saved to disk; it is in force in this running program.' : '',
-        s.hold?.rowMissing ? "This helper's move is NOT written into the main conversation: a copy (fork) of this session is held only while the plugin's side file for it exists, if that could be written. The plugin keeps trying to write the move into the conversation." : '',
-        s.hold?.isUnrecorded ? 'The record of this move could NOT be written when it was made.' : '',
-        canRecord ? '' : 'The record can NOT be written right now.',
-        misses.count ? `Record: ${misses.count} event(s) could NOT be written in this run (last: ${misses.last}).` : '',
-        ownNotClosed ? `The plugin's own folder could NOT be closed to other users of this computer (${ownNotClosed}): its files may be readable by them.` : '',
-        s.unready ? '' : hasPause && hasArchive ? (leftOut && leftOut.length ? `Left out by this Claude Code's tool settings: ${leftOut.join(', ')}.` : '') : 'Pause and Archive could NOT be offered to the agent in this launch.',
-        typeof named !== 'string' ? `The plugin could NOT make sure that this Claude Code keeps its named rows (${named.unsure}): it refuses work while that lasts.` : '',
-      ].filter(Boolean)
-      lines.push(...trouble)
-      // The one next action. /fm-release is named only where it works. The
-      // check is the one just made (a saved FAULT's old text does not decide it once it passes).
-      // By the same decision as the refusals and the release (wayOut), with the
-      // check just made: /fm-release is not named where it would refuse.
-      if (s.state !== 'ACTIVE' && !s.unready) {
-        if (noProof()) lines.push(wayOut(s))
-        else if (!hasRelease) lines.push(NO_COMMANDS)
-        else if (typeof named !== 'string') lines.push(CHECK_HOW)
-        else lines.push(`${s.state === 'ARCHIVED' ? GO_ON_ARCHIVED : GO_ON} To leave instead: /exit.`)
-      } else if (s.state === 'ACTIVE' && !s.unready && typeof named !== 'string') lines.push(CHECK_HOW) // the check failed after a good load: the way out is said here too
-      if (details) {
-        const skillStep = !numbers(base)
-          ? " This version's number cannot be read, so the plugin cannot say whether it has the step where a skill's own shell command runs."
-          : atLeast(base, SKILL_SHELL_FROM)
-            ? ''
-            : " This version is older than 2.1.332: it has no step where a skill's own shell command runs, so the plugin's gate there is left out."
-        const rowsLine =
-          named === 'yes'
-            ? "the plugin's named rows are kept (its check row came back in this conversation)"
-            : named === 'no'
-              ? 'no named rows on this version: holds and releases are kept in the conversation as lines only, and on some versions such a line is stored only when the next request to the model carries it'
-              : `NOT sure that the plugin's named rows are kept (${named.unsure}): the plugin refuses work while that lasts`
-        lines.push(
-          `Details. Five Moves ${await pluginVersion($).then(v => (v === 'not known' ? '(its version could not be read)' : v))}, build ${await buildId($)}. Claude Code ${version}${TESTED.includes(base) ? ` (a version the plugin was tested on)` : ` (the plugin was tested on ${TESTED_WORDS} only; on this version the check of its named rows ${typeof named === 'string' ? 'passed' : 'failed'}, and the rest is untested)`}.${skillStep}`,
-          `Named rows: ${rowsLine}.`,
-          ...(lineHold ? [`The hold line: this session is held ${BY_LINE}.`] : []),
-          `Second gate's proof of this launch: ${
-            typeof launch === 'object'
-              ? `launch token and process (id ${launch.pid}${launch.exe ? `, ${launch.exe}` : ''})`
-              : launch === 'none'
-                ? 'the launch token only (this system gives no way to name a process)'
-                : launch === 'indirect'
-                  ? 'none: the Python in the settings is a starter or a wrapper, so the second gate refuses everything'
-                  : !runPython
-                    ? 'none: no Python passed the plugin\'s check in this start, so no program was started for it, and the second gate refuses everything'
-                    : 'none: the helper program could not be started, so the second gate refuses everything'
-          }. Python setting: ${python || 'not set'}${pythonFrom === 'found' ? ` (found and saved by the plugin itself${pythonFoundAt ? `, ${pythonFoundAt}` : ''})` : pythonFrom === 'set' ? ' (set by the person, or by an earlier version)' : ''}${realPython && realPython !== python ? `; the program that runs is ${realPython}` : ''}.${
-            // What the last search tried and why each failed, and a note
-            // that could not be written.
-            pythonTried.length || pythonFoundFirst
-              ? `${pythonTried.length ? ` What the last search for Python tried: ${pythonTried.join('; ')}.` : ''}${pythonFoundFirst ? ` The search for another Python found ${pythonFoundFirst} first, in the plugin's order (on Windows the py launcher's newest Python 3 comes first).` : ''}`
-              : pythonFrom === 'found'
-                ? ' The search that found it is in the record (its "python-found" entry), written by the start that saved it.'
-                : ''
-          }${pythonNoteFailed ? ` The plugin's note that it found this value itself could NOT be written (${pythonNoteFailed}), so from the next start the value counts as one you set.` : ''}`,
-          `The offer of the five moves to the agent: ${offerShown ? 'on' : 'off (the plugin option "offer")'}.`,
-          ...(s.born ? [`This session began as a copy of another (found on ${s.born.at}); ${s.born.releases.length} release(s) made before it was copied came with it.`] : []),
-          `Record folder: ${shownPlace(`${where}/record/`)}.${source ? ` Conversation file: ${shownPlace(source)}.` : ''} Session id: ${s.session}.`,
-        )
-      } else lines.push(`(/${CMD_STATUS} details shows the technical part.)`) // Anything else after /fm-status is answered above
-      if (details) lines.push(`The state's name in the plugin's files and record: ${s.state}.`)
-      // What the short screens leave out, word for word, kept here.
-      if (details && (s.state === 'PAUSED' || s.state === 'ARCHIVED'))
-        lines.push(
-          // The release step only where the release works (as the one next action above says).
-          releaseHelps(s) && typeof named === 'string' && !s.unready
-            ? `While this session is held: ${STILL_RUNNING} A message sent meanwhile is not sent to the agent and is not queued; if it is back in the message box, copy it first if you want to keep it, then clear the box (for example with Ctrl+U) and type /${CMD_RELEASE} by itself. Send your message again after the release if you still want it.`
-            : `While this session is held: ${STILL_RUNNING} A message sent meanwhile is not sent to the agent and is not queued.`,
-        )
-      return { text: unnamed(lines.join('\n')), isTextDisplayOnly: true as const }
-    } catch (err) {
-      return { text: `could not read the state (${short(err)}). The guards refuse while that lasts.`, isTextDisplayOnly: true as const }
-    }
-  }).catch(() => ({ text: 'the status command failed. Repair or remove the plugin.', isTextDisplayOnly: true as const }))
+    routes.add('command')
+    return toPerson(await answerStatus($, argsOf(e)))
+  }).catch(() => toPerson(failedAnswer(CMD_STATUS)))
 
-  // /fm-report. The main part alone makes it, with no call to the helper, in any state
-  // and with no usable Python. For the person only, as /fm-status (not "immediate"; isTextDisplayOnly).
+  on('command.run', { command: CMD_HELP }, async ($, e) => {
+    routes.add('command')
+    return toPerson(await answerHelp($, argsOf(e)))
+  }).catch(() => toPerson(failedAnswer(CMD_HELP)))
+
   on('command.run', { command: CMD_REPORT }, async ($, e) => {
-    const raw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
-    if (!/^[ \t]*$/.test(raw)) return { text: `/${CMD_REPORT} takes nothing after it.`, isTextDisplayOnly: true as const }
-    try {
-      const s = await load($)
-      const where = await dir($)
-      const now = iso(await $.clock.now())
-      let version = 'not given'
-      let base = ''
-      try {
-        const v = await $.session.version()
-        // Only a release number goes into the report: a build's own words after it (a private build's name) do not.
-        version = /^\d+\.\d+\.\d+/.exec(String(v.version))?.[0] ?? 'not a release number'
-        // The tested verdict is worked out on the whole base, as /fm-status does, before anything is shortened:
-        // a build with words after its number is not a tested one, here as there.
-        const whole = String(v.base ?? v.version)
-        base = TESTED.includes(whole) ? whole : 'not a tested version'
-      } catch {
-        // said as "not given"
-      }
-      let known: CopyStatus | undefined
-      let unreadableCopy = false
-      try {
-        known = await copyStatus($, s.session)
-      } catch {
-        unreadableCopy = true
-      }
-      const isArchive = s.state === 'ARCHIVED' || s.hold?.move === 'archive'
-      const kind: CopyKind = unreadableCopy ? 'unreadable' : known ? copyKind(known, isArchive ? archiveId(s) : undefined) : 'none'
-      const owedIds = new Set([...(known?.owed ?? []).map(o => o.archive), ...(s.copyOwed ?? []).filter(x => !(known?.good?.holds ?? []).includes(x))])
-      const win = await onWindows($).catch(() => isWin === true)
-      const named = keptBy.get(s.session) ?? (checkFailed.has(s.session) ? 'unsure' : undefined)
-      const setup = noProof()
-      const lineHold = s.hold?.foundAs === 'line'
-      const hereRaw = await $.session.cwd().catch(() => undefined)
-      const homes = [(await $.env.get('HOME').catch(() => undefined)) ?? '', (await $.env.get('USERPROFILE').catch(() => undefined)) ?? ''].filter(Boolean)
-      const users = [
-        (await $.env.get('USER').catch(() => undefined)) ?? '',
-        (await $.env.get('USERNAME').catch(() => undefined)) ?? '',
-        (await $.env.get('LOGNAME').catch(() => undefined)) ?? '',
-        ...homes.map(h => h.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''),
-      ]
-      const facts: ReportFacts = {
-        madeAt: now,
-        plugin: await pluginVersion($).catch(() => 'not known'),
-        build: await buildId($).catch(() => 'not known'),
-        claude: version,
-        claudeBase: base,
-        system: win ? 'Windows' : launch === 'none' ? 'macOS (no process can be named there)' : typeof launch === 'object' ? 'Linux' : (await onMac($)) ? 'macOS' : 'Linux',
-        loadedFrom: pluginId($.plugin.root) ? 'a marketplace install' : 'a folder (--plugin-dir)',
-        state: s.unready ? 'not ready for work' : s.state === 'FAULT' ? 'needs attention (FAULT)' : s.state,
-        heldSince: s.state === 'PAUSED' || s.state === 'ARCHIVED' ? s.hold?.movedAt ?? s.hold?.at : undefined,
-        heldFound: lineHold || (Boolean(s.hold?.inheritedFrom) && !s.hold?.movedAt), // The time is when the hold was found, not made
-        by: s.state === 'PAUSED' || s.state === 'ARCHIVED' ? (!s.hold ? 'no one named in the saved state' : lineHold ? 'a hold line in the conversation' : byHelper(s.hold) ? 'a helper agent' : 'the agent') : undefined,
-        holdSaved: !mem.has(s.session),
-        hasNote: Boolean(s.hold?.note),
-        faultKind: s.state === 'FAULT' && !s.unready ? reportFaultKind(s.fault) : undefined,
-        setupKind: setupKind(setup),
-        python: runPython
-          ? `${pythonFrom === 'found' ? 'found and saved by the plugin itself' : 'set by the person (or by an earlier version)'}, Python ${pyVersions.get(runPython) ?? '(version not asked in this launch)'}`
-          : python
-            ? 'set, and none passed the plugin\'s check in this start'
-            : 'not set, and none passed the plugin\'s check in this start',
-        proof:
-          typeof launch === 'object'
-            ? 'launch token and process'
-            : launch === 'none'
-              ? 'the launch token only'
-              : launch === 'indirect'
-                ? 'none: the set Python is a starter or a wrapper'
-                : !runPython
-                  ? 'none: no Python passed in this start'
-                  : 'none: the helper could not be started',
-        namedRows: named === 'yes' ? "kept (the plugin's check row came back)" : named === 'no' ? 'none on this version' : named === 'unsure' ? 'NOT sure: the check failed' : 'not checked yet in this launch',
-        offer: offerShown,
-        commands: [hasRelease ? `/${CMD_RELEASE}` : '', hasStatus ? `/${CMD_STATUS}` : '', hasReport ? `/${CMD_REPORT}` : '', hasOpen ? `/${CMD_OPEN}` : ''].filter(Boolean).join(', ') || 'none',
-        moves: hasPause && hasArchive ? (leftOut && leftOut.length ? `made; left out by this Claude Code's tool settings: ${leftOut.map(x => (/archive/i.test(x) ? 'Archive' : /pause/i.test(x) ? 'Pause' : 'a move')).join(', ')}` : 'made') : 'NOT both made',
-        copy: COPY_WORDS[kind],
-        copyFiles: known?.good?.files,
-        copyBytes: known?.good?.bytes,
-        copyOwed: owedIds.size,
-        trouble: [
-          s.hold?.rowMissing ? "a helper's move is not yet written into the main conversation" : '',
-          s.hold?.isUnrecorded ? 'the record of the move could not be written when it was made' : '',
-          ownNotClosed ? "the plugin's own folder could not be closed to other users" : '',
-          lineHold ? 'held by a hold line, with no move of the agent on file' : '',
-        ].filter(Boolean),
-        recordMisses: misses.count,
-        events: eventsCount.get(s.session) ?? 0,
-        lastEvents: (eventsSeen.get(s.session) ?? []).slice(-5),
-        bornAsCopy: Boolean(s.born),
-      }
-      const h = s.hold
-      const privates = [
-        s.session, h?.toolUseId ?? '', h?.agentId ?? '', h?.note ?? '', h?.inheritedFrom ?? '', h?.releasedIn ?? '', s.lastRelease?.id ?? '',
-        ...(s.ended ?? []).flatMap(x => [x.hold, x.by]), ...(s.born?.releases ?? []), ...(s.copyOwed ?? []),
-        where, $.plugin.root, transcripts.get(s.session) ?? '', python, runPython, realPython, otherPython, token ?? '', prevToken ?? '',
-        ...(typeof launch === 'object' ? [String(launch.pid), launch.exe ?? ''] : []),
-        hereRaw ?? '', ...homes, ...users,
-        known?.good?.dest ?? '', known?.source ?? '', ...(known?.owed ?? []).map(o => o.archive),
-        ...(known?.elsewhere ?? []).flatMap(x => [x.archive, x.session, x.dest]), ...(known?.dropped ?? []).flatMap(x => [x.archive, x.session, x.dest]),
-      ]
-      const block = reportBlock(facts, privates)
-      // The same block, saved in the plugin's own folder; its path is said on the screen, not in the block.
-      const file = `${where}/reports/report-${now.replace(/[:.]/g, '-')}.txt`
-      let saved = ''
-      try {
-        await $.fs.write(file, block.text + '\n')
-        saved = `Saved as ${shownPlace(file)}.`
-      } catch (err) {
-        saved = `It could NOT be saved as a file (${short(err)}); copy it from the screen.`
-      }
-      await record($, 'report-shown', s.session, { state: s.state, withheld: block.withheld })
-      return {
-        text: `Copy the block below, from its first line to its last, and paste it into a new issue at ${ISSUES}. It says what usually settles a report, and nothing private.\n\n${block.text}\n\n${saved}`,
-        isTextDisplayOnly: true as const,
-      }
-    } catch (err) {
-      return { text: `the report could not be made (${short(err)}).`, isTextDisplayOnly: true as const }
-    }
-  }).catch(() => ({ text: 'the report command failed. Repair or remove the plugin.', isTextDisplayOnly: true as const }))
+    routes.add('command')
+    return toPerson(await answerReport($, argsOf(e)))
+  }).catch(() => toPerson(failedAnswer(CMD_REPORT)))
 
-  // /fm-open: the person's word to open the list of saved conversations in the browser, and nothing else. Typed
-  // by itself in the terminal's message box only (the same rule as /fm-release); in any state, changing none.
-  // The helper makes the list again, checks it is the plugin's own plain file, and starts the opener apart from
-  // itself with the list as one argument (no shell), so that the browser outlives the command.
   on('command.run', { command: CMD_OPEN }, async ($, e) => {
-    const s = await load($)
-    const where = await dir($)
-    const origin = e.origin?.kind ?? NO_STAMP
-    const raw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
-    const said = (text: string) => ({ text, isTextDisplayOnly: true as const })
-    const theList = listPlace(where)
-    if (origin !== 'composer') {
-      await record($, 'open-refused', s.session, { state: s.state, origin })
-      return said(`/${CMD_OPEN} works only typed by itself in the Claude Code message box; this one arrived as "${origin}". Nothing was opened. ${theList}`)
-    }
-    if (!/^[ \t]*$/.test(raw)) {
-      await record($, 'open-refused', s.session, { state: s.state, origin, args: true })
-      return said(`/${CMD_OPEN} takes nothing after it. Nothing was opened.`)
-    }
-    if (!runPython) return said(`Nothing was opened: the list can be made only once the plugin's Python is put right${canStatus() ? `; /${CMD_STATUS} shows the step` : ''}. ${theList}`)
-    // A reading page this window is still making (right after an Archive) is waited for, a short while, so that
-    // the page can hold that conversation's view and not only its place.
-    if (pageMaking.size) await Promise.race([Promise.allSettled([...pageMaking.values()]), $.clock.sleep(PAGE_WAIT_MS)]).catch(() => undefined)
-    // The helper is started from the plugin's own folder, never the session's, with the plugin's folder by its full path.
-    const cd = await configDir($)
-    const root = (await landsAt($, cd)).real ?? cd
-    // The file named on screen is the one the helper made (its full path), or, without an answer, the one in the
-    // plugin's folder by its real full path.
-    let file = `${shownPlace(isAbsolute(root, isWin === true) ? `${root}/five-moves` : where)}${isWin === true ? '\\' : '/'}${LIST_FILE}`
-    let r: { ok?: boolean; state?: string; count?: number; included?: number; unread?: number; opener?: string; why?: string; path?: string }
-    try {
-      r = await helper($, 'open', { root }, OPEN_MS, runPython, $.plugin.root)
-    } catch (err) {
-      // The helper may have handed the page over before it stopped, so nothing is said about a window.
-      await record($, 'open-failed', s.session, { state: s.state, why: short(err) })
-      return said(`The plugin's helper gave no answer (${short(err)}), so it is not known whether the list opened. If no window came up, open the file ${file} in your browser.`)
-    }
-    if (isStr(r.path) && isAbsolute(r.path, isWin === true)) file = shownPlace(r.path)
-    await record($, r.state === 'opening' ? 'list-opened' : 'list-not-opened', s.session, { state: s.state, result: r.state ?? 'unknown', count: r.count ?? 0, opener: r.opener ?? '', why: r.why ?? '' })
-    const n = r.count === 1 ? 'one' : String(r.count ?? 0)
-    // Fifth pass G7: where some conversations are in the page by their place only (a limit, or a page changed), how many
-    // can be read in it is said too.
-    const inPage = typeof r.included === 'number' && Number.isInteger(r.included) && r.included >= 0 && r.included < (r.count ?? 0) ? `; ${r.included === 0 ? 'none' : r.included} of them can be read in the page itself` : ''
-    const u = countOf(r.unread)
-    const left = u ? ` ${u === 1 ? 'One more conversation' : `${u} more conversations`} could NOT be read (the plugin could not list ${u === 1 ? 'its folder' : 'their folders'}), so ${u === 1 ? 'it is' : 'they are'} not in the list.` : ''
-    if (r.state === 'opening') return said(`Asked your computer to open the list of saved conversations (${n} on this computer${inPage}).${left} If no window comes up, open the file ${file} in your browser.`)
-    if (r.state === 'nothing' && u) return said(`Nothing was opened: ${unreadSaved(u)}, and no other saved conversation was found. ${theList}`)
-    if (r.state === 'nothing') return said(`No conversation is saved yet, so nothing was opened. Saved ones will be listed in the file ${file}.`)
-    if (r.state === 'none') return said(`Nothing was opened: this computer has no program to open a page in a browser (${r.why ?? 'none found'}). Open the file ${file} in a browser.`)
-    const why = r.why ?? 'unknown'
-    if (why.startsWith('list: ')) return said(`Nothing was opened: the list could NOT be made (${why.slice(6)}). ${theList}`)
-    return said(`Nothing was opened: ${r.opener === 'windows' ? "Windows' own way of opening a file" : r.opener || 'the program that opens pages'} ${why}. Open the file ${file} in your browser.`)
-  }).catch(() => ({ text: 'the open command failed. Nothing was opened. Repair or remove the plugin.', isTextDisplayOnly: true as const }))
+    routes.add('command')
+    return toPerson(await answerOpen($, argsOf(e), e.origin?.kind ?? NO_STAMP))
+  }).catch(() => toPerson(failedAnswer(CMD_OPEN)))
 
   on('command.run', { command: CMD_RELEASE }, async ($, e) => {
-    const s = await load($)
-    // Who sent it, as Claude Code stamped it. Only 'composer' (Enter in the terminal message
-    // box) counts. A program ('sdk'), a plugin, a schedule, a notification, another session,
-    // the phone bridge, and a message with no stamp at all are refused.
-    const origin = e.origin?.kind ?? NO_STAMP
-    if (origin !== 'composer') {
-      await record($, 'release-refused', s.session, { state: s.state, origin })
-      return { text: `release refused. It is accepted only as /${CMD_RELEASE} typed by itself in the Claude Code message box; this one arrived as "${origin}". Nothing changed; this session ${isState(s.state)}.`, isTextDisplayOnly: true as const }
-    }
-    // The release takes nothing after its name. "/fm-release yes" or a line that
-    // only begins like the command is not it. (The second gate already passes only the bare
-    // command on.)
-    const extraRaw = typeof (e as { args?: unknown }).args === 'string' ? (e as { args: string }).args : ''
-    const extra = /^[ \t]*$/.test(extraRaw) ? '' : extraRaw // Spaces and tabs only
-    if (extra) {
-      await record($, 'release-refused', s.session, { state: s.state, origin, why: 'text after the command', length: extra.length })
-      return { text: `release refused. /${CMD_RELEASE} takes nothing after it, and this one had more text. Nothing changed; this session ${isState(s.state)}. Type /${CMD_RELEASE} by itself.`, isTextDisplayOnly: true as const }
-    }
-    if (s.unready) return { text: unnamed(s.unready), isTextDisplayOnly: true as const }
-    const setup = noProof()
-    // Every held or faulted session with Python trouble is refused here, by
-    // the same decision as the refusals and /fm-status (a saved FAULT reached the release's write).
-    if (setup && s.state !== 'ACTIVE') {
-      await record($, 'release-refused', s.session, { state: s.state, origin, why: 'no usable Python in this launch' })
-      return { text: unnamed(releaseRefused(s, setup)), isTextDisplayOnly: true as const }
-    }
-    if (s.state === 'ACTIVE') {
-      await record($, 'release-not-needed', s.session, { state: s.state, origin })
-      return { text: 'nothing to release. This session is ACTIVE.', isTextDisplayOnly: true as const }
-    }
-    // On a Claude Code that fails the plugin's check of its named
-    // rows a release cannot bring work back (the next look fails the same check and refuses
-    // again), and it would be made without knowing what the conversation holds. So it changes
-    // nothing, and says what is the way out. v1.17 wrote ACTIVE and said "ACTIVE again". The
-    // check is made again here, so a failure that has passed does not stand in the way.
-    const check = await namedKept($, s.session).catch(err => ({ unsure: short(err) }))
-    showHold($, s) // The line under the prompt follows the check just made
-    if (typeof check !== 'string') {
-      await record($, 'release-refused', s.session, { state: s.state, origin, why: 'this Claude Code fails the check of the named rows', check: check.unsure })
-      return { text: `nothing was released; this session ${isStillState(s.state)}. The plugin ${CHECK_FAILS} on this Claude Code (${check.unsure}), so it cannot tell whether a hold stands. ${CHECK_HOW}`, isTextDisplayOnly: true as const }
-    }
-    const now = await $.clock.now()
-    const id = `${now.toString(36)}${rand()}`
-    // What this release ends: the hold in the state, and whatever the conversation shows open
-    // (for a damaged state, that is all there is to go by).
-    // A hold this program could not save stands over whatever was on disk beneath it when the
-    // person was answered: an older, weaker state. The release ends that too.
-    const below = mem.get(s.session) === s ? under.get(s.session) : undefined
-    const lin = await lineage($, s.session, bornWith(s.born ? s : below)).catch(() => undefined)
-    const covers = [...new Set([heldAs(s), heldAs(below), ...(lin?.open.map(h => h.toolUseId) ?? []), ...(lin?.unclear ?? [])].filter((x): x is string => typeof x === 'string' && x !== ''))]
-    const released: Released = { id, at: iso(now), covers }
-    const path = `${await dir($)}/releases/${id}.json`
-    const body = { v: V, ...released, session: s.session, origin, from: s.state, hold: s.hold, fault: s.fault }
-    // A release that did not take effect must not lie in wait: its file is rewritten to cover
-    // nothing, and says what it had been for. (The file is this command's own, written a moment ago.)
-    // A withdrawal that fails is no longer passed over. The file then still lists
-    // what this try would have covered. By itself it ends nothing (a release counts only when
-    // the state or a row in the conversation names it), and that is said and recorded.
-    const withdraw = async (why: string): Promise<string> => {
-      try {
-        await $.fs.write(path, JSON.stringify({ ...body, covers: [], withdrawn: why, wouldHaveCovered: covers }, null, 1) + '\n')
-        return ''
-      } catch (err) {
-        await record($, 'release-file-not-withdrawn', s.session, { id, path, why: short(err) })
-        return ` (The release file this try wrote could NOT be withdrawn: ${shownPlace(path)}. By itself it ends nothing: nothing names it. It can be deleted.)`
-      }
-    }
-    // Only a file that was written is withdrawn. v1.17 "withdrew" one that
-    // could not be written at all, recorded that as a failed withdrawal, and told the person a
-    // file that never existed could be deleted (seen in its own R5 result).
-    const failed = async (why: string, hasFile: boolean) => {
-      const left = hasFile ? await withdraw(`not saved: ${why}`) : ''
-      await record($, 'release-failed', s.session, { id, from: s.state, origin, why })
-      return { text: `the release could not be saved to disk (${why}), so the session's state did not change. This session ${isStillState(s.state)}. Check that ${shownPlace(await dir($))} can be written, then type /${CMD_RELEASE} again. To leave instead: /exit.${left}`, isTextDisplayOnly: true as const }
-    }
-    // The release file is written before the state changes, so a copied session can check it.
-    try {
-      await $.fs.write(path, JSON.stringify(body, null, 1) + '\n')
-    } catch (err) {
-      return failed(short(err), false)
-    }
-    // Under the lock: release only what this command read when it began. If the state on disk
-    // is by then another hold or another fault (a helper paused or archived while the person
-    // typed, a Pause landed while a fault was being cleared, a second fault with the same
-    // wording), nothing changes and the person is told. What "read when it began" is: the state
-    // this command loaded, and, under a hold that is in force only in this program, the very
-    // state that stood on disk beneath it then. A saved state is that one by its sequence
-    // number and time. A file that is no state (damaged, unreadable) has neither: every reading
-    // of it makes them anew, so it is the same one when it still holds the very text this
-    // command read, or the very bytes when it is too large to be read here (see sameHold). A
-    // file that not even the helper can read cannot be compared at all: it is released, and the
-    // answer says that it could not be compared. Another damaged file in its place stops the release like any
-    // other change, so nothing of such a file (its lists of ended holds, of what it was copied
-    // with) reaches the state the release writes. The helper replaces the file only if, under
-    // its lock, it still holds what was read for this decision (see update).
-    // The plugin has no record of what was on the person's screen before they pressed Enter.
-    let isOther = false
-    let isBlind = false
-    let isUnasked = false
-    // The Archive copies still owed are kept in the state this release writes, unless
-    // the copy status on disk shows them made (in this session's checked copy, or one kept for
-    // another). What is only in this program's memory (a status that could not be written) is not
-    // taken as made.
-    const onDisk = await copyStatus($, s.session).catch(() => 'unreadable' as const)
-    const madeIds = typeof onDisk === 'object' ? [...(onDisk.good?.holds ?? []), ...(onDisk.elsewhere ?? []).map(x => x.archive)] : []
-    const memo = copyKnown.get(s.session)
-    const owedIds = (cur: SessionState | undefined) =>
-      [...new Set([...(cur?.copyOwed ?? []), ...(s.copyOwed ?? []), ...(typeof memo === 'object' ? memo.owed.map(o => o.archive) : []), ...(typeof onDisk === 'object' ? onDisk.owed.map(o => o.archive) : []), ...(s.state === 'ARCHIVED' && s.hold?.move === 'archive' && s.hold.toolUseId ? [s.hold.toolUseId] : [])])].filter(
-        x => okId(x) && !madeIds.includes(x),
-      )
-    const made = await change($, s.session, cur => {
-      isBlind = isNotCompared(cur)
-      isUnasked = isNotAsked(cur) || isNotAsked(s) || isNotAsked(below)
-      const isBelow =
-        cur !== undefined &&
-        below !== undefined &&
-        RANK[cur.state] <= RANK[s.state] &&
-        (below.seq > 0 ? cur.seq === below.seq && cur.updated === below.updated : cur.seq === 0 && sameHold(cur, below))
-      isOther = cur !== undefined && cur.state !== 'ACTIVE' && !sameHold(cur, s) && !isBelow
-      if (isOther) return undefined
-      // Every hold this release ends is listed in the state from now on, with this release.
-      // At most ENDED_KEPT entries, the newest (up to v1.20 the list was never cut). The list grew without end, and a state
-      // file over 4 MiB is one the module cannot read (it is then a FAULT). This limits that one way
-      // the file grows; it is no promise about its size (the note, born.releases and
-      // lastRelease.covers are not limited here). An entry dropped
-      // here can only ever hold more, never less: a hold whose release is no longer listed, and
-      // whose release row is no longer in the conversation either, stands again until it is
-      // released again.
-      const ended = [...(cur?.ended ?? []), ...covers.map(hold => ({ hold, by: id }))].slice(-ENDED_KEPT)
-      return { v: V, session: s.session, state: 'ACTIVE', seq: 0, updated: iso(now), lastRelease: released, ended, copyOwed: owedIds(cur) }
-    })
-    if (isOther) {
-      const left = await withdraw('the hold changed while the release was being made')
-      await record($, 'release-refused', s.session, { state: made.state.state, origin, why: 'the hold changed while the release was being made' })
-      if (isUnasked)
-        return {
-          isTextDisplayOnly: true as const,
-          text: `nothing was released. The state file cannot be read here, and the plugin's helper program gave no answer when it was asked to name the file's bytes (it failed, or ran out of time), so the plugin could not tell whether this is still the file the release began with. Type /${CMD_RELEASE} again. If this comes back every time: leave with /exit, and repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).${left}`,
-        }
-      return { text: `the hold changed while you were releasing it; this session ${isNowState(made.state.state)}. Nothing was released. ${canStatus() ? `Type /${CMD_STATUS} to see it, and /${CMD_RELEASE}` : `Type /${CMD_RELEASE}`} again if you still mean it.${left}`, isTextDisplayOnly: true as const }
-    }
-    if (!made.isSaved) return failed(made.why ?? 'unknown', true)
-    // From here on the release HAS been saved. A failure below is reported as
-    // that, never as "nothing changed" (the command's last catch says that, and is now right).
-    try {
-    mem.delete(s.session)
-    under.delete(s.session)
-    seen.delete(s.session)
-    showHold($, made.state) // The line on screen goes
-    // A release made while the conversation could not be read ended
-    // only what the state named. The session's first look is owed again: before it takes any
-    // work the conversation is read and compared with the state this release wrote. If it
-    // still cannot be read, the session refuses again (compare: FAULT); a hold it then shows
-    // that this release did not cover stands again. v1.16 left the look marked as done, so
-    // such a hold was not read again in that run of the program.
-    if (!lin) compared.delete(s.session)
-    // The Archive copy stops following a session the person has reopened. A copy still owed stays owed.
-    watched.delete(s.session)
-    // Noted with the session, now that the release's state is saved: another window's watch reads it.
-    await noteReleased($, s.session, covers)
-    // v1.23 A1 (Kimi 2): a helper whose own move this release ended is told so when it next runs (its own
-    // conversation holds its receipt and nothing else; the release row goes to the main conversation).
-    await leaveReleaseNotes($, s.session, [s.hold, ...(lin?.open ?? [])], id, iso(now)).catch(() => undefined)
-    // A copy still owed with no readable copy status on disk (it could not be written at the move, or it is
-    // damaged) is tried and written down now, so that later runs of the plugin, which go by those files, find the debt too.
-    if (typeof onDisk !== 'object' && (made.state.copyOwed ?? []).length) await keepCopy($, s.session, 'at-release', 8000).catch(() => undefined)
-    const byLine = s.hold?.foundAs === 'line'
-    const helper = byHelper(s.hold)
-    const what = s.state === 'FAULT' ? RELEASED.fault : byLine ? RELEASED.line(s.state) : !s.hold ? (s.state === 'ARCHIVED' ? RELEASED.unknownArchive : RELEASED.unknownPause) : s.state === 'ARCHIVED' ? (helper ? RELEASED.helperArchive : RELEASED.archive) : helper ? RELEASED.helperPause : RELEASED.pause
-    const line = releaseLine(what, iso(now))
-    // One row in the conversation itself: the agent reads it on its next turn, and a copy of
-    // this session made later carries it, which is how the copy knows this hold has ended.
-    // And the plugin's own named row, which is stored at once (see markHold); marked
-    // means that either of the two is in.
-    let isMarked = await markRelease($, id)
-    // Whether the line the agent reads was taken, apart from the mark.
-    // The named row has no text for the agent; without the line the agent may not learn of the
-    // release (the person's own answer below is for the person only).
-    let isNoteIn = false
-    try {
-      const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: `${line} [five-moves release ${id}]` }] } })
-      isNoteIn = !('deny' in row && row.deny)
-      // The line alone is the mark only on a Claude Code without named rows,
-      // where it is stored at once. Where named rows exist the line waits for the next request
-      // to the model (v1.17 fixed the same for a helper's move, and not here).
-      if (isNoteIn && (await lineIsAll($))) isMarked = true
-    } catch {
-      // the named row, if it is in, is the mark
-    }
-    const isCutShort = lin?.isTruncated === true
-    const isRecorded = await record($, 'release', s.session, { id, from: s.state, origin, hold: s.hold, fault: s.fault, covers, isMarked, conversationRead: lin !== undefined, conversationCutShort: isCutShort, ...(isBlind ? { stateNotCompared: true } : {}) })
-    const aside = made.replacedDamaged
-    return {
-      isTextDisplayOnly: true as const,
-      text:
-        unnamed(releaseLine(what, plainTime(iso(now)))) +
-        (aside ? (aside.keptAt ? ` (The damaged state file was kept: ${shownPlace(aside.keptAt)}.)` : ' (The damaged state file could NOT be kept before it was replaced: it is gone.)') : '') +
-        (isBlind ? ' (The state file could not be read at all, not even by the plugin\'s helper program, so it could not be compared with the file this release began with: the release ended whatever hold that file named.)' : '') +
-        (lin
-          ? ''
-          : ` (The conversation could not be read just now, so this release covers only what the state file named. Before this session takes any work, the plugin reads the conversation again. If it still cannot be read, the session refuses again; a hold the conversation then shows that this release did not cover stands again. In either case /${CMD_RELEASE} is the way on, and /exit the way out.)`) +
-        (isCutShort ? ' (This conversation is longer than the 4,096 entries the plugin can read back. This release covers what the state file named and the holds in the part that could be read; what lies before that part was not read.)' : '') +
-        (isMarked ? '' : ' (The note for the conversation could not be written: a copy of this session made later will start held, and a very long session may ask for the release again when it is next opened.)') +
-        (isNoteIn ? '' : ' The agent may not see the release note: it could not be written into the conversation.') +
-        (isRecorded ? '' : ` (The record of this release could NOT be written: ${misses.last}.)`),
-    }
-    } catch (err) {
-      compared.delete(s.session) // read the conversation again before any work is taken
-      return { text: `the release was saved, and this session's state is ACTIVE. The plugin could not finish the rest of it (${short(err)}): the note for the conversation and the record may be missing, so a copy of this session made later may start held, and the agent may not see the release note.${canStatus() ? ` /${CMD_STATUS} shows the state.` : ''}`, isTextDisplayOnly: true as const }
-    }
-  }).catch(() => ({ text: 'the release failed before anything was saved, so the session\'s state did not change. To leave: /exit. Then repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).', isTextDisplayOnly: true as const }))
+    routes.add('command')
+    return toPerson(await answerRelease($, argsOf(e), e.origin?.kind ?? NO_STAMP))
+  }).catch(() => toPerson(failedAnswer(CMD_RELEASE)))
+
 
   // When a turn of the main agent has ended, Claude Code has written the conversation file:
   // make the Archive copy now if one is still owed.
@@ -5098,7 +5816,7 @@ export const register: Register = (on, options) => {
         const inForce = await archiveForWords($, session)
         uiLog($, 
           copyKind(st, inForce) === 'saved' && st.good
-            ? `Five Moves: this conversation is saved. ${hasOpen ? `Type /${CMD_OPEN} to see it.` : canStatus() ? `/${CMD_STATUS} says where.` : `It is in ${shownPlace(st.good.dest)}.`}`
+            ? `Five Moves: this conversation is saved. ${canOpen() ? `Type /${CMD_OPEN} to see it.` : canStatus() ? `/${CMD_STATUS} says where.` : `It is in ${shownPlace(st.good.dest)}.`}`
             : copyKind(st, inForce) === 'pending'
               ? `Five Moves: the Archive copy is still being made: Claude Code has not finished writing the conversation yet. It is tried again${canStatus() ? `; /${CMD_STATUS} shows when it is saved` : ''}.`
               : `Five Moves: Archive copy: ${copyShort(st, inForce).replace(/^Archive copy: /, '')} It is tried again.${canStatus() ? ` /${CMD_STATUS} shows more.` : ''}`,

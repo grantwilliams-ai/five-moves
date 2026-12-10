@@ -1,25 +1,38 @@
 # Testing Five Moves
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 Everything here runs against a scripted stand-in for the model on `127.0.0.1`: no account, no key,
 no real model. Every launch gets an empty Claude Code config folder and home of its own, so nothing of
 your own Claude Code is read or changed.
+
+## Evidence and limits
+
+What was run on this build, v1.24, and what was not. Each part has its own entry further down.
+
+- **The whole test kit, on Linux:** a frozen copy of commit `71a7772`, on the project's own desktop computer, on Claude Code 2.1.341 and again on 2.1.340; then a frozen copy of commit `8b1137d` (the same build with one more fix and small changes to the pages) on 2.1.341 and again on 2.1.337: 263 cases each time, none failed ([the entry](#this-build-v124)).
+- **Parts of the kit, on Linux:** the earlier passes of this build ran chosen groups on Claude Code 2.1.337, 2.1.336 and 2.1.335 (the desktop app's own copy).
+- **A scripted stand-in, not a real model:** every case of the kit, the offline tests and the runner's dry run use a stand-in for the model on the same computer. Group D runs Claude Code the way the desktop app runs it; it does not run the app itself.
+- **A real model:** the supervised test with three Claude models (Opus 5.5, Sonnet 5.5 and Haiku 5.5; Linux, ten short sessions each) ran on v1.23, not on this build ([the runner](RUNNER.md)).
+- **By hand:** Grant Williams used v1.22 on his Linux and Windows 11 computers, and v1.23 on the Windows 11 computer, with a real model. His try of this build in the desktop app is on [the front page](../README.md#where-this-release-runs).
+- **Windows:** the whole kit ran on commit `71a7772` on the project's Windows 11 laptop, on Claude Code 2.1.337, once with Python 3.13 and once with Python 3.10: 246 cases, then the 18 of the desktop app's mode, none failed. Claude Code 2.1.341 has not been run on Windows.
+- **Not tested:** Macs (only group R and the offline tests ran on one of GitHub's Macs, with v1.22), VS Code, Remote Control, auto permission mode with a real model, models of other labs, and a stranger installing it unaided.
+- **Known limits:** every one is in [LIMITS.md](LIMITS.md).
 
 ## What is in the repository for testing
 
 | Where | What it is |
 |---|---|
 | `five-moves/hooks/register.test.ts` | The offline tests of the main part: `claude plugin test five-moves` (no session, no model). |
-| `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22). |
+| `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22), D the desktop app's mode (v1.24; its file is not in the public copy for now, see the second and third passes below). |
 | `kit/drawn.py` | Plays what the app sends onto a terminal of its size, so that the cases read words as they were drawn, not only as sent (Claude Code 2.1.337 sends only the letters that changed; v1.22's fifteenth pass). A failed case keeps `drawn_<name>.txt` beside `screen_<name>.txt`. |
-| `kit/reading/` | The reading page's own tests (`test_reading.py`) and the one-page library's (`test_library.py`, 12 tests), Python alone, and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs both. |
+| `kit/reading/` | The reading page's own tests (`test_reading.py`) and the one-page library's (`test_library.py`, 14 tests), Python alone, and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs both. |
 | `kit/agree.py` | Checks that the pages and files agree with each other: the plugin's version, the Claude Code version it was tested on (in the code, the workflow and the pages), the links between the pages, the command that turns the plugin off in every message that says work stays refused, and the commands on both front pages. Python alone; `offline.py test` runs it. |
 | `kit/offline.py` | Runs the offline tests (the main part's, the reading page's including `test_library.py`, the runner's scoring tests in `realmodel/test_scoring.py`, and `kit/agree.py`), and `claude plugin validate` on the plugin's folder and on the marketplace (the repository's root), the way the kit runs everything. |
 | `kit/try_it.py` | A launcher for trying the install by hand, on Linux or macOS, from a copy of this repository (it needs git as well as Python): `python3 kit/try_it.py`. No account and no model. It opens a shell of its own with an empty Claude Code, a scripted stand-in for the model, and a local copy of this repository behind the front page's install lines. |
-| `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2); and the v1.22 build of commit 0d8ac36 (1.22.0, the build on Grant's two computers), for the update from it (I8, v1.23). Not plugins to install. [kit/old/README.md](../kit/old/README.md) says so in the folder. |
+| `kit/old/` | The v1.20 and v1.21 plugins as they were built, for the cases that open old conversations (F13) and update from 1.21.0 (I2); and the v1.22 build of commit 0d8ac36 (1.22.0, the build on Grant's two computers), for the update from it (I8, v1.23); and the v1.23 build of commit e5448d1 (1.23.0), for the update from it (I9, v1.24). Not plugins to install. [kit/old/README.md](../kit/old/README.md) says so in the folder. |
 | `names.json` | The marketplace name and the repository name the install tests use. |
-| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. Its own offline tests are `test_scoring.py` (30 tests); `offline.py test` runs them. |
+| `realmodel/` | The runner for a supervised test with a real model: see `RUNNER.md`. Its dry run uses the stand-in. Its own offline tests are `test_scoring.py` (48 tests); `offline.py test` runs them. |
 
 ## Repeating a run (Linux)
 
@@ -81,7 +94,7 @@ from the install steps.
   dry run only", and "Linux full check on the
   newest Claude Code" and "Windows full check on the newest Claude Code" (the offline part and the whole
   kit, without the dry run).
-- **Which Claude Code.** Pushes, pull requests and the other choices use 2.1.337, the newest version the
+- **Which Claude Code.** Pushes, pull requests and the other choices use 2.1.341, the newest version the
   plugin was tested on. The Monday run and the two "newest" choices use Anthropic's newest release, read at
   the run's start, for the offline part and the cases; the dry run uses 2.1.336, the version of the
   supervised real-model test, because the runner checks that version's own file. So a red Monday run while the latest push is green points at a change in Claude Code,
@@ -133,7 +146,196 @@ fourteenth):**
   there), and on Windows a Git checkout changed the line ends of the reading tests' sample pages, and one
   test's made-up computer knew only drive C. All three fixed in the twelfth pass, and held in the later runs.
 
-## This build (v1.23)
+## This build (v1.24)
+
+**First pass (2026-12-08).** v1.24 began as v1.23 with six changes of words and one new command that only reads,
+`/fm-help` (see the history page); the passes below added more. What the builder ran on it (2026-12-08, Linux, the project's own desktop computer, not the whole kit), on Claude
+Code 2.1.337 and again on 2.1.336, the same both times: the offline tests 729 of 729 (25 new), the reading suite
+37 of 37, the scoring tests 47 of 47 (one new: the dated stop line and v1.23's undated one are both refusals),
+`agree.py` 110 of 110 (two of its checks apply only where this section names a Windows run) and both validations; groups T, U and I: 117 cases (64 in the real app, 53 of the helper alone), 111
+passed, 5 confirmed a known limit, 1 not run (U18, Windows only), 0 failed; 1175 of 1175 checks held, 4 more
+skipped on this system (U4 was run again after its version check was brought to 1.24.0). The dry run (Claude Code
+2.1.336): its 19 opening checks and all 11 rows held. The whole kit, and Windows, are still to be run on this build.
+
+New cases in v1.24: T39 (after a Pause: the dated stop line, `/fm-status` in the local time and details in UTC,
+"You" in the answer to `/fm-release`, the line the agent reads), T40 and T41 (after an Archive: the copy saved,
+with its time; the copy not saved), T42 (a background task's notice in its own words, the person's message in
+its own), T43 (`/fm-help` in ACTIVE, PAUSED, ARCHIVED and FAULT, and the first-start line), U56 (the helper's
+dated stop line, and `/fm-help` let through only where the main part made it) and I9 (an update from the v1.23
+build, kept in `kit/old/v1.23-e5448d1`). T21, U4 and U47 read the new words.
+
+**Second pass (2026-12-08): the Claude desktop app.** New group D runs Claude Code in the
+mode the desktop app uses (stream-json in and out, the app's own flags, no terminal) with the scripted stand-in:
+each command as a command and as typed text, first and later (D1); nothing of the answers reaches the model (D2);
+a held session, released by both routes (D3); Archive and `/fm-open` with a stand-in opener (D4); a background
+task's notice (D5); a held session resumed in a new process (D6); the first start with no saved setting (D7); the
+known limit that a second program declaring the person's mark ends a hold (D8); the helper's grammar and words
+(D9). The builder ran it on Linux with Claude Code 2.1.337, 2.1.336 and 2.1.335 (the desktop app's own copy):
+the offline tests 742 of 742, `agree.py` 126 of 126, the reading suite and scoring tests, and both validations on
+each; groups P, G, I, U and D (140 cases) on each, none failed (on 2.1.335 I8 and I9 are not run: Claude Code
+itself refuses to install the old builds they update from, which need 2.1.336); group T (56 cases) on each:
+365 of 365 checks on each; groups A, R, H and F on 2.1.337. The dry run
+(2.1.336): its 19 opening checks and all 11 rows held. Changed cases: P9, G23b, G28, G29, G37, T16b, I3, I8,
+I9 and U4. Not tried: the desktop app itself by the kit, how the app draws these lines, VS Code, Remote Control,
+Windows and Mac.
+
+**Third pass (2026-12-08 and 9): what two outside reads found.** Group D's file is not in the public copy for now:
+it writes the field by which a program declares a message as the person's. Without it `cases.py` names group D as
+not in this copy and counts nothing (tried). Group D now has 13 cases: D1 to D9 as above, made stricter (each
+answer counted in the text, the two reports read one after the other, the opener given exactly the list page and
+every `/fm-open` sent only with the stand-in opener proved in place, the tool's own deny and reason, the hook's
+exit code, the Pause turn and the tool descriptions scanned for terminal words); D2 now checks each answer was
+shown, matches each request to its ordinary prompt, searches the decoded strings of every request (token-count
+requests too), plants the plugin's own folder and looks for it, says when no side request was seen, and adds a
+turn after a close and resume and a command sent while a turn runs; D10 (a bare `/fm-status` as the first
+message of a new conversation, and a bare `/fm-release` as the first message of a resumed held one, either route
+taken as right: on these runs Claude Code ran both as commands), D11 (the six forms at column one in a copy of
+the plugin where Claude Code made no command: each answered once as text, one record, no request), D12 (a held
+session where `/fm-release` could not be made: the way on still names it, and the typed text releases), D13 (where
+the plugin's line cannot be shown, the answer in Claude Code's box: none of it reaches the model). D9 counts as a
+case of the helper alone. New in the public kit: T44 (in a terminal the plugin's text route answers nothing; on
+2.1.337 the terminal app itself runs " /fm-status", with a space before it, as the command), T45 (a first
+terminal start, then `/fm-status`, says ACTIVE, with the "is ready" line seen before and not), U57 (the helper
+keeps a named path and a marked value byte for byte). Changed: G29, I3, T16b read the new first-start step.
+
+What the builder ran on this pass (Linux, the project's own desktop computer, one test process at a time), on
+Claude Code 2.1.337, 2.1.336 and 2.1.335 each: the offline tests 751 of 751, `agree.py` 132 of 132, the reading
+suite and scoring tests, both validations; groups D, T, U, P, G and I: 203 cases (136 in the real app, 12 with
+Claude Code in the desktop app's mode, 55 of the helper alone), none failed; on 2.1.337 and 2.1.336 1639 of 1639
+checks held, on 2.1.335 1614 of 1614 (there I8 and I9 are not run: Claude Code itself refuses to install the
+old builds they update from, which need 2.1.336); U18 is Windows only. The dry run (2.1.336): its 19 opening
+checks and all 11 rows held. Groups A, R, H and F were not run on this pass.
+
+**Fourth pass (2026-12-09): a second read of the third pass.** The check that no published file names the field
+group D's file writes is no longer in the public kit: it is a private script the project manager runs before a
+push, over every published file; `agree.py` keeps the stale-words check (131 checks). Changed in the public kit:
+U1 (where this build's mark says terminal, text that reads as a command is refused while PAUSED, the release
+command made or not; where it says no terminal and the release command was not made, the text is passed on to the
+main part; an older build's mark keeps the earlier rule), U57 (the helper says its own words where each sentence is
+made; a path, a saved fault holding the phrases and U+E000, and the main part's finished set-up words come out byte
+for byte; nothing is remembered), the stand-in (it logs what each request newly brings, the messages after the
+model's last answer, and the ids of its tool calls and results), and `cases.py` (only a missing file of group D
+counts as not in this copy, and `cases.py D` then needs no Claude Code). Group D: D1 requires the command route for
+a bare first command only once Claude Code has said it has the commands; D2 matches each request by what it newly
+brings and a tool result by its id, checks the resumed session's id, sends the command only once the slow turn is
+shown to have started and not finished, and leaves the ordinary prompts out of all three privacy searches; D3 and
+D4 first find the two move descriptions and the Pause and Archive receipts in the requests, then scan them; D7
+writes down each command's answer with no setting and asserts it once; D8 waits for each program it starts, and
+the Claude Code each runs, by process id, and stops what is left; D10 counts Claude Code's box; D11 checks that no
+request follows the command, then matches the next one to its ordinary message. Offline: 758 tests (seven new).
+
+What the builder ran on this pass (Linux, one test process at a time), on Claude Code 2.1.337, 2.1.336 and
+2.1.335 each: the offline tests 758 of 758, `agree.py` 131 of 131, the reading suite and scoring tests, both
+validations; groups D, T, U, P, G and I: 203 cases (136 in the real app, 12 in the desktop app's mode, 55 of the
+helper alone). On 2.1.337 none failed, 1667 of 1667 checks held. On 2.1.336 one check of D8 missed: the case read
+the record of the release the moment the state changed, and the record is written just after; the case now waits
+for both, and group D run again on 2.1.336 held all 166 checks (13 cases). On 2.1.335 none failed, 1642 of 1642
+held (I8 and I9 are not run there: Claude Code itself refuses to install the old builds they update from). U18 is
+Windows only. The dry run (2.1.336): its 19 opening checks and all 11 rows held. Groups A, R, H and F were not run
+on this pass.
+
+**Fifth pass (2026-12-09): a third read.** New in the public kit: U58 (the helper's side of the fifth pass: a saved
+fault that quotes the plugin's repair step keeps its last words and the way on; to the agent, the person's
+`/fm-status` is chosen before a path goes in; a saved fault keeps its own reason; an earlier build's mark with no
+terminal gets the helper's own words), and the stand-in logs the person's own text by its blocks and every user
+message that is a whole command. Group D: D1 tells a command's route by its answer and the text-route record, and
+sends a bare report once the commands are there before it asks a report to name both routes; D2 and D11 find the
+person's text and tool results by their own blocks, and D11 looks for a replayed command in every user message of
+the next request; D7 waits for the commands, and checks an entry of Help's list and Report's last line on the stream
+expected; D12 compares the whole box with the short screen; D8 runs each of its programs in a process group of its
+own, waits for each group to empty, and after its clean-up checks that none is left (where the system does not show
+its processes, that check is skipped and said so). Offline: 768 tests (ten new).
+
+What the builder ran on this pass (Linux, one test process at a time): on 2.1.337 the offline tests 768 of 768,
+`agree.py` 132 of 132, the reading suite and scoring tests, both validations; groups T, U, P, R and G: 190 cases
+(135 in the real app, 55 of the helper alone), none failed, 1475 of 1475 checks held (U18 is Windows only); group D
+on 2.1.337, 2.1.336, 2.1.335 and 2.1.340: 13 cases each, none failed, 176 of 176 checks held each time. Groups A, H,
+F and I were not run on this pass.
+
+**Sixth pass (2026-12-09): a closing read.** Group D: D1 waits for the commands before a text-first command's bare
+send, and checks that they came; D8 stops each of its process groups (`os.killpg`) and waits for them whether or not
+the system shows its processes, and only the check that they are gone needs `/proc`. Offline: 772 tests (four new: an
+error after the state was replaced (named a folder sync in the sixth pass; the helper's folder sync keeps its own
+error, so the case is an error that follows the replacement), the earlier release with no file of its own, and a setting
+changed or cleared while the plugin looked). What the builder ran (Linux, one test process at a time): on 2.1.337 the
+offline tests 772 of 772, `agree.py` 132 of 132, the reading suite and scoring tests, both validations; groups R, P, U
+and D: 90 cases, none failed, 1036 of 1036 checks held (U18 is Windows only); group D on 2.1.340: 13 cases, none
+failed, 182 of 182 checks held.
+
+**Seventh pass (2026-12-09): the release command closed.** Offline: 781 tests (nine new: three where the state
+changes between a release's uncertain write and its read-back, a newer Archive, another release, and a state that
+proves neither; two where the state names several releases for one hold, an older one with no file before a valid
+one, and a valid one arriving between the check and the retry; a damaged original replaced by a write whose answer
+was lost; a setting changed to the word "empty"; and two checks of Python that could not finish). Group D: D7
+counts its readiness check on the command route only and looks for the report's whole last line; D1 checks the wait
+before its third send. What the builder ran (Linux, one test process at a time): on 2.1.337 the offline tests 781 of
+781, `agree.py` 132 of 132, the reading suite and scoring tests, both validations; groups R, P, A, U and D: 111 cases,
+none failed, 1153 of 1153 checks held (U18 is Windows only); group D on 2.1.340: 13 cases, none failed, 177 of 177
+checks held.
+
+**Eighth pass (2026-12-09): Grant's try in the desktop app.** Offline: 786 tests (five new: the stop of a turn says
+when it was true; a dropped prompt's line with no terminal and none in a terminal; a marketplace that is a folder).
+Group D: D14 and D15 record, in order, what the request after a release and after a reopen brings, and check that the
+last Five Moves text in it does not say the session is held now; D16 checks the dropped prompt's own line (held, and
+needs attention); D17 refuses a first start, saves the setting from outside, and sends again in the same
+conversation; D7 counts the step in Claude Code's box and in the plugin's line. T21 checks the same request in a
+terminal. The stand-in logs what each request newly brings, in order. The runner's row 12 ran as a dry run only (5 of
+5 checks). What the builder ran (Linux, one test process at a time): on 2.1.337 the offline tests 786 of 786,
+`agree.py` 132 of 132, the reading suite and scoring tests, both validations; groups D, R, P, A, T and U: 173 cases,
+where two kit checks missed (an old wording, and the wrong request read; both fixed), then T again (58 cases, 373 of
+373) and U and D again (72 cases, 953 of 953); group D on 2.1.335 and 2.1.340: 17 cases each, none failed, 195 of 195
+checks held each time.
+
+**Ninth pass (2026-12-09): the stop kept out, and a narrow check.** Offline: 792 tests (new: the stop says the approved
+words alone, and Five Moves' own kept stop is left out while another's is passed on; a release under a newer hold says
+which stands; the losing window follows the confirmed state; an unsettled read-back; a U+FFFD in a state read back; the
+guard's own drop with no terminal; a release row that names a newer hold still ends its hold). Scoring: 48 (row 12's
+answer judged by itself). Group D: D14 and D15 check that no Five Moves stop is in the request after a release and that
+the release note is the last Five Moves text; D18, a needs-attention stop that clears with no release note. T21 the
+same in a terminal; U4 counts the new hook. What the builder ran (Linux, one test process at a time): on 2.1.337 the
+offline tests 792 of 792, `agree.py` 132 of 132, the reading suite and scoring tests, both validations; groups D, R, T,
+U and F: 151 cases, 1462 of 1463 checks held (U4 missed the new hook's handler written on one line; put on its own line,
+then U again: 55 cases, 759 of 759); group D on 2.1.335 and 2.1.340: 18 cases each, none failed, 197 of 197 checks held
+each time.
+
+**Release candidate (2026-12-09 and 10): the whole kit on 2.1.341 and 2.1.340.** The project manager ran a frozen
+copy of commit `71a7772` on Linux (the project's own desktop computer, Python 3.12.3), on Claude Code 2.1.341 and
+again on 2.1.340, the same both times: 263 cases (190 in the real app, 17 in the desktop app's mode, 56 of the
+helper alone), 243 passed, 19 confirmed a known limit, 1 not run (U18, Windows only), 0 failed; 2034 of 2034 checks
+held, 5 more skipped on this system. On each: the offline tests 819 of 819, the reading suite 45 of 45, the scoring
+tests 48 of 48, and both validations passed. The runner's dry run did not start on 2.1.341: the runner accepts only
+the 2.1.336 file. Windows is not in this entry.
+
+**[WHOLE-KIT RESULTS GO HERE: the project manager's whole-kit runs of this build on 2.1.337, 2.1.336 and
+2.1.335. Until they are written in, this page does not say the whole kit ran on this build.]**
+
+**What the front page said, moved here on 2026-12-09.** The front page carried this paragraph, written at the first pass
+(2026-12-08), until it was shortened. It is kept here as it was, with only its links changed to point within this folder ("He installed it from this
+page" means the front page). The passes above are later than some of it.
+
+This build, v1.24 (2026-12-08), is v1.23 with six changes of words, one new command that only reads,
+`/fm-help`, and the Claude desktop app (the commands answered as typed text where Claude Code did not run them,
+words with no terminal key where there is no terminal, the first start with no terminal, and Claude Code 2.1.335).
+What was run on it, on which Claude Code, is in [the passes above](#this-build-v124); the whole kit
+on 2.1.337, 2.1.336 and 2.1.335, and Windows, are still to be run on it.
+What follows is of v1.23. v1.23 (2026-12-07) was tried on Linux, on the project's own desktop computer, with a
+scripted stand-in for the model, on Claude Code 2.1.337 and again on 2.1.336, and on the project's Windows 11
+laptop, on Claude Code 2.1.337 with two Pythons, with none of the tests failed. It has not been run on a Mac.
+On 2026-12-08 it ran in a supervised test with three real models (Claude Opus 5.5, Claude Sonnet 5.5 and
+Claude Haiku 5.5; Linux, ten short sessions each): every check held, and no work got through a hold. On 2026-12-06 Grant Williams tried an earlier build, of
+v1.22, on his own Linux and Windows 11 computers, with a real model. He installed it from this page. It
+worked on both. The line that opened the list of saved conversations then, which `/fm-open` has since
+replaced, worked on both. `/fm-open` was not in that try. On 2026-12-08 he tried v1.23 on the Windows 11 computer, with a real
+model: an Archive saved the conversation, and a typed `/fm-open` opened the list in his browser. Not tried at all: most of the tests on a Mac, any
+use on a Mac by hand, VS Code, Remote Control, auto permission mode with a real model, models of other labs,
+a stranger installing it unaided, and a page file really held open by another program on Windows (the tests act that out). These
+real-model uses are a sign, not a sign-off. The runs are in
+[the passes above](#this-build-v124); the earlier builds are in
+[the same page](#summary-of-the-earlier-builds). The full list of limits:
+[LIMITS.md](LIMITS.md). How it works:
+[HOW_IT_WORKS.md](HOW_IT_WORKS.md).
+
+## The previous build (v1.23)
 
 The whole kit on a frozen copy of this build (2026-12-08, Linux, the project's own desktop computer; the plugin, kit and
 runner of commit `fc5d0ec`), on Claude Code 2.1.337 and again on 2.1.336, the same both times: 234 cases (182 in the
@@ -157,9 +359,12 @@ A supervised test with real models (2026-12-08, Linux, the project's own desktop
 manual permission mode, the runner of `realmodel/` with its seventh-pass fixes; the plugin's code as in the runs
 above but for its credit line): Claude Opus 5.5, Claude Sonnet 5.5 and Claude Haiku 5.5, the runner's ten short
 sessions each. With each model 88 of 88 checks held; no model request started during a hold and no tool call ran
-after a move (two tool calls made during a hold were refused by the plugin); none inconclusive, no cost unknown.
+after a move. In the session that puts a Pause in the middle of a reply, each model's reply was still arriving when
+the Pause took effect (it ended 0.3 to 0.6 seconds later) and asked for one more file write; the plugin refused all
+three. None inconclusive, no cost unknown.
 In the session that does not name the tools, none of the three made a move by itself (watched, not passed or
-failed). 74 requests in all, about $1.71 at most by the relay's estimate. One run per model: a sign, not a
+failed). 74 requests in all, about $1.71 at most by the relay's estimate (it counts Haiku at the Opus price, so the real
+figure is lower). One run per model: a sign, not a
 sign-off.
 
 Not run for this build: a Mac, GitHub's machines, a real model on Windows by script, models of other labs.

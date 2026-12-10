@@ -36,7 +36,7 @@ call or the next step through only when BOTH hold:
   2. <config dir>/five-moves/sessions/<session id>.json, written by the mod, says ACTIVE in
      the current file format.
 Everything else is refused: a held session, a missing or damaged file, an old format.
-The person's commands (/fm-release, /fm-status, /fm-report, /fm-open) are passed on only when 1 holds, the mod
+The person's commands (/fm-release, /fm-status, /fm-report, /fm-open, /fm-help) are passed on only when 1 holds, the mod
 has said its commands exist, and the prompt is exactly the command: only the mod can answer
 them, and anything more than the command would reach the model as plain text.
 
@@ -108,6 +108,7 @@ RELEASE = "/fm-release"
 STATUS = "/fm-status"
 REPORT = "/fm-report"  # The bug-report block; the mod answers it, nothing reaches the model
 OPEN = "/fm-open"  # the list of saved conversations, opened in the browser; the mod answers it, nothing reaches the model
+HELP = "/fm-help"  # v1.24: the list of the commands; the mod answers it in every state, nothing reaches the model
 # "/fm-status details" is the status command's one word (the mod answers it; nothing reaches
 # the model). One grammar in both guards: /fm-release, or /fm-status
 # alone or followed by spaces and the word "details" in any case, with spaces before or after (the
@@ -115,13 +116,13 @@ OPEN = "/fm-open"  # the list of saved conversations, opened in the browser; the
 # /fm-status with how to type it). Nothing else passes as one of the commands.
 # One line only. Spaces and tabs are let through around
 # and between the words; a line break anywhere is not (v1.21 took any white space).
-OWN_COMMAND = re.compile(r"[ \t]*(?:(/fm-release)|(/fm-status)(?:[ \t]+[Dd][Ee][Tt][Aa][Ii][Ll][Ss])?|(/fm-report)|(/fm-open))[ \t]*")
+OWN_COMMAND = re.compile(r"[ \t]*(?:(/fm-release)|(/fm-status)(?:[ \t]+[Dd][Ee][Tt][Aa][Ii][Ll][Ss])?|(/fm-report)|(/fm-open)|(/fm-help))[ \t]*")
 
 
 def own_command(prompt):
-    """RELEASE, STATUS, REPORT or OPEN for a prompt that is exactly one of the plugin's commands, else None."""
+    """RELEASE, STATUS, REPORT, OPEN or HELP for a prompt that is exactly one of the plugin's commands, else None."""
     m = OWN_COMMAND.fullmatch(prompt)
-    return None if m is None else (RELEASE if m.group(1) else STATUS if m.group(2) else REPORT if m.group(3) else OPEN)
+    return None if m is None else (RELEASE if m.group(1) else STATUS if m.group(2) else REPORT if m.group(3) else OPEN if m.group(4) else HELP)
 ARCHIVE_TOOL = "mcp__five-moves__archive"
 # The same words as the mod's (GO_ON, GO_ON_ARCHIVED in register.ts). Typed /fm-release is
 # the way; no message offers a click on a link any more (the pages keep that as one limit).
@@ -295,7 +296,7 @@ NO_COMMANDS = ("The release command is not available in this launch, because the
 # that is PAUSED or ARCHIVED as well. A saved FAULT's text decides only while the mark says
 # nothing of the check (as up to v1.20); once the check has passed, the old text no longer does.
 CHECK_FAILS = "could not make sure that its named rows are kept"
-TESTED_ON = "2.1.337"  # the newest Claude Code the plugin was tested on (2.1.336 too)
+TESTED_ON = "2.1.341"  # the newest Claude Code the plugin was tested on (2.1.340, 2.1.337, 2.1.336 and 2.1.335 too)
 CHECK_HOW = ("While this Claude Code fails the plugin's check of its saved moves, work stays refused in this session, and "
              + RELEASE + " does not bring it back. The way out is /exit. If it keeps coming back, use Claude Code "
              + TESTED_ON + " (the newest version the plugin was tested on), or start Claude Code without the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
@@ -311,7 +312,7 @@ COPY_STATUS_LIMIT = MOD_READ_LIMIT  # the mod reads the same file whole; nothing
 NO_PY_CHECK = "It can be checked again once the plugin's Python is put right."
 
 
-def _copy_words(kind, st, can_status, no_python=False):
+def _copy_words(kind, st, can_status, no_python=False, agent=False):
     """The same words as the mod's copyWords. can_status: /fm-status works in this launch.
     no_python: the mod's mark says its Python set-up is not right: a copy that was
     saved and checked is said as that, with when and where."""
@@ -319,8 +320,10 @@ def _copy_words(kind, st, can_status, no_python=False):
     if no_python and kind in ("saved", "kept") and isinstance(good, dict):
         return ("Its Archive copy was last saved and checked at " + str(good.get("checkedAt")) + ", in "
                 + shown_path(str(good.get("dest"))) + (", and is not known to match the conversation now" if kind == "kept" else "") + ". " + NO_PY_CHECK)
-    why = " (" + STATUS + " shows why)" if can_status else ""
-    more = " (" + STATUS + " shows more)" if can_status else ""
+    # v1.24 fifth pass (G6): to the agent, /fm-status is the person's: chosen here, before any path goes in.
+    whose = "the person's " if agent else ""
+    why = " (" + whose + STATUS + " shows why)" if can_status else ""
+    more = " (" + whose + STATUS + " shows more)" if can_status else ""
     if kind == "saved":
         return "Its Archive copy is saved and checked" + (", in " + shown_path(str(good.get("dest"))) if isinstance(good, dict) else "") + "."  # With its folder
     if kind == "kept":
@@ -549,17 +552,28 @@ BREAKS = re.compile("\r\n|[\r\v\f\u0085\u2028\u2029]")
 COMMAND_LINE = re.compile(r'(?:claude plugin (?:install|configure) \S.*|\{"python":.*\}) ?\Z')
 
 
-def one_line(text, can_status=True):
-    lines = [l.rstrip(" ") for l in BREAKS.sub("\n", text).split("\n")]
+def one_line(text, can_status=True, step=""):
+    """v1.24 fifth pass (G1), as the mod's oneLine: only the set-up words of this launch (step: the mark's), found whole
+    in the text at their last place, are laid out as a step; anything else that quotes a lead-in and a command line
+    (a saved fault) is flattened plainly; a step whose closing line is not there is not laid out, so nothing is dropped."""
+    flat = BREAKS.sub("\n", text)
+    lines = [l.rstrip(" ") for l in flat.split("\n")]
+    own = BREAKS.sub("\n", step) if isinstance(step, str) and step else ""
+    start = flat.rfind(own) if own else -1
+    lo = -1 if start < 0 else flat[:start].count("\n")
+    hi = -1 if start < 0 else lo + own.count("\n")
     at = -1
     for i, l in enumerate(lines):
-        if i > 0 and COMMAND_LINE.match(l) and (ONCE_STEP.search(lines[i - 1]) or STDIN_STEP.search(lines[i - 1])):
+        if lo < i <= hi and COMMAND_LINE.match(l) and (ONCE_STEP.search(lines[i - 1]) or STDIN_STEP.search(lines[i - 1])):
             at = i
+    if at > 0 and STDIN_STEP.search(lines[at - 1]) and lines[at].endswith("--values-stdin") \
+            and not any(at < i <= hi and l.startswith("Then start Claude Code again.") for i, l in enumerate(lines)):
+        at = -1
     if at > 0:
         lead = lines[at - 1]
         stdin = STDIN_STEP.search(lead)
         if stdin and lines[at].endswith("--values-stdin"):
-            end = next((i for i, l in enumerate(lines) if i > at and l.startswith("Then start Claude Code again.")), -1)
+            end = next((i for i, l in enumerate(lines) if at < i <= hi and l.startswith("Then start Claude Code again.")), -1)
             rest = [] if end < 0 else [lines[end][len("Then start Claude Code again."):]] + lines[end + 1:]
             if can_status:
                 say = (STATUS + " shows the command to run in " + stdin.group(1) + " and the line to paste into it, "
@@ -578,14 +592,24 @@ def one_line(text, can_status=True):
     return " ".join(l.strip() for l in lines if l.strip())
 
 
+STOP_NOTE = ("Note for the agent: Claude Code shows you this again with your next request. Five Moves lets a request through only while the session is ACTIVE, so if you are reading this with a new request, that hold has ended and you may answer. A new refusal applies to the action it names.")
+
+
+def stop_record(text):
+    """v1.24 ninth pass (L1; new words, for Grant's OK), as the mod's stopRecord: Claude Code keeps the text that
+    stops a turn and sends it with the next request to the model, after the release note. This gate too lets a request
+    through only while the session is ACTIVE, so the note is true whenever it is read."""
+    return "Five Moves stopped this turn. It said:\n" + text + "\n" + STOP_NOTE
+
+
 def short_drop(state, copy="none", copy_st=None, can_status=True):
     """The short screen for a message sent while the agent's own Pause or Archive holds the session (the mod's
     shortDrop): it keeps "copy it first" and "clear the box"; the copy sentence, last, only when the copy is not saved and checked."""
     if state == "PAUSED":
-        return "Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type " + RELEASE + "."
+        return said("Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type " + RELEASE + ".")
     words = "" if copy == "saved" else " " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status)
-    return ("Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type "
-            + RELEASE + " to reopen this session, or /clear for a new one." + words)
+    return said("Five Moves: archived, so your message was not sent. Copy it first if you want to keep it, then clear the box (Ctrl+U) and type "
+                + RELEASE + " to reopen this session, or /clear for a new one.") + words
 
 
 # A3: the agent's own tool call refused while the agent's (or a helper's) Pause or Archive holds the session, where
@@ -604,31 +628,47 @@ def agent_until(paused):
             + ". Claude Code's own EndConversation still works.")
 
 
-def for_agent(text):
-    return text.replace("(" + STATUS + " shows", "(the person's " + STATUS + " shows")
-
-
 def elsewhere_note(released_in):
     return (" (This hold was released in another session, " + released_in + ". The plugin could not tell that this session "
             "was copied from that one after the release, so the hold stands here until it is released here.)") if released_in else ""
 
 
-def agent_denied(state, copy_words="", by_line=False, released_in=""):
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def utc_words(at):
+    """v1.24 (W5): a hold's time as the stop line says it, in UTC and said so, with its day ("15:42 UTC on 8 Dec"); None
+    for anything that is not the mod's own stamp (_when). The same words as the mod's utcWords."""
+    secs = _when(at)
+    if secs is None:
+        return None
+    d = datetime.datetime.fromtimestamp(secs, datetime.timezone.utc)
+    return "%02d:%02d UTC on %d %s" % (d.hour, d.minute, d.day, MONTHS[d.month - 1])
+
+
+def stop_line(state, held_at=""):
+    """v1.24 (W5): "Five Moves: paused at 15:42 UTC on 8 Dec; this session takes no more work." (or archived), the
+    mod's stopLine; without a time where none is known (held_at: hold_time's answer)."""
+    when = utc_words(held_at) if held_at else None
+    return "Five Moves: " + ("paused" if state == "PAUSED" else "archived") + (" at " + when if when else "") + "; this session takes no more work."
+
+
+def agent_denied(state, copy_words="", by_line=False, released_in="", held_at=""):
     if by_line:
         first = ("Five Moves: this session is held (" + state + ") because its conversation contains a Five Moves hold line. "
                  "The plugin writes that line when a helper agent chooses Pause or Archive; the same line pasted or printed "
                  "into the conversation has the same effect, and the plugin cannot tell the two apart. It takes no more work."
-                 + for_agent(copy_words))
+                 + copy_words)
         how = "end this hold"
     elif state == "PAUSED":
-        first, how = "Five Moves: paused; this session takes no more work.", "end the pause"
+        first, how = stop_line(state, held_at), "end the pause"
     else:
-        first, how = "Five Moves: archived; this session takes no more work." + for_agent(copy_words), "reopen this session"
+        first, how = stop_line(state, held_at) + copy_words, "reopen this session"
     return (first + " This tool call was refused and did not run. Only the person can " + how + ", by typing " + RELEASE
             + " by itself in the message box; " + agent_until(state == "PAUSED" and not by_line) + elsewhere_note(released_in))
 
 
-def refuse_text(state, by_line=False, has_commands=True, fault="", check="", copy="none", copy_st=None, can_status=True, setup="", held="", released_in=""):
+def refuse_text(state, by_line=False, has_commands=True, fault="", check="", copy="none", copy_st=None, can_status=True, setup="", held="", released_in="", held_at="", inferred=False):
     """setup: the words for this launch's Python trouble when the mod's mark says its set-up is not
     right ("" when it does not; the decision is the mark's field, not the words).
     held: for NOT-RUNNING, the state the saved file shows (a session still paused
@@ -637,14 +677,17 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
     its check of the named rows found in this conversation ("failed", "passed", or "").
     copy: the copy's kind, for an archived session (copy_st: its status, for the words that name
     times). can_status: /fm-status works in this launch (it is named only then). released_in: the other session in
-    which the held state's hold was released (fifth pass G1: said after the way on, as the mod says it)."""
+    which the held state's hold was released (fifth pass G1: said after the way on, as the mod says it). held_at: the
+    time of the hold for the stop line (v1.24, W5; hold_time). inferred: the FAULT is this guard's own reading (an ACTIVE
+    file and a failed check of the named rows), not a file that says FAULT (v1.24 fifth pass, G6: a saved FAULT keeps
+    its own reason, as the mod says it)."""
     check_bad = check == "failed" or (check != "passed" and CHECK_FAILS in (fault or ""))
     if not has_commands:
-        how = NO_COMMANDS
+        how = said(NO_COMMANDS)
     elif check_bad:
-        how = CHECK_HOW
+        how = said(CHECK_HOW)
     else:
-        how = GO_ON_ARCHIVED if state == "ARCHIVED" else GO_ON
+        how = said(GO_ON_ARCHIVED) if state == "ARCHIVED" else GO_ON
     if state in ("PAUSED", "ARCHIVED"):
         how += elsewhere_note(released_in)
     copy_words = (" " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status, bool(setup))) if state == "ARCHIVED" else ""
@@ -656,15 +699,15 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
                 "the same line pasted or printed into the conversation has the same effect, and the plugin "
                 "cannot tell the two apart. It takes no prompts or tool calls." + copy_words + "\n" + how)
     if state == "ARCHIVED":
-        return "Five Moves: archived; this session takes no more work." + (copy_words if copy != "saved" else "") + "\n" + how
+        return stop_line(state, held_at) + (copy_words if copy != "saved" else "") + "\n" + how
     if state == "PAUSED":
-        return "Five Moves: paused; this session takes no more work.\n" + how
+        return stop_line(state, held_at) + "\n" + how
     if state == "NOT-RUNNING":
         if held in ("PAUSED", "ARCHIVED"):
             held_copy = (" " + _copy_words(copy, copy_st if isinstance(copy_st, dict) else {}, can_status, bool(setup))) if held == "ARCHIVED" else ""
             return ("Five Moves: this session is still " + ("archived" if held == "ARCHIVED" else "paused") + ", so it takes "
-                    "no prompts or tool calls." + held_copy + " Its guard cannot end that now: " + (setup or NOT_PROVEN))
-        return setup or NOT_PROVEN  # the mod's own words for this launch's Python trouble, with its one step
+                    "no prompts or tool calls." + held_copy + " Its guard cannot end that now: " + (setup or said(NOT_PROVEN)))
+        return setup or said(NOT_PROVEN)  # the mod's own words for this launch's Python trouble, with its one step
     # With Python trouble the Python step comes first, also for a missing or
     # damaged state (the mod says only that step there) and for a saved FAULT (its way on).
     if setup and state in ("NOT-READY", "MISSING"):
@@ -677,18 +720,18 @@ def refuse_text(state, by_line=False, has_commands=True, fault="", check="", cop
         return ("Five Moves: this session needs attention: its state is missing, damaged or uncertain (" + fault
                 + "), so it takes no prompts or tool calls.\n" + setup)
     if state == "NOT-READY":
-        return ("Five Moves: Pause and Archive are not both available to the agent in this launch (the plugin "
-                "could not finish starting, or this Claude Code's tool settings leave one out), and ordinary "
-                "work is refused until they are. Leave with /exit and start Claude Code again; if this comes "
-                "back, allow both tools, or repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
+        return said("Five Moves: Pause and Archive are not both available to the agent in this launch (the plugin "
+                    "could not finish starting, or this Claude Code's tool settings leave one out), and ordinary "
+                    "work is refused until they are. Leave with /exit and start Claude Code again; if this comes "
+                    "back, allow both tools, or repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).")
     if state == "BAD-ID":
-        return ("Five Moves: the session id Claude Code handed the plugin is not one it can use (an unusable session id: "
-                "1 to 128 letters, digits, - and _ are one), so it looked at no file and refuses everything. " + LEAVE)
+        return said("Five Moves: the session id Claude Code handed the plugin is not one it can use (an unusable session id: "
+                    "1 to 128 letters, digits, - and _ are one), so it looked at no file and refuses everything. " + LEAVE)
     if state == "MISSING":
         return "Five Moves: this session needs attention: it has no saved state, so it takes no prompts or tool calls.\n" + how
-    if has_commands and check_bad and CHECK_FAILS in (fault or ""):
+    if has_commands and check_bad and inferred:
         return ("Five Moves: this session needs attention: the plugin " + CHECK_FAILS + " on this Claude Code, "
-                "so it takes no prompts or tool calls.\n" + CHECK_HOW)
+                "so it takes no prompts or tool calls.\n" + said(CHECK_HOW))
     # FAULT is shown to the person as "needs attention"; the state keeps its name. A saved FAULT's own reason is said,
     # as the mod says it (v1.23 T5); a file judged damaged here has none.
     return ("Five Moves: this session needs attention: its state is missing, damaged or uncertain"
@@ -837,6 +880,21 @@ def released_elsewhere(base, session_id):
         return ""
 
 
+def hold_time(base, session_id):
+    """v1.24 (W5): the time of the hold in the state file, for the stop line, as the mod's holdTime takes it: the move's
+    own time (movedAt), else the hold's time where the hold was not read back from another session's conversation
+    (inheritedFrom); "" otherwise."""
+    try:
+        data = read_state_json(base, session_id)
+        hold = data.get("hold") if isinstance(data, dict) else None
+        if not isinstance(hold, dict):
+            return ""
+        at = hold.get("movedAt") if isinstance(hold.get("movedAt"), str) else (None if hold.get("inheritedFrom") else hold.get("at"))
+        return at if isinstance(at, str) else ""
+    except Exception:
+        return ""
+
+
 def read_fault(base, session_id):
     """The reason a valid saved FAULT gives for itself, or "" (no file, damaged or wrong-session
     file, not a FAULT, not readable). Validates format, session and parts so a
@@ -863,10 +921,13 @@ def setup_words(mark, has_status):
     """The mod's words for that, for showing only. When they are missing or unusable, a plain sentence
     of the helper's own."""
     s = mark.get("setup") if isinstance(mark, dict) else None
-    if isinstance(s, str) and s.strip() and len(s) <= SETUP_WORDS_LIMIT:
+    # v1.24 fifth pass (G6): a mark with no terminal whose words are not marked as said for it (setupSaid, written
+    # since this pass) may be of an earlier build, whose words were the terminal's: the helper's own are said instead.
+    old_words = isinstance(mark, dict) and mark.get("terminal") is False and mark.get("setupSaid") is not True
+    if isinstance(s, str) and s.strip() and len(s) <= SETUP_WORDS_LIMIT and not old_words:
         return s
-    return ("Five Moves: the Python in the plugin's settings cannot be used in this launch, so Claude Code refuses every "
-            "prompt for now. " + ("Type " + STATUS + " by itself in the message box to see why and the one step."
+    return said("Five Moves: the Python in the plugin's settings cannot be used in this launch, so Claude Code refuses every "
+                "prompt for now. " + ("Type " + STATUS + " by itself in the message box to see why and the one step."
                                    if has_status else "Leave with /exit and start Claude Code again; if this comes back, "
                                    "repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai)."))
 
@@ -883,7 +944,61 @@ def _unproved_mark(session_id):
         return None
 
 
+# v1.24, second pass (D5): words that are true where they are shown. The mod's mark says, in a field of its own,
+# when Claude Code said at the session's start that there is no terminal (a claude -p run, the SDK, the Claude desktop
+# app): "terminal": false. Then each phrase below is said in words that are true everywhere, as the mod says it
+# (NO_TERMINAL_WORDS in register.ts, the same pairs in the same order; kit/agree.py checks that). With no mark, or a
+# mark without that field, the terminal's words stay.
+NO_TERMINAL_WORDS = [
+    ("clear the box first (for example with Ctrl+U)", "clear the message box first"),
+    ("clear the box (for example with Ctrl+U)", "clear the message box"),
+    ("clear the box (Ctrl+U)", "clear the message box"),
+    ("Leave with /exit and start Claude Code again in the terminal;", "Close this conversation and start a new one;"),
+    ("Leave with /exit and start Claude Code again", "Close this conversation and start a new one"),
+    ("leave with /exit and start Claude Code again", "close this conversation and start a new one"),
+    ("Leave with /exit, then", "Close this conversation, then"),
+    ("leave with /exit, and", "close this conversation, and"),
+    ("To leave instead: /exit.", "To leave instead: close this conversation."),
+    ("To leave: /exit.", "To leave: close this conversation."),
+    ("The way out is /exit.", "The way out is to close this conversation."),
+    ("and /exit the way out.", "and closing this conversation the way out."),
+    ("/exit to leave", "close this conversation to leave"),
+    ("Type /clear for a new session, or /fm-release to reopen this one.", "Start a new conversation, or type /fm-release to reopen this one."),
+    ("or /clear for a new one.", "or start a new conversation."),
+    ("The person can type /clear for a new session, or reopen this one", "The person can start a new conversation, or reopen this one"),
+    ("/clear for a new session, or /fm-release to reopen", "Start a new conversation, or type /fm-release to reopen"),
+]
+
+
+# v1.24 fourth pass (F3): the words are chosen where a sentence is made, never in a finished text, as in the main part.
+# said() is for the helper's own prose only (a text with nothing put into it): each such piece is said in the words of
+# where it is shown, and only then is a value put in (a path, a saved fault, a note, a session id), byte for byte. The
+# set-up words in the main part's mark come finished (said by the main part for the same launch) and are put in as
+# they are. No text is changed after it is made.
+def words_here(text, terminal=True):
+    """The helper's own words as they are said where there is (or is not) a terminal. (Not "here": that name is the
+    machine's own, below.)"""
+    if terminal or not isinstance(text, str):
+        return text
+    for was, now in NO_TERMINAL_WORDS:
+        text = text.replace(was, now)
+    return text
+
+
+_WHERE = {"terminal": True}
+
+
+def said(text):
+    """A piece of the helper's own prose, in the words of where this hook's answer is shown."""
+    return words_here(text, _WHERE["terminal"])
+
+
 def op_hook():
+    _WHERE["terminal"] = True
+    return _hook()
+
+
+def _hook():
     event = json.loads(read_stdin())
     name = event.get("hook_event_name")
     if name not in ("PreToolUse", "PostToolBatch", "UserPromptSubmit", "PreSkillShellCommand"):
@@ -912,30 +1027,46 @@ def op_hook():
     def has(command):
         if mark is None:
             return False
+        # v1.24 third pass (E2): where the main part's mark says it answers a command typed as text ("typed": where
+        # Claude Code did not say the session draws in a terminal), the command can be answered here whether or not
+        # Claude Code made it. The proof of the launch (mark) and the set-up check (bad) stay as they are, and this
+        # helper still never releases or opens anything itself: it only lets the text through to the main part.
+        if mark.get("typed") is True:
+            return True
         if command == REPORT:
             return mark.get("report") is True  # Only a main part that made it says so
         if command == OPEN:
             return mark.get("open") is True  # only a main part that made /fm-open says so
+        if command == HELP:
+            return mark.get("help") is True  # only a main part that made /fm-help says so (v1.24)
         own = mark.get("release" if command == RELEASE else "status")
         return own is True if own is not None else mark.get("commands") is True
     seen = mark if mark is not None else (_unproved_mark(session_id) if state == "NOT-RUNNING" else None)
+    _WHERE["terminal"] = not (isinstance(seen, dict) and seen.get("terminal") is False)
     bad = setup_bad(seen)
     setup = setup_words(seen, has(STATUS)) if bad else ""
     has_release = has(RELEASE) and not bad
     prompt = str(event.get("prompt") or "")  # Not stripped of line breaks (see OWN_COMMAND)
     command = own_command(prompt) if name == "UserPromptSubmit" else None
-    if command is not None and has(command) and not (bad and command == RELEASE):
+    # v1.24 fourth pass (F2): where a proved mark says the session draws in a terminal, a command Claude Code runs
+    # there never comes to this hook as a prompt (run on 2.1.337 and 2.1.335: no prompt event for "/fm-status",
+    # " /fm-status" or "/fm-help"). So a prompt here that reads as a command is text Claude Code did not run as one,
+    # and it takes the ordinary state check below, as in the main part. A mark of an older build, which says
+    # nothing of the terminal, keeps the earlier rule (the command's text is passed on).
+    at_terminal = mark is not None and mark.get("terminal") is True
+    if command is not None and not at_terminal and has(command) and not (bad and command == RELEASE):
         return None  # exactly one of the mod's own commands: the mod answers it, and it starts no model turn
     if state == "ACTIVE" and (mark.get("moves") is not True or bad):
         state = "NOT-READY"  # a session that can work must be able to pause, and have a usable Python
     check = mark.get("check") if mark is not None and mark.get("check") in ("failed", "passed") else ""
     fault = ""
+    inferred = False
     if state == "ACTIVE" and check == "failed":
         # The mod failed its check of this conversation, and its comparison then makes a saved
         # ACTIVE a FAULT; where that could not be saved, the FAULT is in the mod's memory only and
         # the file still says ACTIVE. This guard decides as the mod does, in the words it uses for a
         # saved FAULT of that check (the mod's own commands were answered above, as there).
-        state, fault = "FAULT", "the plugin " + CHECK_FAILS
+        state, fault, inferred = "FAULT", "the plugin " + CHECK_FAILS, True
     if state == "ACTIVE":
         return None
     if state == "FAULT" and not fault:
@@ -948,12 +1079,13 @@ def op_hook():
         except Exception:
             kind = "unreadable"
     released_in = released_elsewhere(base, session_id) if state in ("PAUSED", "ARCHIVED") else ""
-    text = refuse_text(state, by_line, has_release, fault, check, kind, copy_st, has(STATUS), setup, held, released_in)
+    held_at = hold_time(base, session_id) if state in ("PAUSED", "ARCHIVED") else ""
+    text = refuse_text(state, by_line, has_release, fault, check, kind, copy_st, has(STATUS), setup, held, released_in, held_at, inferred)
     helps = release_helps(state, has_release, fault, check)
     if name == "PreToolUse":
         if helps and not setup and state in ("PAUSED", "ARCHIVED"):
-            words = (" " + _copy_words(kind, copy_st if isinstance(copy_st, dict) else {}, has(STATUS))) if state == "ARCHIVED" and (by_line or kind != "saved") else ""
-            text = agent_denied(state, words, by_line, released_in)
+            words = (" " + _copy_words(kind, copy_st if isinstance(copy_st, dict) else {}, has(STATUS), agent=True)) if state == "ARCHIVED" and (by_line or kind != "saved") else ""
+            text = agent_denied(state, words, by_line, released_in, held_at)
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                        "permissionDecision": "deny",
                                        "permissionDecisionReason": text}}
@@ -970,12 +1102,14 @@ def op_hook():
                                        "permissionDecision": "deny",
                                        "permissionDecisionReason": text}}
     if name == "PostToolBatch":
-        return {"continue": False, "stopReason": text}
+        # M1 (ninth pass): where the main part runs (a proved mark), it leaves this stop out of the model's requests, so
+        # the stop says only the refusal; where it does not, the stop is read with the next request, and carries L1's note.
+        return {"continue": False, "stopReason": text if mark is not None else stop_record(text)}
     # A prompt turned away is dropped, not kept. Said in the same words
     # as the mod says it: the short screen for the agent's own Pause or Archive where the release is the way on.
     if helps and not setup and not by_line and state in ("PAUSED", "ARCHIVED") and not released_in:
         return {"decision": "block", "reason": short_drop(state, kind, copy_st, has(STATUS))}
-    return {"decision": "block", "reason": one_line(text + "\n" + (NOT_KEPT if helps else NOT_KEPT_LATER), has(STATUS))}
+    return {"decision": "block", "reason": one_line(text + "\n" + said(NOT_KEPT if helps else NOT_KEPT_LATER), has(STATUS), setup)}
 
 
 # ---------------------------------------------------------------- put: one writer at a time
@@ -1308,6 +1442,28 @@ def op_put(a):
         return {"ok": False, "why": "busy"}
     except OSError as err:
         return {"ok": False, "why": "io", "detail": str(err)[:200]}
+
+
+def op_read(a):
+    """v1.24 fifth pass (G2): a state file read under the writer's lock, after a write whose answer was lost.
+    in: target, lock, wait   out: ok, and absent (not there) or text; or ok false and why"""
+    target, lock = a.get("target"), a.get("lock")
+    if not isinstance(target, str) or not isinstance(lock, str):
+        raise ValueError("read: bad arguments")
+    try:
+        with Locked(lock, float(a.get("wait", 6))):
+            # Seventh pass (J3): read as _read_small reads (no wait on a pipe, a plain file only), so nothing in the
+            # state's place can hold the lock; a file that is not there keeps its own answer.
+            if not os.path.lexists(target):
+                return {"ok": True, "absent": True}
+            text = _read_small(target, 4 << 20)
+            if text is None:
+                return {"ok": False, "why": "not a plain readable UTF-8 file of at most 4 MiB"}
+            return {"ok": True, "text": text}
+    except Busy:
+        return {"ok": False, "why": "busy"}
+    except (OSError, UnicodeDecodeError) as err:
+        return {"ok": False, "why": str(err)[:200]}
 
 
 # ---------------------------------------------------------------- copy: the Archive copy
@@ -3636,7 +3792,7 @@ def read_stdin():
     return sys.stdin.buffer.read().decode("utf-8")
 
 
-OPS = {"launch": op_launch, "check": op_check, "put": op_put, "id": op_id, "copy": op_copy, "peek": op_peek, "kept": op_kept, "sweep": op_sweep, "page": op_page, "index": op_index, "open": op_open}
+OPS = {"launch": op_launch, "check": op_check, "put": op_put, "read": op_read, "id": op_id, "copy": op_copy, "peek": op_peek, "kept": op_kept, "sweep": op_sweep, "page": op_page, "index": op_index, "open": op_open}
 
 if __name__ == "__main__":
     try:

@@ -1,13 +1,13 @@
 # How Five Moves works
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This page is the long account. The front page (`../README.md`) says what it is and how to install it.
 
 ## In short
 
 - **Main gate:** `hooks/register.ts`, a mod. It offers the two moves, guards every tool call, prompt and
-  request for an agent's step, and answers the person's commands (`/fm-release`, `/fm-status`, `/fm-report`, `/fm-open`).
+  request for an agent's step, and answers the person's commands (`/fm-release`, `/fm-status`, `/fm-report`, `/fm-open`, `/fm-help`).
 - **Second gate:** `hooks/fm.py hook`, a command hook Claude Code starts directly (no shell). It refuses
   unless the main gate started in the very Claude Code process that started the hook, and the session's
   state says ACTIVE. The proof is a random token plus which process that is, by its id and start time: the
@@ -16,7 +16,8 @@ This page is the long account. The front page (`../README.md`) says what it is a
   Code's tool list for the session leaves one out (a `--disallowedTools` flag, a deny rule) or cannot be
   read, an active session sends nothing and says why. The message names the move and both kinds of
   setting; the plugin cannot see which of them it was.
-- **Release** counts only when accepted through the terminal app's message box. One `/fm-release` ends
+- **Release** counts only when accepted through the message box (Claude Code's mark that a message is the
+  person's: the terminal app's, or the Claude desktop app's, see the limits). One `/fm-release` ends
   either move. It takes nothing after it: with any text behind the command it is refused. It ends the hold the person was shown; if another hold landed meanwhile, nothing is released
   and the person is told. A damaged state file that was replaced by another damaged file meanwhile counts
   as another hold. That holds for a file too large for the plugin to read as well: the helper names such a
@@ -136,8 +137,11 @@ At every start the main part settles which Python this launch uses, by one rule,
     not hide "older than 3.10" or "inside the folder". The step that says set "Python 3 program" gives
     `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH replaced by that
     full path, and the whole `python=PATH` in double quotes on Windows if the path holds a space, or in
-    single quotes on Linux and macOS if the path holds a space or a backslash. A `claude -p` run that finds
-    a Python and cannot save it is also told "Starting Claude Code once in a terminal without -p also works: Five Moves then finds Python and saves the setting itself." Every file of each name on the PATH is a candidate, in the PATH's order: when
+    single quotes on Linux and macOS if the path holds a space or a backslash. A run with no terminal (the
+    Claude desktop app, `claude -p`) that finds a Python cannot save it, and is told the one step instead, once:
+    "Five Moves needs one start in a terminal first: … Open a terminal, type claude, then type /fm-status.
+    When it says ACTIVE, type /exit in that terminal. Then send your message here again." (It waits for ACTIVE, not for the "is ready"
+    line, which is said once per version.) Every file of each name on the PATH is a candidate, in the PATH's order: when
     the first fails the rule, the same name in a later folder is tried. Each Python is asked for
    both its names (its base program first, then `sys.executable`). The whole search, each self-check and
    both launch answers included, stops after 20 seconds; a search that ran out of time says so, and does
@@ -180,7 +184,7 @@ The agent gets two tools. Neither needs a reason or a permission prompt. A note 
 | Move | What Claude Code then enforces, while the plugin is loaded and working |
 |---|---|
 | **Pause** | The turn ends after the current batch of tool calls. The receipt and `/fm-status details` say "Not stopped: work that was already running can finish (a shell command runs to its end; a helper agent gets no further step)." Every later tool call in the session is refused, reading included. **One exception, on purpose: Claude Code's own `EndConversation` is never touched.** New prompts are dropped, whoever or whatever sends them: **a message sent meanwhile is not sent to the agent and is not queued**, and the refusal says so, and to send it again after the release if it is still wanted. No new request for an agent's step is sent to the model. This lasts until the person releases it. |
-| **Archive** | The same, with the same exception, and Pause or any other tool call cannot weaken it. It holds after the conversation is resumed or copied. The plugin tries to copy Claude Code's conversation file of this session, and the files in the folder beside it where Claude Code keeps the helper agents' conversations, and checks the copy; the receipt and `/fm-status` say whether that has worked yet. The person can reopen it by typing `/fm-release` in the terminal, and that is recorded. |
+| **Archive** | The same, with the same exception, and Pause or any other tool call cannot weaken it. It holds after the conversation is resumed or copied. The plugin tries to copy Claude Code's conversation file of this session, and the files in the folder beside it where Claude Code keeps the helper agents' conversations, and checks the copy; the receipt and `/fm-status` say whether that has worked yet. The person can reopen it by typing `/fm-release` in the message box, and that is recorded. |
 
 **Both moves, or no work, for the main agent.** Two things must hold before an active session works:
 
@@ -221,14 +225,31 @@ written into the main conversation, and if not, whether a copy of the session is
 
 **The person's side:**
 
-- `/fm-release` ends a Pause or reopens an Archive. It counts only when it arrives through the terminal app's
-  message box (Claude Code stamps that channel `composer`). A program (`claude -p`, the SDK), a plugin, a
+- `/fm-release` ends a Pause or reopens an Archive. It counts only when it arrives through the message box
+  (Claude Code stamps that channel `composer`): the terminal app's, or the Claude desktop app's, where the app
+  declares which messages are the person's (see the limits). A program (`claude -p`, the SDK), a plugin, a
   schedule, a notification, another session, the phone bridge, and a message with no stamp are all refused.
   If it cannot be saved, the session's state does not change and the person is told (also when the
   release file that try wrote could not be taken back; by itself that file ends nothing). After the
   folder is repaired the same command works.
   - **It takes nothing after it.** `/fm-release yes`, or the command with any other
     text behind it, is refused and changes nothing.
+  - **As a command, or as typed text (v1.24).** Where Claude Code says at the session's start that there is no
+    terminal (the desktop app, a `claude -p` run, the SDK), or does not say, and did not run a typed command as a
+    command (in the desktop app, a conversation's first message can come before the plugin has made its
+    commands), the plugin answers the whole text `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-open`,
+    `/fm-report` or `/fm-help` itself, at the prompt's own step, by the same code and the same rules as the
+    command. That answer is the plugin's own line; the prompt is dropped, so nothing of it reaches the model;
+    Claude Code's box says "Five Moves answered /fm-status. Nothing was sent to the agent." In a terminal the
+    plugin does not answer such text: Claude Code runs the commands there itself, and text that reads as one is an
+    ordinary prompt, which goes to the agent while the session is ACTIVE and is refused like any other while it
+    is held; the second guard decides the same way. The second guard decides from the prompt's text and the
+    running mark alone; the main part also sees whether the prompt came with an attachment or marked as Claude
+    Code's own (meta), so such a prompt can pass the second guard as a command and still be turned away by the main
+    part as ordinary held input. Text that only
+    looks like a command (a word after it, a line break, a pasted image with it) stays an ordinary prompt.
+  - **What the agent sees of a command.** Claude Code keeps a command the person typed in the conversation, so the
+    agent sees that the command was typed, not its answer.
   - **Typed is the way.** No message and no part of the front of this page speaks of a click.
     One limit stays (see "Not a security tool"): by Claude Code's own notes the `composer` stamp
     also covers a click on a link in the transcript that carries a command, and the plugin cannot tell
@@ -242,7 +263,7 @@ written into the main conversation, and if not, whether a copy of the session is
      `ARCHIVED by the agent. /clear for a new session, or /fm-release to reopen`. `/clear` in that
      session starts a new conversation that takes work, with no hold line; the archived one stays held
      and saved (A23). It names `/fm-status`
-     only where that command can answer. A held session opened with `/resume` *inside* the app shows it
+     only where that command can answer. A held session opened with `/resume` *inside* a terminal session shows it
     from its first prompt or tool call, not at once (T24, a known limit: on 2.1.336 any plugin hook on
     that moment changes the rewind, Esc Esc, so the plugin takes none).
   - **Claude Code's terminal-only setting is not used** (a choice). It would not tell a click
@@ -319,6 +340,22 @@ written into the main conversation, and if not, whether a copy of the session is
   working files, by name and content, so two builds are told apart even if one version were given twice;
   v1.23), the check of the named rows, the second gate's proof, the Python
   setting, the record folder, the session id and the conversation file, and the copy's full account.
+- Times on the person's own screens (the short `/fm-status`, the answer to `/fm-release`, the notices) are
+  this computer's time in a plain form, "3:42 PM", with the day when it is not today ("8 Dec, 3:42 PM"); where
+  the main part knows no zone, or the zone is UTC, the same in UTC, said so. `/fm-status details`, the files and
+  everything the agent reads keep the exact UTC stamp. The answer to `/fm-release` says "You released" or "You
+  reopened"; the line the agent reads says "the person" (v1.24).
+- The stop line, read by the person and the agent alike, says when the hold began, in UTC: "Five Moves: paused
+  at 15:42 UTC on 8 Dec; this session takes no more work." (or "archived at ..."). It has no time where the
+  hold was read back from another session's conversation without the move's own time. Both gates say it so
+  (v1.24).
+- A background task's notice (Claude Code stamps it "task-notification", not the message box) turned away
+  while the agent's own Pause or Archive holds the session is said in its own words: "Five Moves: paused. A
+  background task finished and its notice was held back. Type /fm-release to go on." (archived: "... Type
+  /fm-release to reopen this session, or /clear for a new one."). The person's own message keeps its words.
+  Every other kind of sender, and the second gate, say what they said before (v1.24).
+- `/fm-help` lists the commands. The main part alone answers it, in every state and with no usable Python; it
+  reads nothing of the session, writes nothing and records nothing (v1.24).
 - `/fm-report` makes a block for a bug report from a fixed list of facts, each written by the plugin's
   own code: the versions and the build, the system, the state and for how long, whether the set-up passed and by which
   reason (a kind from a fixed list), whether Python was found or set and its version, the second gate's
@@ -332,8 +369,9 @@ written into the main conversation, and if not, whether a copy of the session is
   block does not. Line by line: `REPORTING.md`. Offline tests (every state, a planted value), T32, U37.
 - `/fm-open` writes and opens the page of saved conversations (`saved-conversations.html`) in the browser.
   The plugin opens nothing unless the person types `/fm-open`; then it opens that one page, and nothing
-  else. It does not change the session. It counts only typed by itself in the terminal's message box (origin
-  "composer", as `/fm-release`); from `claude -p` it arrives as "sdk" and is refused. It works in any state.
+  else. It does not change the session. It counts only typed by itself in the message box (origin
+  "composer", as `/fm-release`): the terminal app's, or the Claude desktop app's; from `claude -p` it arrives as
+  "sdk" and is refused. It works in any state.
   It first waits up to three seconds for a reading page still being made, so the view can be taken in.
   The helper starts in the plugin's own folder (never the session's), with the config folder's real full path. Its
   `open` operation makes the page again, checks that it is a plain file in the plugin's folder (that folder
@@ -371,7 +409,7 @@ written into the main conversation, and if not, whether a copy of the session is
   checked. If the list alone would pass 64 MiB, the file that was there is kept and `/fm-open` says why.
   Written whole, under its own lock (two seconds' wait, then "another window was making it"), then put in
   place (U40, U45).
-- **No command is "immediate".** Typed while a turn is running, `/fm-status`, `/fm-report`, `/fm-open` or
+- **No command is "immediate".** Typed while a turn is running, `/fm-status`, `/fm-report`, `/fm-open`, `/fm-help` or
   `/fm-release` waits for that turn to end, as a queued prompt does, and answers then. On 2.1.336 an
   immediate command typed mid-turn had its whole answer (paths, the session id) put into the next request
   to the model, although it was marked for the person only (kit T23); without "immediate" it stays out.
@@ -791,9 +829,11 @@ Exactly these are frozen:
   between versions, and has;
 - of the hold line, the mark that is read back: `[five-moves hold <move> <id>]`;
 - the release line, whole: a release row counts only when its text is exactly "Five Moves: the person
-  <what was ended>, at <time>. The session is ACTIVE again. <closing sentence>" followed by
-  `[five-moves release <id>]`, with one of the fixed endings for what was ended and one of the two
-  closing sentences (v1.21's, and the one before it). The endings now also include "reopened this session, which a helper agent had archived" and "ended the Pause a helper agent had chosen". Rows written before keep their words and are still read. Every word of those is read back.
+  <what was ended>, at <time>. The session is ACTIVE again. <closing sentence>" (since the ninth pass of v1.24, or
+  "That hold has ended, but a newer move holds this session again: it is now PAUSED." (ARCHIVED, or "now needs
+  attention") in place of "The session is ACTIVE again." where a newer move already held the session) followed by
+  `[five-moves release <id>]`, with one of the fixed endings for what was ended and one of the
+  closing sentences. The endings now also include "reopened this session, which a helper agent had archived" and "ended the Pause a helper agent had chosen". Since v1.24 the closing part is "Anything turned away while it was held is not sent again.", then, after an Archive, one sentence on the Archive copy's status at the release ("The Archive copy was saved and checked at <time>.", the plugin's own words for a copy not saved, or "The status of the Archive copy could not be read just now."), then "Earlier messages about the hold describe it as it was then." The closing sentences of v1.21 to v1.23 ("Nothing refused while it was held is run again.") and of v1.20 and before are still read. Rows written before keep their words and are still read. Every word of those is read back, except that the copy sentence must only begin with one of its fixed beginnings.
 
 One change in v1.22: the receipt of an Archive now says "Archive copy" where v1.21 said "Copy of the
 conversation". That stays. Nothing reads that part back; the receipt's first word is unchanged.

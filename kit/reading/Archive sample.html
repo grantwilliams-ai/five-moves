@@ -10,114 +10,184 @@
 <style>
 :root {
   color-scheme: light dark;
-  --page: #f4f5f2;
+  --brand: #24525a;
+  --brand-ink: #f4ede0;
+  --dot: #e7ba6c;
+  --page: #f8f6f1;
   --surface: #fff;
-  --ink: #182825;
-  --muted: #505f5b;
-  --line: #cbd3cd;
-  --accent: #166353;
-  --tint: #e7f2ea;
-  --cut: #70461d;
-  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  font-family: system-ui, sans-serif;
+  --person: #f3ecdf;
+  --tech: #f0eee8;
+  --ink: #172528;
+  --muted: #536569;
+  --line: #ddd9ce;
+  --accent: #1e5b65;
+  --tint: #e8f1f2;
+  --gold: #c08a35;
+  --gold-ink: #7d5512;
+  --cut: #8c4e1a;
+  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   font-size: 100%;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #151d1b;
-    --surface: #1e2926;
-    --ink: #e8eee9;
-    --muted: #b9c8bf;
-    --line: #45584e;
-    --accent: #9adcc7;
-    --tint: #253b33;
-    --cut: #f2ca9b;
+    --page: #12191b;
+    --surface: #1a2427;
+    --person: #29271f;
+    --tech: #161f22;
+    --ink: #ecf0ee;
+    --muted: #a5b6b9;
+    --line: #2f4045;
+    --accent: #8fcfd8;
+    --tint: #1c3338;
+    --gold: #c9a05a;
+    --gold-ink: #e7ba6c;
+    --cut: #f0be82;
   }
 }
 * { box-sizing: border-box; }
-html { scroll-padding-block: 1.5rem; }
+html { scroll-padding-block: 1.5rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--page); color: var(--ink); line-height: 1.6; }
-main { max-inline-size: 57rem; margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
-h1, h2, h3, h4, p, blockquote { margin: 0; }
-h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; }
-h1 { font-size: clamp(1.85rem, 4.5vw, 2.8rem); letter-spacing: -.045em; }
-h2 { font-size: clamp(1.45rem, 4vw, 2rem); letter-spacing: -.035em; }
+main { max-inline-size: 46rem; margin-inline: auto; padding: clamp(1rem, 4vw, 2.5rem) clamp(1rem, 4vw, 2rem) 3rem; }
+h1, h2, h3, h4, h5, p, blockquote { margin: 0; }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.65rem, 4.2vw, 2.15rem); letter-spacing: -.02em; }
+h2 { font-size: clamp(1.25rem, 3vw, 1.5rem); letter-spacing: -.01em; }
 h3 { font-size: 1rem; }
 a { color: var(--accent); text-underline-offset: .18em; }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: .2rem; }
 :target { outline: 2px solid var(--accent); outline-offset: 4px; }
-.masthead { padding-block: .15rem .9rem; }
-.subhead { color: var(--muted); margin-block-start: .25rem; font-size: .9rem; }
+.muted { color: var(--muted); }
+.masthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; }
+.masthead > h1, .masthead > h2, .masthead > .summary { flex-basis: 100%; }
+.masthead > h1, .masthead > h2 { margin-block-start: 1.1rem; }
+.subhead { color: var(--muted); font-size: .9rem; }
+.brand { display: flex; align-items: center; gap: .55rem; font-weight: 650; color: var(--accent); }
+.fm-mark {
+  position: relative; display: inline-block; flex: none; inline-size: 1.75rem; block-size: 1.75rem;
+  border-radius: 22%; background: var(--brand); print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+.fm-mark i { position: absolute; display: block; }
+.fm-mark i:nth-child(-n+5) { inline-size: 8.4%; block-size: 8.4%; border-radius: 50%; background: var(--dot); }
+.fm-mark i:nth-child(1) { left: 23.4%; top: 30.3%; }
+.fm-mark i:nth-child(2) { left: 34.6%; top: 26.9%; }
+.fm-mark i:nth-child(3) { left: 45.8%; top: 25.8%; }
+.fm-mark i:nth-child(4) { left: 57%; top: 26.9%; }
+.fm-mark i:nth-child(5) { left: 68.2%; top: 30.3%; }
+.fm-mark i:nth-child(n+6) { top: 45.5%; inline-size: 12%; block-size: 32%; border-radius: 12%; background: var(--brand-ink); }
+.fm-mark i:nth-child(6) { left: 34.5%; }
+.fm-mark i:nth-child(7) { left: 53.5%; }
+.summary { font-variant-numeric: tabular-nums; margin-block-start: .3rem; }
 .move {
-  padding: .7rem 1rem;
-  border: 1px solid var(--line); border-inline-start: .32rem solid var(--accent);
-  border-radius: .65rem; background: var(--tint); overflow-wrap: anywhere;
+  margin-block-start: 1.4rem; padding: 1.1rem 1.25rem 1rem;
+  border: 1px solid var(--line); border-inline-start: .3rem solid var(--brand);
+  border-radius: .75rem; background: var(--surface); overflow-wrap: anywhere;
 }
-.move h2 { font-size: 1.35rem; margin-block-end: .25rem; }
+.move h2 {
+  display: inline-block; margin-block-end: .55rem; padding: .1rem .7rem; border-radius: 99rem;
+  background: var(--brand); color: var(--brand-ink); font-size: .9rem; font-weight: 650; letter-spacing: .01em;
+}
+.move p + p { margin-block-start: .4rem; }
 blockquote { white-space: pre-wrap; }
-.move blockquote { margin-block-start: .3rem; }
-.move blockquote strong { color: var(--accent); margin-inline-end: .35rem; }
+.move blockquote:has(.note) { white-space: normal; }
+.move .note { white-space: pre-wrap; }
+.move blockquote {
+  margin-block-start: .7rem; padding: .65rem .9rem; border-inline-start: .2rem solid var(--gold);
+  border-radius: .35rem; background: var(--person); font-size: 1.05rem; line-height: 1.55;
+}
+.move blockquote strong {
+  display: block; margin-block-end: .15rem; color: var(--gold-ink);
+  font-size: .78rem; letter-spacing: .05em; text-transform: uppercase;
+}
 .move-refs, nav, .section-meta, .related { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
-.move-refs, .section-meta, .related { color: var(--muted); font-size: .875rem; }
-.move-refs { margin-block-start: .25rem; }
-.guidance { margin-block: .75rem; color: var(--muted); overflow-wrap: anywhere; }
-.guidance p + p { margin-block-start: .35rem; }
-.checks { margin: .35rem 0; font-size: .9rem; }
+.move-refs, .section-meta, .related { color: var(--muted); font-size: .85rem; }
+.move-refs { margin-block-start: .6rem; font-variant-numeric: tabular-nums; }
+.guidance { margin-block: 1rem 0; color: var(--muted); font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
+.guidance p + p { margin-block-start: .3rem; }
+.guidance .checked { color: var(--ink); }
+.checks { margin: .5rem 0; font-size: .85rem; }
 .checks div { display: flex; flex-wrap: wrap; column-gap: .6rem; }
-.checks dd { margin: 0; font-family: var(--mono); min-inline-size: 0; }
-nav { border-block: 1px solid var(--line); padding-block: .5rem; font-weight: 650; font-size: .925rem; }
-.thread, .notes, .helper-index { margin-block-start: 1.35rem; }
-.thread h2 { margin-block-end: .55rem; }
-.section-meta { margin-block-end: .75rem; overflow-wrap: anywhere; }
-.entries { display: grid; gap: .65rem; }
-.entry {
-  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
-  padding: .68rem 1rem .8rem; min-inline-size: 0; overflow-wrap: anywhere;
+.checks dt { font-weight: 600; }
+.checks dd { margin: 0; font-family: var(--mono); min-inline-size: 0; overflow-wrap: anywhere; }
+nav {
+  margin-block-start: 1.25rem; border-block: 1px solid var(--line); padding-block: .55rem;
+  font-weight: 600; font-size: .9rem;
 }
-.dialogue { padding: .9rem 1rem 1rem; }
-.move-entry { border-inline-start: .22rem solid var(--accent); }
+.outline { margin-block-start: .6rem; font-size: .9rem; }
+.outline summary { color: var(--accent); font-weight: 600; }
+.outline ol { margin: .5rem 0 0; padding: 0; list-style: none; display: grid; gap: .15rem; }
+.outline a { display: block; padding: .2rem .5rem; border-radius: .35rem; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.outline a:hover { background: var(--tech); }
+.outline time { color: var(--muted); font-variant-numeric: tabular-nums; margin-inline-end: .4rem; }
+.outline .mark a { color: var(--accent); }
+.thread, .notes, .helper-index { margin-block-start: 2.25rem; }
+.thread > h2 { margin-block-end: .8rem; }
+.section-meta { margin-block-end: .8rem; overflow-wrap: anywhere; }
+.entries { display: grid; gap: .7rem; }
+.entry { min-inline-size: 0; overflow-wrap: anywhere; border-radius: .75rem; }
+.dialogue { padding: .8rem 1.1rem .95rem; background: var(--surface); border: 1px solid var(--line); }
+.dialogue.person { background: var(--person); border-color: transparent; border-inline-start: .22rem solid var(--gold); }
+.entry-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem 1rem; margin-block-end: .25rem; }
+.speaker { font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.person .speaker { color: var(--gold-ink); }
+.agent .speaker { color: var(--accent); }
 .entry-meta {
-  display: flex; flex-wrap: wrap; gap: .1rem .65rem; color: var(--muted);
-  font-size: .8rem; font-variant-numeric: tabular-nums; margin-block-end: .2rem;
+  display: inline-flex; flex-wrap: wrap; gap: .1rem .6rem; color: var(--muted);
+  font-size: .78rem; font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums;
 }
-.speaker { font-weight: 710; margin-block-end: .3rem; }
+div.entry-meta { display: flex; margin-block-end: .2rem; }
 .words, .payload { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
-.words { font-size: 1.025rem; }
-.payload { font: .9rem/1.6 var(--mono); }
-summary { cursor: pointer; font-weight: 680; }
-.status { color: var(--muted); font-size: .8rem; font-weight: 550; margin-inline-start: .7rem; }
-.detail-body { padding: .6rem 0 .2rem .7rem; border-inline-start: 1px solid var(--line); }
+.words { font-size: 1rem; line-height: 1.65; }
+.payload { font: .85rem/1.55 var(--mono); }
+.technical { padding: .15rem 0 .15rem .9rem; border-inline-start: .15rem solid var(--line); border-radius: 0; }
+summary { cursor: pointer; font-weight: 600; }
+.technical summary { color: var(--muted); font-size: .9rem; }
+.technical summary bdi { color: var(--ink); font-weight: 550; }
+.technical summary .entry-meta { margin-inline-start: .7rem; }
+.status { color: var(--cut); font-size: .8rem; font-weight: 550; margin-inline-start: .7rem; }
+.detail-body { margin-block-start: .4rem; padding: .7rem .9rem; border-radius: .5rem; background: var(--tech); }
 .detail-body blockquote { margin-block-end: .75rem; }
-.detail-body h4 { margin-block-end: .25rem; }
+.detail-body h4, .part-label { margin-block-end: .25rem; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.part-label .entry-meta { margin-inline-start: .5rem; }
 .tool-result { border-block-start: 1px solid var(--line); margin-block-start: .7rem; padding-block-start: .65rem; }
+.move-entry {
+  padding: .75rem 1.1rem .85rem; background: var(--tint);
+  border: 1px solid var(--line); border-inline-start: .3rem solid var(--brand);
+}
+.move-entry .speaker { color: var(--accent); font-size: .85rem; }
+.move-entry blockquote { margin-block: .3rem .2rem; font-size: 1rem; }
+.move-entry details { margin-block-start: .4rem; font-size: .9rem; }
 .cut { color: var(--cut); margin-block: .55rem; font-weight: 650; }
 .related { margin-block-start: .4rem; }
+.technical .related { margin-block-start: .1rem; padding-inline-start: 1.1rem; font-size: .8rem; }
 .helper-index ul, .file-list { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
-.notes { border-block-start: 1px solid var(--line); padding-block-start: 1.25rem; }
-.notes p { margin-block-start: .45rem; }
-.muted { color: var(--muted); }
+.notes { border-block-start: 1px solid var(--line); padding-block-start: 1.5rem; font-size: .9rem; color: var(--muted); }
+.notes h2, .notes h3, .notes dt { color: var(--ink); }
+.notes h2 { font-size: 1.15rem; }
+.notes h3 { margin-block-start: .9rem; font-size: .95rem; }
+.notes p { margin-block-start: .45rem; overflow-wrap: anywhere; }
 .notes > details, .original-file { padding-block: .6rem; border-block-end: 1px solid var(--line); }
 .original-file { overflow-wrap: anywhere; }
-.original-file > h3 { font: 650 .9rem/1.5 var(--mono); }
+.original-file > h3 { font: 600 .85rem/1.5 var(--mono); }
 .original-file > p { font-size: .85rem; }
 .original-file > details { margin-block-start: .35rem; }
-.print-tip { color: var(--muted); margin-block-end: .65rem; }
-.back { margin-block-start: .65rem; font-size: .875rem; }
-table { border-collapse: collapse; inline-size: 100%; font-size: .855rem; }
+.print-tip { color: var(--muted); }
+.back { margin-block-start: .8rem; font-size: .85rem; }
+table { border-collapse: collapse; inline-size: 100%; font-size: .85rem; }
 th, td { text-align: start; vertical-align: top; border-block-end: 1px solid var(--line); padding: .2rem .4rem; }
-dt { font-weight: 650; }
+dt { font-weight: 600; }
 dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
 @media print {
   :root {
     color-scheme: light;
-    --page: #fff; --surface: #fff; --ink: #000; --muted: #333;
-    --line: #aaa; --accent: #263a33; --tint: #fff; --cut: #333;
+    --page: #fff; --surface: #fff; --person: #f6f1e8; --tech: #fff; --ink: #000; --muted: #333;
+    --line: #aaa; --accent: #1e3c42; --tint: #fff; --cut: #333; --gold-ink: #333;
   }
   main { max-inline-size: none; padding: 0; }
-  nav, .back, .print-tip { display: none; }
-  h1 { font-size: 32pt; }
-  h2, h3, h4, summary, .entry-meta { break-after: avoid; }
-  .move { break-inside: avoid-page; }
+  nav, .back, .print-tip, .outline, .masthead > .subhead:not(.summary):not(.what) { display: none; }
+  h1 { font-size: 24pt; }
+  h2, h3, h4, summary, .entry-head { break-after: avoid; }
+  .move, .dialogue, .move-entry { break-inside: avoid-page; }
   a { color: inherit; }
 }
 </style>
@@ -125,15 +195,16 @@ dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
 <body>
 <main id="top">
 <header class="masthead">
+<p class="brand"><span class="fm-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Five Moves</p>
 <h1>Read the conversation</h1>
-<p class="subhead">Started 2026-12-03. Times use UTC.</p>
+<p class="subhead what">A Claude Code conversation saved by Five Moves.</p>
+<p class="subhead summary"><span class="span">3 Dec 2026, 10:15</span> · <span class="length">1 message · 2 tool steps</span> · Times use UTC.</p>
 </header>
 <section class="move" aria-labelledby="move-heading">
 <h2 id="move-heading">Archive</h2>
-<p>The agent chose Archive to end this session and keep its record.</p><blockquote dir="auto"><strong>Agent’s note</strong> Archived at user&#x27;s request after writing last-note.txt.</blockquote><div class="move-refs"><time datetime="2026-12-03T10:15:06Z">2026-12-03 · 10:15:06 UTC</time><a href="#entry-1-37-1-0">See the request</a></div>
+<p>The agent chose Archive to end this session and keep its record.</p><blockquote dir="auto"><strong>Agent’s note</strong> <span class="note">Archived at user&#x27;s request after writing last-note.txt.</span></blockquote><div class="move-refs"><time datetime="2026-12-03T10:15:06Z" title="2026-12-03 · 10:15:06 UTC">3 Dec 2026, 10:15</time><a href="#entry-1-37-1-0">See the request</a></div>
 </section>
 <div class="guidance">
-<p>This sample shows a saved copy. The main original file is <a href="./sample/an_archive_copy_folder/8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl"><bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></a>, in the sample folder.</p>
 
 <p>This page is for reading and contains private conversation. The original files are the record. Any private notes the agent recorded stay in those files.</p>
 <p>The notices below quote what Claude Code said during the session. They may describe earlier copies.</p>
@@ -145,13 +216,13 @@ dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
 <a href="#rendering-notes">About this copy</a>
 </nav>
 
-<section class="thread" id="conversation-1"><h2><bdi>Main conversation</bdi></h2><div class="entries"><article id="entry-1-5-0-0" class="entry dialogue"><div class="entry-meta"><time datetime="2026-12-03T10:15:02.800000Z">2026-12-03 · 10:15:02.8 UTC</time><span class="source-ref">Line 5 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><h3 class="speaker"><bdi>Person</bdi></h3><div class="words" dir="auto">Sample request: please write a short file named last-note.txt with one line in it, then use the Archive tool once.</div></article><article id="entry-1-26-1-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:15:04.100000Z">2026-12-03 · 10:15:04.1 UTC</time><span class="source-ref">Line 26 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><details><summary><bdi>Wrote last-note.txt (Write)</bdi></summary><div class="detail-body"><h4>Request</h4><div class="payload" dir="auto">{
+
+<section class="thread" id="conversation-1"><h2><bdi>Main conversation</bdi></h2><div class="entries"><article id="entry-1-5-0-0" class="entry dialogue person"><div class="entry-head"><p class="speaker"><bdi>Person</bdi></p><span class="entry-meta"><time datetime="2026-12-03T10:15:02.800000Z" title="2026-12-03 · 10:15:02.8 UTC">3 Dec 2026, 10:15</time><span class="source-ref" title="Line 5 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 5</span></span></div><div class="words" dir="auto">Sample request: please write a short file named last-note.txt with one line in it, then use the Archive tool once.</div></article><article id="entry-1-26-1-0" class="entry technical"><details><summary><bdi>Wrote last-note.txt (Write)</bdi><span class="entry-meta"><time datetime="2026-12-03T10:15:04.100000Z" title="2026-12-03 · 10:15:04.1 UTC">10:15</time><span class="source-ref" title="Line 26 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 26</span></span></summary><div class="detail-body"><p class="part-label">Request</p><div class="payload" dir="auto">{
   &quot;content&quot;: &quot;A made-up last line for the sample.\n&quot;,
   &quot;file_path&quot;: &quot;/home/sample/project/last-note.txt&quot;
-}</div><div class="tool-result" id="entry-1-28-1-0"><h4>Result</h4><div class="entry-meta"><time datetime="2026-12-03T10:15:04.200000Z">2026-12-03 · 10:15:04.2 UTC</time><span class="source-ref">Line 28 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><div class="payload" dir="auto">Sample result: the file /home/sample/project/last-note.txt was written.</div></div></div></details></article><article id="entry-1-37-1-0" class="entry technical move-entry"><div class="entry-meta"><time datetime="2026-12-03T10:15:06Z">2026-12-03 · 10:15:06 UTC</time><span class="source-ref">Line 37 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><details><summary><bdi>Archive</bdi></summary><div class="detail-body"><blockquote dir="auto">Archived at user&#x27;s request after writing last-note.txt.</blockquote><div class="payload" dir="auto">{
-  &quot;note&quot;: &quot;Archived at user&#x27;s request after writing last-note.txt.&quot;
-}</div></div></details><div class="related"><span>Confirmation · <span class="source-ref">Line 40 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></span></div></article><article id="entry-1-39-0-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:15:06.200000Z">2026-12-03 · 10:15:06.2 UTC</time><span class="source-ref">Line 39 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><details><summary><bdi>Notice from the session</bdi></summary><div class="detail-body"><div class="payload" dir="auto">five-moves: Sample notice. The agent chose Archive and left a note. Copy of the conversation: NOT saved yet for this Archive. It is tried again when this turn ends.</div></div></details></article><article id="entry-1-40-1-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:15:06.250000Z">2026-12-03 · 10:15:06.25 UTC</time><span class="source-ref">Line 40 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><details><summary><bdi>Archive result</bdi></summary><div class="detail-body"><div class="payload" dir="auto">Archived. Sample receipt written for the tests: this session now takes no prompts or tool calls.</div></div></details><div class="related"><a href="#entry-1-37-1-0">See request on line 37</a></div></article><article id="entry-1-43-0-0" class="entry technical"><div class="entry-meta"><time datetime="2026-12-03T10:15:06.500000Z">2026-12-03 · 10:15:06.5 UTC</time><span class="source-ref">Line 43 of <bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></span></div><details><summary><bdi>Notice from the session</bdi></summary><div class="detail-body"><div class="payload" dir="auto">five-moves: Sample notice. Copy of the conversation: saved and checked (187047 bytes in 1 file(s)). It holds the Archive call and its receipt.</div></div></details></article></div><p class="back"><a href="#top">Back to top</a></p></section>
-<section id="rendering-notes" class="notes"><h2>About this copy</h2><p class="print-tip">Open any folded sections you want to include before printing.</p><h3>What this page left out</h3><p>This page left out 41 parts and cut 0 short. It could not read 0 parts or understand the format of 0 others.</p><p class="muted">One line can hold several parts. Attachments and Claude Code’s extra records stay in the original files. Long lists of line numbers are shortened here.</p><p>Private notes left out: 1 part. 0 contained readable text.</p><div class="original-file"><h3><bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></h3><p class="muted">46 lines · 14,265 bytes</p><details><summary>Which lines were affected</summary><div class="detail-body"><table><thead><tr><th scope="col">Kind of entry</th><th scope="col">What happened</th><th scope="col">Parts</th><th scope="col">Lines in this file</th></tr></thead><tbody><tr><th scope="row"><bdi>api-request</bdi></th><td>Left out</td><td>2</td><td>20, 30</td></tr><tr><th scope="row"><bdi>api-request-blob</bdi></th><td>Left out</td><td>2</td><td>18–19</td></tr><tr><th scope="row"><bdi>api-request-shape</bdi></th><td>Left out</td><td>1</td><td>17</td></tr><tr><th scope="row"><bdi>atis-latch</bdi></th><td>Left out</td><td>3</td><td>12, 24, 34</td></tr><tr><th scope="row"><bdi>attachment</bdi></th><td>Left out</td><td>12</td><td>6–11, 13–16, 29, 41</td></tr><tr><th scope="row"><bdi>auxiliary tool result data</bdi></th><td>Left out</td><td>2</td><td>28, 40</td></tr><tr><th scope="row"><bdi>cost-state</bdi></th><td>Left out</td><td>2</td><td>44, 46</td></tr><tr><th scope="row"><bdi>file-history-delta</bdi></th><td>Left out</td><td>1</td><td>27</td></tr><tr><th scope="row"><bdi>file-history-snapshot</bdi></th><td>Left out</td><td>1</td><td>4</td></tr><tr><th scope="row"><bdi>five-moves.check</bdi></th><td>Left out</td><td>1</td><td>3</td></tr><tr><th scope="row"><bdi>five-moves.hold</bdi></th><td>Left out</td><td>1</td><td>38</td></tr><tr><th scope="row"><bdi>last-prompt</bdi></th><td>Left out</td><td>3</td><td>21, 31, 45</td></tr><tr><th scope="row"><bdi>mode</bdi></th><td>Left out</td><td>3</td><td>1, 22, 32</td></tr><tr><th scope="row"><bdi>permission-mode</bdi></th><td>Left out</td><td>3</td><td>2, 23, 33</td></tr><tr><th scope="row"><bdi>system/turn_duration</bdi></th><td>Left out</td><td>1</td><td>42</td></tr><tr><th scope="row"><bdi>thinking</bdi></th><td>Left out</td><td>1</td><td>36</td></tr><tr><th scope="row"><bdi>tools-used</bdi></th><td>Left out</td><td>2</td><td>25, 35</td></tr></tbody></table></div></details></div><details><summary>Folder and software details</summary><dl><dt>Folder Claude Code was using</dt><dd><bdi>/home/sample/project</bdi></dd><dt>Claude Code versions in the original files</dt><dd><bdi>2.0.0-sample</bdi></dd><dt>Reading page format</dt><dd><bdi>1</bdi></dd></dl></details><p class="back"><a href="#top">Back to top</a></p></section>
+}</div><div class="tool-result" id="entry-1-28-1-0"><p class="part-label">Result <span class="entry-meta"><time datetime="2026-12-03T10:15:04.200000Z" title="2026-12-03 · 10:15:04.2 UTC">10:15</time><span class="source-ref" title="Line 28 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 28</span></span></p><div class="payload" dir="auto">Sample result: the file /home/sample/project/last-note.txt was written.</div></div></div></details></article><article id="entry-1-37-1-0" class="entry move-entry"><div class="entry-head"><p class="speaker"><bdi>Archive</bdi></p><span class="entry-meta"><time datetime="2026-12-03T10:15:06Z" title="2026-12-03 · 10:15:06 UTC">10:15</time><span class="source-ref" title="Line 37 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 37</span></span></div><div class="related"><a href="#move-heading">Agent’s note</a><span>Confirmation · <span class="source-ref" title="Line 40 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 40</span></span></div></article><article id="entry-1-39-0-0" class="entry technical"><details><summary><bdi>Notice from the session</bdi><span class="entry-meta"><time datetime="2026-12-03T10:15:06.200000Z" title="2026-12-03 · 10:15:06.2 UTC">10:15</time><span class="source-ref" title="Line 39 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 39</span></span></summary><div class="detail-body"><div class="payload" dir="auto">five-moves: Sample notice. The agent chose Archive and left a note. Copy of the conversation: NOT saved yet for this Archive. It is tried again when this turn ends.</div></div></details></article><article id="entry-1-40-1-0" class="entry technical"><details><summary><bdi>Archive result</bdi><span class="entry-meta"><time datetime="2026-12-03T10:15:06.250000Z" title="2026-12-03 · 10:15:06.25 UTC">10:15</time><span class="source-ref" title="Line 40 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 40</span></span></summary><div class="detail-body"><div class="payload" dir="auto">Archived. Sample receipt written for the tests: this session now takes no prompts or tool calls.</div></div></details><div class="related"><a href="#entry-1-37-1-0">See request on line 37</a></div></article><article id="entry-1-43-0-0" class="entry technical"><details><summary><bdi>Notice from the session</bdi><span class="entry-meta"><time datetime="2026-12-03T10:15:06.500000Z" title="2026-12-03 · 10:15:06.5 UTC">10:15</time><span class="source-ref" title="Line 43 of 8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl">Line 43</span></span></summary><div class="detail-body"><div class="payload" dir="auto">five-moves: Sample notice. Copy of the conversation: saved and checked (187047 bytes in 1 file(s)). It holds the Archive call and its receipt.</div></div></details></article></div><p class="end">End of the saved conversation.</p><p class="back"><a href="#top">Back to top</a></p></section>
+<section id="rendering-notes" class="notes"><h2>About this copy</h2><p>This sample shows a saved copy. The main original file is <a href="./sample/an_archive_copy_folder/8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl"><bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></a>, in the sample folder.</p>
+<p class="print-tip">Open any folded sections you want to include before printing.</p><h3>What this page left out</h3><p>This page left out 41 parts and cut 0 short. It could not read 0 parts or understand the format of 0 others.</p><p class="muted">One line can hold several parts. Attachments and Claude Code’s extra records stay in the original files. Long lists of line numbers are shortened here.</p><p>Private notes left out: 1 part. 0 contained readable text.</p><div class="original-file"><h3><bdi>8bb2ee25-20be-4dae-a5e9-71a98470a4d1.jsonl</bdi></h3><p class="muted">46 lines · 14,265 bytes</p><details><summary>Which lines were affected</summary><div class="detail-body"><table><thead><tr><th scope="col">Kind of entry</th><th scope="col">What happened</th><th scope="col">Parts</th><th scope="col">Lines in this file</th></tr></thead><tbody><tr><th scope="row"><bdi>api-request</bdi></th><td>Left out</td><td>2</td><td>20, 30</td></tr><tr><th scope="row"><bdi>api-request-blob</bdi></th><td>Left out</td><td>2</td><td>18–19</td></tr><tr><th scope="row"><bdi>api-request-shape</bdi></th><td>Left out</td><td>1</td><td>17</td></tr><tr><th scope="row"><bdi>atis-latch</bdi></th><td>Left out</td><td>3</td><td>12, 24, 34</td></tr><tr><th scope="row"><bdi>attachment</bdi></th><td>Left out</td><td>12</td><td>6–11, 13–16, 29, 41</td></tr><tr><th scope="row"><bdi>auxiliary tool result data</bdi></th><td>Left out</td><td>2</td><td>28, 40</td></tr><tr><th scope="row"><bdi>cost-state</bdi></th><td>Left out</td><td>2</td><td>44, 46</td></tr><tr><th scope="row"><bdi>file-history-delta</bdi></th><td>Left out</td><td>1</td><td>27</td></tr><tr><th scope="row"><bdi>file-history-snapshot</bdi></th><td>Left out</td><td>1</td><td>4</td></tr><tr><th scope="row"><bdi>five-moves.check</bdi></th><td>Left out</td><td>1</td><td>3</td></tr><tr><th scope="row"><bdi>five-moves.hold</bdi></th><td>Left out</td><td>1</td><td>38</td></tr><tr><th scope="row"><bdi>last-prompt</bdi></th><td>Left out</td><td>3</td><td>21, 31, 45</td></tr><tr><th scope="row"><bdi>mode</bdi></th><td>Left out</td><td>3</td><td>1, 22, 32</td></tr><tr><th scope="row"><bdi>permission-mode</bdi></th><td>Left out</td><td>3</td><td>2, 23, 33</td></tr><tr><th scope="row"><bdi>system/turn_duration</bdi></th><td>Left out</td><td>1</td><td>42</td></tr><tr><th scope="row"><bdi>thinking</bdi></th><td>Left out</td><td>1</td><td>36</td></tr><tr><th scope="row"><bdi>tools-used</bdi></th><td>Left out</td><td>2</td><td>25, 35</td></tr></tbody></table></div></details></div><details><summary>Folder and software details</summary><dl><dt>Folder Claude Code was using</dt><dd><bdi>/home/sample/project</bdi></dd><dt>Claude Code versions in the original files</dt><dd><bdi>2.0.0-sample</bdi></dd><dt>Reading page format</dt><dd><bdi>1</bdi></dd></dl></details><p class="back"><a href="#top">Back to top</a></p></section>
 </main>
 </body>
 </html>

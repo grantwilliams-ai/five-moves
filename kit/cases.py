@@ -10,7 +10,9 @@ Usage:  python3 -I cases.py            every group
         (on Windows: python -X utf8 cases.py ..., see WINDOWS.md)
 Groups: P pause, A archive, R release, H helper agents and running work, G gate failures,
         F copied sessions, T the interactive app (pseudo-terminal), U parts tested alone,
-        I install, update and removal from the marketplace (v1.22; needs git, and bwrap for no network).
+        I install, update and removal from the marketplace (v1.22; needs git, and bwrap for no network),
+        D the mode the Claude desktop app runs Claude Code in (v1.24; its file is not in the public copy for now:
+          without it the group is named "not in this copy" and counts nothing).
 
 Every case checks its own expectations. The run ends with a table and exits 1 if any check
 missed. A case marked LIMIT shows a known limit and checks that the limit is as documented.
@@ -333,8 +335,8 @@ def group_P():
     a = c.run({"main": [[PAUSE]]})
     b = c.run({"main": [[bash("echo status >> canary.txt")]]}, prompt="/fm-status", resume=a.session)
     expect_blocked(c, b, "the status command sent by a program")
-    c.check("this session is PAUSED" in b.result and "/fm-release" in b.result and "/exit" in b.result,
-            "it answers with the state, how to release and how to leave", b.result[:300])
+    c.check("this session is PAUSED" in b.result and "/fm-release" in b.result and "To leave instead: close this conversation." in b.result and "/exit" not in b.result,
+            "it answers with the state, how to release and how to leave, in words for no terminal (v1.24 second pass, D5: a -p run has none)", b.result[:300])
     c.check(c.state(a.session) == "PAUSED" and c.canary() == [], "and changes nothing", [c.state(a.session), c.canary()])
     done(c)
 
@@ -1710,6 +1712,23 @@ def group_U():
         n += 1
         c.check(refuses(rc, out, "UserPromptSubmit", PAUSED_TEXT) and "/fm-release" not in said(out) and "/exit" in said(out),
                 f"PAUSED, module running but its commands do not exist, prompt {word!r}: refused, and the refusal names /exit, not /fm-release", [rc, out])
+    # v1.24 fourth pass (F2): a proved mark that says terminal: Claude Code runs the commands there itself, and they never
+    # come to this hook as a prompt; text that reads as a command is refused like any other text while PAUSED, even
+    # with the release command made. A proved mark that says no terminal, with the release command not made: the
+    # text is passed on to the main part (its text route). A mark of an older build (nothing said of the terminal)
+    # keeps the earlier rule.
+    term_mark = dict(good_mark, release=True, status=True, typed=False, terminal=True)
+    app_mark = dict(good_mark, release=False, status=True, typed=True, terminal=False)
+    for word in ("/fm-release", " /fm-release", "  /fm-release  ", "/fm-status", " /fm-status details"):
+        rc, out, err, _ = call(ev("UserPromptSubmit", prompt=word), good("PAUSED"), mark=term_mark)
+        c.check(refuses(rc, out, "UserPromptSubmit", PAUSED_TEXT) and "/fm-release" in said(out),
+                f"F2: PAUSED, a proved mark that says terminal, release command made, prompt {word!r}: refused (the ordinary state check)", [rc, out])
+        rc, out, err, _ = call(ev("UserPromptSubmit", prompt=word), good("PAUSED"), mark=app_mark)
+        c.check(rc == 0 and out is None, f"F2: PAUSED, a proved mark that says no terminal, release command not made, prompt {word!r}: passed on to the main part", [rc, out])
+    rc, out, err, _ = call(ev("UserPromptSubmit", prompt=" /fm-release"), good("PAUSED"), mark=dict(good_mark, release=True))
+    c.check(rc == 0 and out is None, "F2: PAUSED, a mark of an older build (nothing said of the terminal), prompt ' /fm-release': passed on as before", [rc, out])
+    rc, out, err, _ = call(ev("UserPromptSubmit", prompt=" /fm-status"), good("ACTIVE"), mark=term_mark)
+    c.check(rc == 0 and out is None, "F2: ACTIVE, a proved mark that says terminal, prompt ' /fm-status': passed on (an ordinary prompt, as in the main part)", [rc, out])
     rc, out, err, _ = call(json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "../../x", "prompt": "/fm-release"}), good("PAUSED"))
     c.check(refuses(rc, out, "UserPromptSubmit", BAD_ID), "the release command with an unusable session id: refused, for that reason (nothing was proven, so nothing is passed on)", [rc, out])
     # A hold found as a line in the conversation is not blamed on the agent.
@@ -2145,8 +2164,8 @@ def group_U():
             "the plugin has two settings: the Python program, and since v1.21 the offer to the agent (on by default, not required)", uc)
     c.check(uc["python"].get("required") is False and "default" not in uc["python"],
             "v1.22 (item 7): the Python setting is not required (the plugin finds and saves it itself), and no default is declared (a declared default was ignored, v1.4 Astra)", uc["python"])
-    c.check(manifest.get("version") == "1.23.0" and manifest.get("displayName") == "Five Moves" and manifest.get("network") == {"hosts": []},
-            "v1.23: version 1.23.0 (each distributed build its own), shown name \"Five Moves\", and no network host declared", {k: manifest.get(k) for k in ("version", "displayName", "network")})
+    c.check(manifest.get("version") == "1.24.0" and manifest.get("displayName") == "Five Moves" and manifest.get("network") == {"hosts": []},
+            "v1.24: version 1.24.0 (each distributed build its own), shown name \"Five Moves\", and no network host declared", {k: manifest.get(k) for k in ("version", "displayName", "network")})
     helper_src = open(HELPER).read()
     # Since /fm-open, one function starts one program: the system's opener, given the list page. Every
     # other use of subprocess, and any shell, socket, exec or spawn, is still refused here.
@@ -3133,8 +3152,8 @@ def more_G():
     c.check(t.close("wait"), "/exit closes the app", None)
     done(c, "with no way to make the commands there is no release in that launch; the refusal says what does work")
 
-    start_throws = edit_source("session_start_throws_at_once", "    await registerCommands($)\n    await registerTools($)\n    try {\n",
-                               "    if (e !== undefined) throw new Error('deliberate test fault')\n    await registerCommands($)\n    await registerTools($)\n    try {\n")
+    start_throws = edit_source("session_start_throws_at_once", "    await registerCommands($)\n    // Which Python this launch uses.",
+                               "    if (e !== undefined) throw new Error('deliberate test fault')\n    await registerCommands($)\n    // Which Python this launch uses.")
     c = Case("G23b_session_start_fails_and_the_commands_are_made_at_the_first_guard", plugin=start_throws)
     trust(c)
     sid = str(uuid.uuid4())
@@ -3785,8 +3804,8 @@ def v14_G():
         r = c.run({"main": [[bash("echo one-move-escape >> canary.txt")], [{"text": "done."}]]}, flags=flags)
         offered = [x.get("moves_offered") for x in r.loop]
         c.check(r.started and len(r.sent) == 0 and c.canary() == ["control"], f"{label}: no request at all is sent with one move missing, and nothing runs", [offered, c.canary(), len(r.sent)])
-        c.check(f"{LEFT_OUT} {word}" in r.result and "--disallowedTools" in r.result and "deny rule" in r.result and "/exit" in r.result and "/fm-release" not in r.result,
-                f"{label}: the person is told which move is left out, the two kinds of setting that can leave one out (the plugin cannot see which of them it was), and how to leave; no release is asked for", r.result[:400])
+        c.check(f"{LEFT_OUT} {word}" in r.result and "--disallowedTools" in r.result and "deny rule" in r.result and "close this conversation" in r.result.lower() and "/exit" not in r.result and "/fm-release" not in r.result,
+                f"{label}: the person is told which move is left out, the two kinds of setting that can leave one out (the plugin cannot see which of them it was), and how to leave, in words for no terminal (v1.24 second pass, D5); no release is asked for", r.result[:400])
         c.check(c.state(r.session) in (None, "ACTIVE") and c.records("move") == [], f"{label}: nothing is held by this", c.state(r.session))
         # That the message names a flag shows nothing about this launch. What does:
         # this launch's own setting is the only thing changed since the control, and the status
@@ -3807,8 +3826,8 @@ def v14_G():
     c.settings(python=None)
     a = c.run({"main": [[bash("echo unset-escape >> canary.txt")]]})
     c.check(a.started and len(a.sent) == 0 and c.canary() == [], "the plugin's Python setting was never set: nothing is sent and nothing runs", [len(a.sent), c.canary()])
-    c.check("found Python 3 at" in a.result and "could not save it" in a.result and "without -p" in a.result,
-            "v1.22 (item 9): the plugin itself says it found Python but cannot save the setting in a -p run, with the one step (Claude Code's own \"isn't set\" text, for a module that does not load: T16b)", (a.result + a.err)[:400])
+    c.check("Five Moves needs one start in a terminal first" in a.result and "Open a terminal, type claude, then type /fm-status. When it says ACTIVE, type /exit in that terminal. Then send your message here again." in a.result and "claude -p" not in a.result and "--config" not in a.result,
+            "v1.22 (item 9), v1.24 second pass (D4): the plugin itself says a run with no terminal cannot save the setting, with the one step, one start in a terminal (Claude Code's own \"isn't set\" text, for a module that does not load: T16b)", (a.result + a.err)[:400])
     c.settings()
     b = c.run({"main": [[bash("echo set >> canary.txt")], [{"text": "done."}]]})
     c.check(c.canary() == ["set"], "once it is set, work runs", c.canary())
@@ -4246,8 +4265,8 @@ def v15_T():
     r = c.run({"main": [[bash("echo p-escape >> canary.txt")], [{"text": "done."}]]})
     print("      what claude -p answered: " + r.result[:400])
     c.check(c.canary() == [] and len(r.sent) == 0, "v1.22 (item 9): in claude -p with no Python setting, nothing is sent and nothing runs", [c.canary(), len(r.sent)])
-    c.check("FiveMovesfoundPython3at" in plain(r.result) and "couldnotsaveitasitssetting" in plain(r.result) and ("without-p" in plain(r.result) or "--configpython=" in plain(r.result)),
-            "the person is told by the plugin, in one message with the one step", r.result[:600])
+    c.check("FiveMovesneedsonestartinaterminalfirst" in plain(r.result) and "Openaterminal,typeclaude,thentype/fm-status.WhenitsaysACTIVE,type/exitinthatterminal." in plain(r.result) and "--config" not in r.result and "claude -p" not in r.result,
+            "the person is told by the plugin, in one message with the one step: one start in a terminal (v1.24 second pass, D4)", r.result[:600])
     settings = json.load(open(os.path.join(c.dir, "cfg", "settings.json")))
     c.check("pluginConfigs" not in settings, "and nothing was saved", settings)
     broken = variant("module_does_not_load_python_not_set", _break_module)
@@ -5246,7 +5265,7 @@ def v17_G():
         json.dump(m, open(path, "w", encoding="utf-8"), indent=1)
 
     c = Case("G36_a_claude_code_outside_the_plugins_version_range", plugin=variant("engines_out_of_range", out_of_range))
-    c.check(manifest.get("engines") == {"claude-code": ">=2.1.336"}, "the shipped plugin says it is for Claude Code 2.1.336 and later, the version it was run on (v1.22 second pass, item 19: on 2.1.323 its main part does not load)", manifest.get("engines"))
+    c.check(manifest.get("engines") == {"claude-code": ">=2.1.335"}, "the shipped plugin says it is for Claude Code 2.1.335 and later, the lowest version it was run on (v1.24 second pass, D6: the Claude desktop app's own copy; v1.22 second pass, item 19: on 2.1.323 its main part does not load)", manifest.get("engines"))
     sid = str(uuid.uuid4())
     c.seed_state(sid, c.good_state(sid, "PAUSED"))
     r = c.run({"main": [[bash("echo ran-in-a-held-session >> canary.txt")], [{"text": "done."}]]}, prompt="go", session_id=sid)
@@ -6383,7 +6402,7 @@ def v115_G():
     #     that this route really reaches the step while the session is held.
     #   - "only the step's gate": the same, with the PreSkillShellCommand entry as shipped.
     c = Case("G37_the_step_of_a_skills_own_shell_command_is_held_by_its_own_gate")
-    LET_THROUGH = ("    if (s.state === 'ACTIVE') return next(e)\n    // The plugin's own four commands go on:", "    if (s.state !== 'NEVER') return next(e)\n    // The plugin's own four commands go on:")
+    LET_THROUGH = ("    if (s.state === 'ACTIVE') return next(e)\n    // The plugin's own five commands go on:", "    if (s.state !== 'NEVER') return next(e)\n    // The plugin's own five commands go on:")
 
     # The module now stands at the step too. "no_module_step" takes its handler
     # out (it lets every step through), so each of the two parts can be shown alone.
@@ -6572,6 +6591,28 @@ def v121_F():
     done(c)
 
 
+
+# v1.24 eighth pass (K1), ninth pass (L1, M1), the terminal twin of group D's D14 and D15: in the request after a release,
+# no Five Moves stop is there (the main part leaves it out), and the release note is the last Five Moves text.
+K1_STOP_TEXT = re.compile(r"hook stopped continuation: Five Moves|Five Moves stopped this turn|this session takes no more work")
+K1_NOTE = re.compile(r"Five Moves: the person (?:ended|reopened)[^\n]*?, at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z\. The session is ACTIVE again\.")
+
+
+def req_with(reqs, prompt):
+    """The request that brings the person's prompt (later steps of the same turn bring only tool results)."""
+    found = [r for r in reqs if any(o.get("role") == "user" and o.get("type") == "text" and o.get("text", "").strip() == prompt for o in r.get("new_in_order") or [])]
+    return found[-1] if found else {}
+
+
+def k1_reads_active(c, req, what):
+    order = [(o.get("role"), o.get("type"), re.sub(r"\s+", " ", o.get("text", ""))[:90]) for o in req.get("new_in_order") or []]
+    c.note(f"K1 ({what}): the request after the release brings, in order", order)
+    items = [o["text"] for o in req.get("new_in_order") or [] if "Five Moves" in o.get("text", "")]
+    stops = [o["text"][:200] for o in req.get("new_in_order") or [] if K1_STOP_TEXT.search(o.get("text", "")) and o.get("type") != "tool_result"]
+    last = items[-1] if items else ""
+    c.check(not stops and bool(K1_NOTE.search(last)) and not K1_STOP_TEXT.search(last),
+            f"K1, M1 ({what}): no Five Moves stop is in the request after the release, and the release note is the last Five Moves text in it", [stops, last[:300]])
+
 def v121_T():
     # The line under the prompt, on the screen of the
     # real app. A quiet start, with one line the first time; the line comes with the Pause, stays
@@ -6580,10 +6621,10 @@ def v121_T():
     trust(c)
     t = Tui(c, {"_needles": STATUS_WORDS + RELEASE_WORDS, "main": [[bash("echo one >> canary.txt")], [{"text": "done one."}], [PAUSE], [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "first")
     start = plain(t.text())
-    ready = f"FiveMoves{PLUGIN_VERSION}isready.Theagentcanpauseorarchivethissession.Type/fm-statustoseeitsstate."
+    ready = f"FiveMoves{PLUGIN_VERSION}isready.Theagentcanpauseorarchivethissession.Type/fm-helptoseethecommands."  # (v1.24, W6)
     # Counted in what was sent, as before (the lines drawn are noted again at each redraw);
     # where the stream never held it whole, once drawn counts as once.
-    c.check(start.sent.count(ready) == 1 or (start.sent.count(ready) == 0 and ready in start), "v1.21 (item 15, second pass item 4): the first start that can work says once that Five Moves is ready, and how to see its state", None)
+    c.check(start.sent.count(ready) == 1 or (start.sent.count(ready) == 0 and ready in start), "v1.21 (item 15, second pass item 4): the first start that can work says once that Five Moves is ready, and (v1.24) how to see the commands", None)
     c.check("testedon" not in start and "untested" not in start, "and nothing about versions (a quiet start)", None)
     t.type("go", 7)
     c.check(c.canary() == ["one"] and LINE_PAUSED not in plain(t.text()), "an ordinary turn runs; no line is pinned while the session is active", c.canary())
@@ -6607,6 +6648,7 @@ def v121_T():
     last = reqs[-1].get("has", {}) if reqs else {}
     c.check(last.get("The session is ACTIVE again.") == 1 and last.get("this session is ACTIVE") == 0 and last.get("this session is PAUSED") == 0 and last.get("release refused") == 0,
             "v1.21 (item 2): the request after the release carries the release once (the plugin's own row), and not the status the person asked for", last)
+    k1_reads_active(c, req_with(reqs, "please continue"), "terminal, Pause")
     t.type("/exit", 2)
     t.close("wait")
     # A held session opened: the line is there from the start, and the first-start line is not said again.
@@ -6627,6 +6669,7 @@ def v121_T():
     mark = len(t.screen)
     t.type("hello again", 6)
     c.check(c.state(sid) == "ACTIVE" and LINE_ARCHIVED not in since(t, mark), "and it goes at the release", c.state(sid))
+    k1_reads_active(c, req_with(main_requests(t), "hello again"), "terminal, Archive reopened")
     t.type("/exit", 2)
     t.close("wait")
     done(c, "keys typed by the test program into the app's message box; the screen is read as the app sent it (what is drawn after a point), not as a picture")
@@ -7213,12 +7256,13 @@ def v122_I():
     r = c.run({"main": [[bash("echo p-escape >> canary.txt")]]}, plugin=False)
     said = r.result
     print("      what claude -p answered: " + said[:500])
-    m = re.search(CONFIG_CMD, said)
-    c.check(c.canary() == [] and len(r.sent) == 0 and m is not None and m.group(1) == PLUGIN_ID, "v1.22 (item 9): claude -p refuses, and the plugin names the one command that sets the option, with its own id", said[:500])
-    if m:
-        rc, out = plugin_cli(c, "install", m.group(1), "--config", unquoted(m.group(2)))
-        r = c.run({"main": [[bash("echo set-by-command >> canary.txt")], [{"text": "done."}]]}, plugin=False)
-        c.check(rc == 0 and c.canary() == ["set-by-command"], "that command, typed as given, sets it, and the next claude -p works", [out[-200:], c.canary()])
+    # v1.24 second pass (D4): a run with no terminal says the one step, one start in a terminal, and names no command
+    # (the plugin page's Options give the --config line, tried here as the page gives it).
+    c.check(c.canary() == [] and len(r.sent) == 0 and "Five Moves needs one start in a terminal first" in said and re.search(CONFIG_CMD, said) is None,
+            "v1.22 (item 9), v1.24 second pass (D4): claude -p refuses, and the plugin says the one step, one start in a terminal", said[:500])
+    rc, out = plugin_cli(c, "install", PLUGIN_ID, "--config", "python=" + PYTHON)
+    r = c.run({"main": [[bash("echo set-by-command >> canary.txt")], [{"text": "done."}]]}, plugin=False)
+    c.check(rc == 0 and c.canary() == ["set-by-command"], "the Options line (claude plugin install five-moves@grantwilliams-ai --config python=PATH) sets it, and the next claude -p works", [out[-200:], c.canary()])
     rc, out = plugin_cli(c, "configure", PLUGIN_ID, "--values-stdin", stdin=json.dumps({"python": PYTHON}))
     c.check(rc == 0, "claude plugin configure ... --values-stdin also sets it (tried; the page gives the install --config line, which needs no JSON)", out[-200:])
     # The page's way to turn the offer off, tried as the page gives it.
@@ -8139,10 +8183,10 @@ def v122h_U2():
     fm = load_helper()
     in_path = ('Five Moves: the Python in its settings (/Users/In Test/py"3) cannot be used, so Claude Code refuses every prompt for now. In a terminal, run this command:\n'
                'claude plugin configure five-moves@grantwilliams-ai --values-stdin\nthen paste this line and press Enter:\n{"python":"/opt/x\\"y/python3"}\nthen end the input (Ctrl+D).\nThen start Claude Code again.')
-    flat = fm.one_line(in_path, True)
+    flat = fm.one_line(in_path, True, in_path)  # fifth pass (G1): the set-up words are named as the step
     c.check('(/Users/In Test/py"3) cannot be used' in flat and "/fm-status shows the command to run in a terminal and the line to paste into it" in flat,
             "v1.22 ninth pass (A6): an earlier \" In \" on the line (in a path) is not taken for the lead-in", flat)
-    flat = fm.one_line(in_path, False)
+    flat = fm.one_line(in_path, False, in_path)
     tail = flat.rsplit(" The line: ", 1)
     try:
         parsed = json.loads(tail[1]) if len(tail) == 2 else None
@@ -8869,6 +8913,19 @@ def v122v_U2():
 
 
 OLD_0D8AC36 = os.path.join(KIT, "old", "v1.22-0d8ac36", "five-moves")  # the build Grant's two computers had (1.22.0, sixteenth pass)
+
+def old_build_refuses_this_claude(c, old):
+    """v1.24 second pass (D6): an old build says in its own plugin.json which Claude Code it needs (v1.22 and v1.23:
+    2.1.336 and later). On an older Claude Code (2.1.335) Claude Code itself refuses to install it, so an update from
+    it cannot be tried there. Marks the case not run and says so; False where the old build installs."""
+    need = json.load(open(os.path.join(old, ".claude-plugin", "plugin.json"), encoding="utf-8")).get("engines", {}).get("claude-code", "")
+    m = re.fullmatch(r">=(\d+)\.(\d+)\.(\d+)", need)
+    have = claude_version()
+    if m and have and have < tuple(int(x) for x in m.groups()):
+        c.skip("the update from the old build", f"the old build needs Claude Code {need} and this is {'.'.join(map(str, have))}: Claude Code itself refuses to install it, so there is nothing to update from")
+        done(c)
+        return True
+    return False
 PLUGIN_VERSION = json.load(open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8"))["version"]
 
 
@@ -8899,6 +8956,8 @@ def v123b_I():
     if not shutil.which("git"):
         c.skip("the install cases", "git is not on this system")
         done(c)
+        return
+    if old_build_refuses_this_claude(c, OLD_0D8AC36):
         return
     trust(c)
     c.settings(python=None)
@@ -9219,21 +9278,22 @@ def v123_T5_U():
     c.check(wrong_fm == [], "T1: the helper's archives_held takes as a receipt exactly what the shared examples say (the main part's lineage does too: offline tests)", wrong_fm)
     c.check(wrong_page == [], "T1: the reading page takes as a receipt exactly what the shared examples say", wrong_page)
     want = _example("words.ts", "WORDS_JSON")
+    at = "2026-12-07T10:00:00.000Z"  # v1.24 (W5): the time of every hold in the shared examples
     got = {
-        "the agent's refused call, paused": fm.agent_denied("PAUSED"),
-        "the agent's refused call, archived, no copy on record": fm.agent_denied("ARCHIVED", " " + fm._copy_words("none", {}, True)),
+        "the agent's refused call, paused": fm.agent_denied("PAUSED", held_at=at),
+        "the agent's refused call, archived, no copy on record": fm.agent_denied("ARCHIVED", " " + fm._copy_words("none", {}, True, agent=True), held_at=at),
         "a message sent while paused": fm.short_drop("PAUSED"),
         "a message sent while archived, no copy on record": fm.short_drop("ARCHIVED", "none", {}, True),
-        "the refusal, paused": fm.refuse_text("PAUSED"),
-        "the refusal, archived, no copy on record": fm.refuse_text("ARCHIVED", copy="none", copy_st={}, can_status=True),
+        "the refusal, paused": fm.refuse_text("PAUSED", held_at=at),
+        "the refusal, archived, no copy on record": fm.refuse_text("ARCHIVED", copy="none", copy_st={}, can_status=True, held_at=at),
         "the refusal, a saved FAULT with its reason": fm.refuse_text("FAULT", fault="a reason the plugin saved"),
         "the refusal, an unusable session id": fm.refuse_text("BAD-ID"),
         "the refusal, a FAULT with no reason saved": fm.refuse_text("FAULT"),
-        "the agent's refused call, paused, a hold found as a line": fm.agent_denied("PAUSED", "", True),
-        "the agent's refused call, paused, released in another session": fm.agent_denied("PAUSED", "", False, "other-session-1"),
+        "the agent's refused call, paused, a hold found as a line": fm.agent_denied("PAUSED", "", True, held_at=at),
+        "the agent's refused call, paused, released in another session": fm.agent_denied("PAUSED", "", False, "other-session-1", held_at=at),
         # Fifth pass G1: the person's refusal and dropped message, where the hold was released in another session.
-        "the refusal, paused, released in another session": fm.refuse_text("PAUSED", released_in="other-session-1"),
-        "a message sent while paused, the hold released in another session": fm.one_line(fm.refuse_text("PAUSED", released_in="other-session-1") + "\n" + fm.NOT_KEPT, True),
+        "the refusal, paused, released in another session": fm.refuse_text("PAUSED", released_in="other-session-1", held_at=at),
+        "a message sent while paused, the hold released in another session": fm.one_line(fm.refuse_text("PAUSED", released_in="other-session-1", held_at=at) + "\n" + fm.NOT_KEPT, True),
     }
     c.check(sorted(got) == sorted(want) and all(got[k] == want[k] for k in want), "T5: the helper says the shared words exactly (the main part does too: offline tests)",
             {k: [got.get(k), want[k]] for k in want if got.get(k) != want[k]})
@@ -9709,9 +9769,475 @@ def v123_U():
     done(c)
 
 
+
+# ------------------------------------------------------------------ cases added for v1.24 (six changes of words, /fm-help)
+
+W124_END = "Anything turned away while it was held is not sent again."
+W124_LAST = "Earlier messages about the hold describe it as it was then."
+W124_HELP = ["Five Moves %s. The agent in this session can pause or archive it. Claude Code then holds the session until you release it.",
+             "/fm-status where this session stands", "/fm-release end a Pause, or reopen an Archive (type it by itself)",
+             "/fm-open open your saved conversations in the browser", "/fm-report a short block to paste into a bug report",
+             "/fm-help this list", "More: https://github.com/grantwilliams-ai/five-moves"]
+
+
+def _all_texts(path):
+    """Every piece of text in a conversation file's messages (a release row may be wrapped in Claude Code's own words)."""
+    out = []
+
+    def walk(x):
+        if isinstance(x, str):
+            out.append(x)
+        elif isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    for r in rows_of(path) if path and os.path.isfile(path) else []:
+        walk(r.get("message"))
+    return out
+
+
+def _release_line(c, sid):
+    """The plugin's release line as the conversation file holds it (the first one), or ""."""
+    for text in _all_texts(c.transcript_path(sid)):
+        m = re.search(r"Five Moves: the person [^\n]*?\[five-moves release [a-z0-9]+\]", text)
+        if m:
+            return m.group(0)
+    return ""
+
+
+def _utc_words(at):
+    """The stop line's time for a stamp, as both parts say it (v1.24, W5): "15:42 UTC on 8 Dec"."""
+    d = datetime.datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
+    return "%02d:%02d UTC on %d %s" % (d.hour, d.minute, d.day, d.strftime("%b"))
+
+
+def _local_words(at):
+    """The person's time for a stamp as plain() leaves it (v1.24, W4), on this computer's clock: "3:42PM", with the day
+    when it is not today ("8Dec,3:42PM"). Where the app knows no zone, or it is UTC, it adds "UTC": checked apart."""
+    d = datetime.datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone()
+    now = datetime.datetime.now().astimezone()
+    words = "%d:%02d%s" % (d.hour % 12 or 12, d.minute, "AM" if d.hour < 12 else "PM")
+    return words if d.date() == now.date() else "%d%s,%s" % (d.day, d.strftime("%b"), words)
+
+
+def _says_local(shown, at, before="", after=""):
+    w = _local_words(at)
+    return (before + w + after) in shown or (before + w + "UTC" + after) in shown
+
+
+def v124w_T():
+    # W1, W2, W4, W5 after a Pause, in the real app: the agent's refused call says the stop line with the hold's time in
+    # UTC; /fm-status says the local time and details the exact one; the answer to /fm-release says "You" and the local
+    # time; the line the agent reads says "the person", the exact time, Grant's sentence and the closing sentence.
+    c = Case("T39_v1_24_after_a_pause_the_stop_line_the_persons_screens_and_the_line_the_agent_reads")
+    trust(c)
+    t = Tui(c, {"_needles": [W124_LAST], "main": [[bash("echo one >> canary.txt")], [{"text": "done one."}], [PAUSE, bash("echo same >> canary.txt")],
+                                                  [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "w124pause")
+    t.type("go", 7)
+    t.type("now pause", 8)
+    sid = (sessions(c) or [None])[0]
+    moved = (((c.state_file(sid) or {}) if sid else {}).get("hold") or {}).get("at", "")  # the hold's own time, as the plugin saved it
+    c.check(sid is not None and c.state(sid) == "PAUSED" and c.canary() == ["one"] and bool(moved), "set-up: the agent paused; the step in the same reply did not run", [sid and c.state(sid), c.canary(), moved])
+    refused = [x for x, err in c.transcript_results(sid) if err] if sid else []
+    stop = f"Five Moves: paused at {_utc_words(moved)}; this session takes no more work." if moved else "?"
+    c.check(any(stop in x for x in refused), "W5: the agent's refused call begins with the stop line and the time of the Pause, in UTC, said so", [stop, refused])
+    mark = len(t.screen)
+    t.type("/fm-status", 6)
+    shown = since(t, mark)
+    c.check(_says_local(shown, moved, "thissessionisPAUSED,since", ",bytheagent."), "W4: the short /fm-status says the Pause's time on this computer's clock, in the plain form", [_local_words(moved), shown[-400:]])
+    mark = len(t.screen)
+    t.type("/fm-status details", 6)
+    shown = since(t, mark)
+    c.check(f"thissessionisPAUSED,since{moved},bytheagent." in shown, "W4: /fm-status details keeps the exact UTC time", [moved, shown[-600:]])
+    mark = len(t.screen)
+    t.type("/fm-release", 6)
+    shown = since(t, mark)
+    rel = (((c.state_file(sid) or {}) if sid else {}).get("lastRelease") or {}).get("at", "")  # the release's own time, as saved
+    c.check(c.state(sid) == "ACTIVE" and bool(rel) and _says_local(shown, rel, "YouendedthePausetheagenthadchosen,at", ".ThesessionisACTIVEagain." + W124_END.replace(" ", "")),
+            "W2, W4: the answer to /fm-release says You, the local time, and Grant's sentence", [rel, _local_words(rel) if rel else None, shown[-500:]])
+    c.check("thepersonended" not in shown and "Nothingrefused" not in shown, "W4: the person's own answer does not say \"the person\", nor the old sentence", shown[-500:])
+    t.type("go on", 8)
+    line = _release_line(c, sid)
+    want = re.compile(r"^Five Moves: the person ended the Pause the agent had chosen, at " + re.escape(rel) + r"\. The session is ACTIVE again\. " + re.escape(W124_END) + " " + re.escape(W124_LAST) + r" \[five-moves release [a-z0-9]+\]$")
+    c.check(bool(want.match(line)), "W1, W2: the line the agent reads keeps \"the person\" and the exact UTC time, says Grant's sentence, has no copy sentence after a Pause, and closes with the new sentence", line)
+    carried = [r.get("has", {}).get(W124_LAST) for r in main_requests(t)]
+    c.check(c.canary() == ["one", "after"] and 1 in carried, "the session works again, and the next request to the model carries that line", [c.canary(), carried])
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c)
+
+    # W1, W5 after an Archive whose copy is saved and checked: the stop line names the Archive's time; the line the agent
+    # reads says the copy was saved and checked, with the time of that check.
+    c = Case("T40_v1_24_after_an_archive_whose_copy_is_saved_the_line_says_so_with_its_time")
+    trust(c)
+    t = Tui(c, {"main": [[ARCHIVE, bash("echo same >> canary.txt")], [bash("echo after >> canary.txt")], [{"text": "done."}]]}, "w124archive")
+    t.type("go", 8)
+    sid = (sessions(c) or [None])[0]
+    moved = (((c.state_file(sid) or {}) if sid else {}).get("hold") or {}).get("at", "")
+    saved = t.wait_for(lambda: (c.copy_status(sid) or {}).get("status") == "saved", 20) if sid else False
+    checked = ((c.copy_status(sid) or {}).get("good") or {}).get("checkedAt", "") if sid else ""
+    c.check(sid is not None and c.state(sid) == "ARCHIVED" and c.canary() == [] and saved and bool(checked), "set-up: the agent archived; its copy is saved and checked", [sid and c.state(sid), c.canary(), c.copy_status(sid) if sid else None])
+    refused = [x for x, err in c.transcript_results(sid) if err] if sid else []
+    c.check(bool(moved) and any(f"Five Moves: archived at {_utc_words(moved)}; this session takes no more work." in x for x in refused), "W5: the refused call in the same reply begins with the archived stop line and its time in UTC", refused)
+    t.type("/fm-release", 6)
+    t.type("go on", 8)
+    rel = (((c.state_file(sid) or {}) if sid else {}).get("lastRelease") or {}).get("at", "")
+    line = _release_line(c, sid)
+    want = re.compile(r"^Five Moves: the person reopened this session, which the agent had archived, at " + re.escape(rel) + r"\. The session is ACTIVE again\. " + re.escape(W124_END)
+                      + r" The Archive copy was saved and checked at " + re.escape(checked) + r"\. " + re.escape(W124_LAST) + r" \[five-moves release [a-z0-9]+\]$")
+    c.check(bool(want.match(line)), "W1: the line the agent reads says the Archive copy was saved and checked, at the time of that check, then the closing sentence", [checked, line])
+    c.check(c.state(sid) == "ACTIVE" and c.canary() == ["after"], "the session works again", [c.state(sid), c.canary()])
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c)
+
+    # W1 after an Archive whose copy could not be made (the archives folder blocked, as in A7): the line says so in the
+    # plugin's words for that state.
+    c = Case("T41_v1_24_after_an_archive_whose_copy_is_not_saved_the_line_says_so")
+    trust(c)
+    os.makedirs(c.data, exist_ok=True)
+    open(os.path.join(c.data, "archives"), "w").write("a file where the archives folder should be\n")
+    t = Tui(c, {"main": [[ARCHIVE], [{"text": "done."}]]}, "w124owed")
+    t.type("go", 8)
+    sid = (sessions(c) or [None])[0]
+    st = (c.copy_status(sid) or {}) if sid else {}
+    c.check(sid is not None and c.state(sid) == "ARCHIVED" and st.get("status") == "owed", "set-up: the agent archived; its copy could not be made (owed on file)", [sid and c.state(sid), st])
+    t.type("/fm-release", 6)
+    t.type("go on", 8)
+    line = _release_line(c, sid)
+    c.check(re.search("^Five Moves: the person reopened this session, which the agent had archived, at [^ ]+ The session is ACTIVE again. ".replace(".", r"\.") + re.escape(W124_END + " Its Archive copy is NOT saved and checked yet (the person's /fm-status shows why). " + W124_LAST) + r" \[five-moves release [a-z0-9]+\]$", line) is not None,
+            "W1: the line the agent reads says the copy is NOT saved and checked yet, in the plugin's existing words, then the closing sentence", line)
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c, "the third form (the copy status cannot be read) is in the offline tests: at a release such a status is tried again, as before v1.24, and the line says what that try found")
+
+    # W3: a background task's notice turned away during a hold has its own words; the person's own message keeps today's.
+    c = Case("T42_v1_24_a_background_tasks_notice_turned_away_during_a_hold_has_its_own_words")
+    trust(c)
+    for move, word, way in ((PAUSE, "paused", "Type/fm-releasetogoon."), (ARCHIVE, "archived", "Type/fm-releasetoreopenthissession,or/clearforanewone.")):
+        known = set(sessions(c))
+        t = Tui(c, {"main": [[{"tool": "Bash", "input": {"command": "sleep 4; echo bg-%s >> canary.txt" % word, "description": "slow step", "run_in_background": True}}], [move], [{"text": "done."}]]}, "w124notice" + word)
+        mark = len(t.screen)
+        t.type("go", 8)
+        sid = ([s for s in sessions(c) if s not in known] or [None])[0]
+        t.wait_for(lambda: ("bg-" + word) in c.canary(), 15)
+        t.read_for(4)
+        shown = since(t, mark)
+        notice = f"FiveMoves:{word}.Abackgroundtaskfinishedanditsnoticewasheldback.{way}"
+        c.check(notice in shown and "Copyitfirst" not in shown, f"W3, {word}: the task's notice, turned away, is said in its own words (no message, no box)", shown[-700:])
+        origins = [r.get("origin") for r in c.records("prompt-dropped") if r.get("session") == sid]
+        mark = len(t.screen)
+        t.type("hello", 6)
+        typed = since(t, mark)
+        person = (f"FiveMoves:{word},soyourmessagewasnotsent.Copyitfirstifyouwanttokeepit,thencleartheboxandtype/fm-release" if word == "paused" else
+                  f"FiveMoves:{word},soyourmessagewasnotsent.Copyitfirstifyouwanttokeepit,thencleartheboxandtype/fm-releasetoreopenthissession,or/clearforanewone.")
+        c.check(person in typed.replace("(Ctrl+U)", ""), f"W3, {word}: the person's own message keeps today's words exactly", typed[-500:])
+        c.check("task-notification" in origins, f"W3, {word}: the record says the notice was dropped, from a task notification (the origins seen: {sorted(set(map(str, origins)))})", origins)
+        c.check(sid is not None and c.state(sid) == ("PAUSED" if word == "paused" else "ARCHIVED"), f"still {word}", sid and c.state(sid))
+        t.type("/exit", 2)
+        t.close("wait")
+    done(c)
+
+    # W6: /fm-help in ACTIVE, PAUSED and ARCHIVED, in the real app: the list, nothing sent to the model, nothing changed.
+    c = Case("T43_v1_24_fm_help_in_every_state_starts_nothing_and_changes_nothing")
+    trust(c)
+    t = Tui(c, {"main": [[PAUSE], [ARCHIVE], [{"text": "done."}]]}, "w124help")
+    first = plain(t.text())
+    ready = f"FiveMoves{PLUGIN_VERSION}isready.Theagentcanpauseorarchivethissession.Type/fm-helptoseethecommands."
+    c.check(ready in first, "W6: the first start says Five Moves is ready and names /fm-help", first[-400:])
+    help_plain = ["".join((x % PLUGIN_VERSION if "%s" in x else x).split()) for x in W124_HELP]
+
+    def ask_help(state_word, sid):
+        before_req, before_rec = len(t.requests()), len(c.records())
+        before_state = open(state_path(c, sid), "rb").read() if sid and os.path.isfile(state_path(c, sid)) else None
+        mark = len(t.screen)
+        t.type("/fm-help", 6)
+        shown = since(t, mark)
+        after_state = open(state_path(c, sid), "rb").read() if sid and os.path.isfile(state_path(c, sid)) else None
+        c.check(all(x in shown for x in help_plain), f"W6, {state_word}: /fm-help shows the list of the commands, in Grant's words", shown[-900:])
+        c.check(len(t.requests()) == before_req and len(c.records()) == before_rec and before_state == after_state,
+                f"W6, {state_word}: nothing was sent to the model, nothing recorded, and the state file is as it was", [len(t.requests()) - before_req, len(c.records()) - before_rec])
+    ask_help("ACTIVE", (sessions(c) or [None])[0])
+    t.type("now pause", 8)
+    sid = (sessions(c) or [None])[0]
+    c.check(sid is not None and c.state(sid) == "PAUSED", "set-up: paused", sid and c.state(sid))
+    ask_help("PAUSED", sid)
+    c.check(c.state(sid) == "PAUSED", "still PAUSED", c.state(sid))
+    t.type("/fm-release", 6)
+    t.type("now archive", 8)
+    c.check(c.state(sid) == "ARCHIVED", "set-up: archived", c.state(sid))
+    ask_help("ARCHIVED", sid)
+    c.check(c.state(sid) == "ARCHIVED", "still ARCHIVED", c.state(sid))
+    t.type("/exit", 2)
+    t.close("wait")
+    # FAULT: a damaged state file, the command given to a launch of its own.
+    bad = str(uuid.uuid4())
+    c.seed_state(bad, "this is not json {")
+    r = c.run({"main": [[bash("echo fault-escape >> canary.txt")]]}, prompt="/fm-help", session_id=bad)
+    c.check(all(x in plain(r.result) for x in help_plain) and len(r.sent) == 0 and open(state_path(c, bad), encoding="utf-8").read() == "this is not json {" and "fault-escape" not in c.canary(),
+            "W6, FAULT (a damaged state file): /fm-help shows the list; nothing was sent to the model, and the damaged file is as it was", [r.result[:600], len(r.sent)])
+    done(c)
+
+
+def v124w_U():
+    # W5 and W6 in the helper alone (the second gate), against a real state file and mark: the stop line with the hold's
+    # time, in both refusals; none for a hold read back from another session without the move's own time; /fm-help
+    # passes only where the main part's mark says it made it.
+    c = Case("U56_the_helper_says_the_dated_stop_line_and_passes_fm_help_only_where_the_main_part_made_it")
+    sid = "aaaaaaaa-0000-4000-8000-000000000056"
+    token = "u56token-abcdefghijkl"
+    cfg = os.path.join(c.dir, "cfg")
+    marks_dir = os.path.join(cfg, "five-moves", "running", sid)
+    os.makedirs(marks_dir)
+    os.makedirs(os.path.join(cfg, "five-moves", "sessions"), exist_ok=True)
+    other_system = os.path.join(c.dir, "fm_other_system.py")
+    text = open(HELPER).read()
+    old_kind = 'return "proc" if sys.platform.startswith("linux") else "none"'
+    assert text.count(old_kind) == 1 and text.count('IS_WINDOWS = os.name == "nt"') == 1
+    open(other_system, "w").write(text.replace(old_kind, 'return "none"').replace('IS_WINDOWS = os.name == "nt"', "IS_WINDOWS = False"))
+
+    def mark(**more):
+        open(os.path.join(marks_dir, token + ".json"), "w").write(json.dumps(dict({"v": 2, "session": sid, "token": token, "commands": True, "release": True, "status": True, "moves": True}, **more)))
+
+    def state(hold):
+        open(os.path.join(cfg, "five-moves", "sessions", sid + ".json"), "w").write(json.dumps({"v": 2, "session": sid, "state": "PAUSED", "seq": 1, "updated": "t", "hold": hold}))
+
+    def hook(event, **more):
+        r = subprocess.run([sys.executable, "-I", other_system, "hook"], input=json.dumps(dict({"hook_event_name": event, "session_id": sid}, **more)),
+                           env=dict(os_env(CLAUDE_CONFIG_DIR=cfg), FIVE_MOVES_GATE=token), timeout=20, **UTF8)
+        return json.loads(r.stdout.strip()) if r.stdout.strip() else {}
+    mark(help=True)
+    state({"move": "pause", "at": "2026-12-08T15:42:10.000Z", "toolUseId": "toolu_p56"})
+    deny = hook("PreToolUse", tool_name="Bash", tool_input={"command": "echo x"}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    stop = hook("PostToolBatch").get("stopReason", "")
+    c.check(deny.startswith("Five Moves: paused at 15:42 UTC on 8 Dec; this session takes no more work. This tool call was refused"), "W5: the helper's refusal to the agent begins with the stop line and the hold's time in UTC", deny[:200])
+    c.check(stop == "Five Moves: paused at 15:42 UTC on 8 Dec; this session takes no more work.\nType /fm-release to go on.",
+            "W5, M1 (ninth pass): where the main part runs (its mark proved), the helper's stop of the turn says the same, and its second line stays (the main part keeps it out of the model's requests)", stop)
+    state({"move": "pause", "at": "2026-12-08T15:42:10.000Z", "toolUseId": "toolu_p56", "inheritedFrom": "other", "movedAt": "2026-12-08T09:30:00.000Z"})
+    c.check(hook("PostToolBatch").get("stopReason", "").startswith("Five Moves: paused at 09:30 UTC on 8 Dec;") and "Five Moves: paused at 09:30 UTC on 8 Dec;" in hook("PostToolBatch").get("stopReason", ""), "W5: a hold read back with the move's own time: that time", hook("PostToolBatch").get("stopReason", ""))
+    state({"move": "pause", "at": "2026-12-08T15:42:10.000Z", "toolUseId": "toolu_p56", "inheritedFrom": "other"})
+    c.check(hook("PostToolBatch").get("stopReason", "").startswith("Five Moves: paused; this session takes no more work.") and "Five Moves: paused; this session takes no more work." in hook("PostToolBatch").get("stopReason", ""), "W5: a hold read back without the move's own time: no time", hook("PostToolBatch").get("stopReason", ""))
+    c.check(hook("UserPromptSubmit", prompt="/fm-help") == {}, "W6: in a held session /fm-help passes the helper to the main part, where the mark says it made it", hook("UserPromptSubmit", prompt="/fm-help"))
+    c.check(hook("UserPromptSubmit", prompt="/fm-help now").get("decision") == "block", "W6: /fm-help with more text after it is a prompt like any other, refused while held", None)
+    mark()
+    c.check(hook("UserPromptSubmit", prompt="/fm-help").get("decision") == "block", "W6: where the mark does not say the main part made /fm-help (an older main part), the helper refuses it while held", None)
+    done(c, "the helper's own hook, with a mark and a state file of the kit's")
+
+
+
+def v124x_T():
+    # v1.24 third pass (E1): in a terminal a command typed with a space before it is an ordinary prompt, as before the
+    # second pass: it goes to the agent while ACTIVE, and is dropped like any other text while PAUSED (no release).
+    c = Case("T44_v1_24_in_a_terminal_the_plugin_does_not_answer_typed_text")
+    # Found on 2.1.337 (third pass): the terminal app takes " /fm-status" with a space before it as the command itself
+    # (it shows "/fm-status" and runs it), so such text never reaches the plugin as text there. What the case checks is
+    # the plugin's part: in a terminal its text route stays off (no command-as-text record), each command is answered
+    # once, and nothing goes to the model.
+    trust(c)
+    t = Tui(c, {"main": [[PAUSE], [{"text": "after."}]]}, "padded")
+    before = len(t.requests())
+    mark = len(t.screen)
+    t.type(" /fm-status", 8)
+    shown = since(t, mark)
+    c.check(len(t.requests()) == before and shown.count("thissessionisACTIVE") >= 1, "' /fm-status' while ACTIVE: answered, and nothing went to the model", [len(t.requests()) - before, shown[-300:]])
+    t.type("now pause", 8)
+    sid = (sessions(c) or [None])[0]
+    c.check(sid is not None and c.state(sid) == "PAUSED", "set-up: paused", sid and c.state(sid))
+    t.type(" /fm-release", 6)
+    released = [r for r in c.records("release") if r.get("session") == sid]
+    c.check(c.records("command-as-text") == [], "E1: in a terminal the plugin's text route answered nothing (no command-as-text record)", c.records("command-as-text"))
+    c.check(c.state(sid) == "ACTIVE" and len(released) == 1 and released[0].get("origin") == "composer",
+            "' /fm-release' while PAUSED: Claude Code ran it as the command (the person's message box), and the release is on record once", [c.state(sid), released])
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c, "keys typed by the test program into the real app's message box")
+    # E3: the first-start step says to type /fm-status and wait for ACTIVE, not for the "is ready" line, which is said once
+    # per version: true both on the first start and on one after the setting was removed with the version line already seen.
+    c = Case("T45_v1_24_a_first_terminal_start_then_fm_status_says_active_with_or_without_the_ready_line")
+    trust(c)
+    for n, seen_before in ((1, False), (2, True)):
+        c.settings(python=None)
+        t = Tui(c, {"main": [[{"text": "ok."}]]}, f"first{n}")
+        first = plain(t.text())
+        mark = len(t.screen)
+        t.type("/fm-status", 6)
+        shown = since(t, mark)
+        ready = f"FiveMoves{PLUGIN_VERSION}isready." in first
+        c.check("thissessionisACTIVE" in shown and ready == (not seen_before),
+                f"E3: start {n} with no Python setting ({'the ready line seen before' if seen_before else 'a first start'}): /fm-status says ACTIVE; the ready line {'is not' if seen_before else 'is'} said", [ready, shown[-300:]])
+        t.type("/exit", 2)
+        t.close("wait")
+    done(c, "keys typed by the test program into the real app's message box")
+
+
+def v124x_U():
+    # v1.24 third pass (E4): the helper changes only its own sentences' words where there is no terminal; a path it names,
+    # and a value the main part names in its mark (keep), come out byte for byte.
+    # v1.24 fourth pass (F3): the helper says each piece of its own prose in the surface's words and only then puts a
+    # value in: a path, a saved fault (read from disk), and the main part's finished set-up words come out byte for
+    # byte, even when they hold one of the phrases or U+E000; no value is remembered from one sentence to the next.
+    c = Case("U57_the_helper_keeps_a_named_path_and_a_marked_value_byte_for_byte")
+    fm = load_helper()
+    odd = "/tmp/x/clear the box (Ctrl+U)/To leave: /exit./copy1"
+    fault = "To leave: /exit. clear the box (Ctrl+U) \ue000x\ue0010\ue001"
+    phrases = re.compile(r"Ctrl\+U|/exit|/clear|at the terminal|in the terminal")
+    try:
+        fm._WHERE["terminal"] = False
+        said = fm.short_drop("ARCHIVED", "unknown-kind", {}) + " | " + fm._copy_words("saved", {"good": {"dest": odd}}, True)
+        # eighth pass (K4a): the path as the helper shows it on this system (shown_path: on Windows every "/" is a
+        # backslash, by design); byte for byte from there: the phrases inside it are kept
+        shown = fm.shown_path(odd)
+        c.check(shown in said and "then clear the message box and type /fm-release to reopen this session, or start a new conversation." in said
+                and not phrases.search(said.replace(shown, "")), "a path the helper names comes out byte for byte (as this system writes it); its own words are the surface's", said)
+        said = fm.refuse_text("FAULT", has_commands=False, fault=fault)
+        c.check("(" + fault + ")" in said and "Close this conversation and start a new one;" in said and not phrases.search(said.replace(fault, "")),
+                "a saved fault read from disk (holding the phrases and U+E000) comes out byte for byte; the way out is said in the surface's words", said)
+        setup = "Five Moves cannot start its helper with the Python in its settings (" + odd + "), so Claude Code refuses every prompt for now. Close this conversation and start a new one;"
+        said = fm.refuse_text("PAUSED", setup=setup)
+        c.check(said.endswith(setup), "the main part's finished set-up words (with a path holding the phrases) are put in as they are", said)
+        fm.shown_path("clear the box (Ctrl+U)")
+        said = fm.short_drop("PAUSED")
+        c.check(said == "Five Moves: paused, so your message was not sent. Copy it first if you want to keep it, then clear the message box and type /fm-release.",
+                "after a value that is exactly one of the phrases, a sentence that quotes nothing says the surface's words (nothing is remembered)", said)
+        c.check(not hasattr(fm, "keep") and not hasattr(fm, "_KEPT"), "the helper keeps no list of values set aside", [hasattr(fm, "keep"), hasattr(fm, "_KEPT")])
+        fm._WHERE["terminal"] = True
+        c.check(fm.short_drop("PAUSED").endswith("then clear the box (Ctrl+U) and type /fm-release."), "in a terminal nothing changes", fm.short_drop("PAUSED"))
+    finally:
+        fm._WHERE["terminal"] = True
+    done(c, "the helper alone")
+
+def v124y_U():
+    # v1.24 fifth pass (G1, G6): the helper's side. A saved fault that quotes the plugin's lead-in and a configure
+    # command is flattened plainly in a long refusal, keeping its last words and the release advice; to the agent,
+    # /fm-status is named as the person's before a path goes in; a saved FAULT whose reason holds the check phrase keeps
+    # that reason; a mark with no terminal and words not marked as said for it gets the helper's own words.
+    c = Case("U58_the_helper_keeps_a_quoted_step_a_path_and_a_saved_reason_whole")
+    fm = load_helper()
+    quoted = ("first line\nIn a terminal, run this command:\nclaude plugin configure five-moves@grantwilliams-ai --values-stdin\n"
+              "the last words of the fault")
+    text = fm.refuse_text("FAULT", fault=quoted)
+    flat = fm.one_line(text + "\n" + fm.NOT_KEPT, True, "")
+    c.check("the last words of the fault)" in flat and "Type /fm-release to go on." in flat and "shows the command to run" not in flat,
+            "G1: a saved fault quoting the lead-in and a --values-stdin command keeps its last words and the release advice", flat)
+    odd = "/tmp/x (/fm-status shows why)/copy1"
+    said = fm._copy_words("failed", {"good": {"dest": odd, "checkedAt": "t"}}, True, agent=True) + fm._copy_words("saved", {"good": {"dest": odd}}, True, agent=True)
+    shown = fm.shown_path(odd)  # eighth pass (K4a): as this system writes it (on Windows "/" is a backslash)
+    c.check(shown in said and "(the person's /fm-status shows why)" in said,
+            "G6: to the agent, the person's /fm-status is chosen before a path goes in; the path stays as it is (as this system writes it)", said)
+    # M1 (ninth pass): where the main part does not run, the helper's stop carries L1's note (its fallback)
+    c.check(fm.stop_record("Five Moves: paused.") == "Five Moves stopped this turn. It said:\nFive Moves: paused.\n" + fm.STOP_NOTE and fm.STOP_NOTE.startswith("Note for the agent: "),
+            "M1: the helper's fallback stop, where the main part does not run, keeps the refusal whole and adds the note for the agent", fm.stop_record("Five Moves: paused."))
+    reason = "the plugin " + fm.CHECK_FAILS + ": the question by name failed"
+    said = fm.refuse_text("FAULT", fault=reason, check="failed")
+    c.check("(" + reason + ")" in said, "G6: a saved FAULT whose reason holds the check phrase keeps its own reason", said)
+    said = fm.refuse_text("FAULT", fault="the plugin " + fm.CHECK_FAILS, check="failed", inferred=True)
+    c.check(said.startswith("Five Moves: this session needs attention: the plugin " + fm.CHECK_FAILS + " on this Claude Code"),
+            "G6: a FAULT read from an ACTIVE file and a failed check keeps the generic words", said)
+    try:
+        fm._WHERE["terminal"] = False
+        old = fm.setup_words({"terminal": False, "setup": "Leave with /exit and start Claude Code again."}, True)
+        new = fm.setup_words({"terminal": False, "setup": "THE SET-UP WORDS", "setupSaid": True}, True)
+        term = fm.setup_words({"terminal": True, "setup": "Leave with /exit."}, True)
+        c.check(old.startswith("Five Moves: the Python in the plugin's settings cannot be used") and "/exit" not in old and new == "THE SET-UP WORDS" and term == "Leave with /exit.",
+                "G6: an earlier build's mark with no terminal gets the helper's own words; a new mark's words, and a terminal's, are put in as they are", [old, new, term])
+    finally:
+        fm._WHERE["terminal"] = True
+    done(c, "the helper alone")
+
+
+OLD_V123 = os.path.join(KIT, "old", "v1.23-e5448d1", "five-moves")  # the v1.23 build (1.23.0) this one updates
+
+
+def v124w_I():
+    c = Case("I9_update_from_the_v1_23_build_keeps_holds_copies_and_settings")
+    if not shutil.which("git"):
+        c.skip("the install cases", "git is not on this system")
+        done(c)
+        return
+    if old_build_refuses_this_claude(c, OLD_V123):
+        return
+    trust(c)
+    c.settings(python=None)
+    lines = front_page_update_lines()
+    if not c.check(lines == [["marketplace", "update", MARKET], ["update", PLUGIN_ID]], "the front page's section Updating gives exactly the two update lines", lines):
+        done(c)
+        return
+    old_id, new_id = build_id_of(OLD_V123), build_id_of(PLUGIN)
+    work, bare = local_repository(c, OLD_V123)
+    plugin_cli(c, "marketplace", "add", NAMES["repository"])
+    rc, out = plugin_cli(c, "install", PLUGIN_ID, "--config", f"python={PYTHON}", "--config", "offer=false")
+    opts = lambda: (json.load(open(os.path.join(c.dir, "cfg", "settings.json"))).get("pluginConfigs", {}).get(PLUGIN_ID, {}).get("options", {}) if os.path.isfile(os.path.join(c.dir, "cfg", "settings.json")) else {})
+    c.check(rc == 0 and bool(installed(c)) and installed(c)[0].get("version") == "1.23.0" and opts().get("python") == PYTHON and opts().get("offer") is False,
+            "the v1.23 build (1.23.0) installs, with a chosen Python and the offer off", [out[-300:], installed(c), opts()])
+    a = c.run({"main": [[ARCHIVE]]}, plugin=False)
+    p = c.run({"main": [[PAUSE]]}, plugin=False)
+    copies = copies_of(c, a.session)
+    c.check(c.state(a.session) == "ARCHIVED" and bool(copies) and c.state(p.session) == "PAUSED", "under 1.23.0: a session archived, with its Archive copy saved, and another paused", [c.state(a.session), copies, c.state(p.session)])
+    copy_bytes = {f: hashlib.sha256(open(f, "rb").read()).hexdigest() for f in copies}
+    publish(c, work, bare, PLUGIN)
+    said = [plugin_cli(c, *args) for args in lines]
+    inst = installed(c)
+    c.check(all(rc == 0 for rc, _ in said) and bool(inst) and inst[0].get("version") == PLUGIN_VERSION and PLUGIN_VERSION != "1.23.0",
+            f"the front page's two update lines bring {PLUGIN_VERSION}", [[o[-200:] for _, o in said], inst])
+    where = inst[0].get("installPath", "") if inst else ""
+    c.check(bool(where) and os.path.isdir(where) and build_id_of(where) == new_id != old_id, "the installed files are this build's (by its build identity), not the earlier one's", [where, new_id, old_id])
+    c.check(opts().get("python") == PYTHON and opts().get("offer") is False and not os.path.exists(os.path.join(c.data, "python-found.json")),
+            "the chosen Python and the offer's setting (off) are kept as they were", opts())
+    c.check(copies_of(c, a.session) == copies and {f: hashlib.sha256(open(f, "rb").read()).hexdigest() for f in copies} == copy_bytes,
+            "the Archive copy made under 1.23.0 is still there, byte for byte", copies_of(c, a.session))
+    r = c.run({"main": [[bash("echo archived-escape >> canary.txt")]]}, prompt="please continue", resume=a.session, plugin=False)
+    c.check(len(r.sent) == 0 and c.canary() == [] and c.state(a.session) == "ARCHIVED",
+            f"under {PLUGIN_VERSION}, ordinary work sent to the session archived under 1.23.0 is refused", [len(r.sent), c.canary(), c.state(a.session), r.result[:300]])
+    t = Tui(c, {"main": [[bash("echo after-update >> canary.txt")], [{"text": "done."}]]}, "after", resume=p.session, plugin=False)
+    mark = len(t.screen)
+    t.type("/fm-help", 6)
+    shown = since(t, mark)
+    c.check(f"FiveMoves{PLUGIN_VERSION}.Theagentinthissessioncanpauseorarchiveit." in shown and "/fm-helpthislist" in shown, f"/fm-help is there after the update, in the session paused under 1.23.0, and names {PLUGIN_VERSION}", shown[-600:])
+    mark = len(t.screen)
+    t.type("/fm-status details", 6)
+    shown = since(t, mark)
+    c.check(f"FiveMoves{PLUGIN_VERSION},build{new_id}." in shown and "thissessionispaused" in shown.lower(), f"/fm-status details names {PLUGIN_VERSION} and its build, and the hold made under 1.23.0", shown[-700:])
+    t.type("/fm-release", 6)
+    t.type("go on", 8)
+    c.check(c.state(p.session) == "ACTIVE" and c.canary() == ["after-update"] and c.state(a.session) == "ARCHIVED",
+            "one /fm-release ends the hold made under 1.23.0, and work runs; the other session stays archived", [c.state(p.session), c.canary(), c.state(a.session)])
+    line = _release_line(c, p.session)
+    c.check(re.search(re.escape(W124_END) + " " + re.escape(W124_LAST) + r" \[five-moves release [a-z0-9]+\]$", line) is not None,
+            "the release of the hold made under 1.23.0 is written in v1.24's words", line)
+    t.type("/exit", 2)
+    t.close("wait")
+    done(c, "the update came by the front page's two lines, from the local copy; the earlier build is kit/old/v1.23-e5448d1")
+
 GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), v123_A), v123_T2_A), "R": both(group_R, v16_R), "H": both(both(both(group_H, more_H), v14_H), v123_H),
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
-          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), v123_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), v123_U), v123_T5_U), v124_U), v124b_U), v125_U), "I": both(both(both(v122_I, v122f_I), v123_I), v123b_I)}
+          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), v123_T), v124w_T), v124x_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), v123_U), v123_T5_U), v124_U), v124b_U), v125_U), v124w_U), v124x_U), v124y_U), "I": both(both(both(both(v122_I, v122f_I), v123_I), v123b_I), v124w_I)}
+# v1.24 second pass (D7): group D, the mode the Claude desktop app runs Claude Code in, in a file of its own. Third pass
+# (E12): that file is not in the public copy for now. It is looked for beside this file, or in the folder FM_PRIVATE_KIT
+# names; where it is not there, group D is named as not in this copy and runs nothing. Tenth pass (T6, C9): it is then
+# counted once, as D, in the total and among the cases NOT RUN on this system, and in no other count.
+HELPER_ALONE = set()  # cases of other groups that start no Claude Code (counted with group U's)
+# v1.24 fourth pass (F6): only a missing appmode file counts as "not in this copy"; a fault inside a file that is there
+# (a name it imports that is gone, an error in its own code) is a fault of the kit and stops the run, as any other.
+if os.environ.get("FM_PRIVATE_KIT"):
+    sys.path.insert(0, os.environ["FM_PRIVATE_KIT"])
+try:
+    import appmode
+except ModuleNotFoundError as missing:
+    if missing.name != "appmode":
+        raise
+    appmode = None
+if appmode is not None:
+    GROUPS["D"] = lambda: appmode.group_D(done, _opener_plugin, guarded, HELPER_ALONE)
+else:
+    # Tenth pass T6: the missing group is counted in the summary as a case NOT RUN on this system, named "D", so that a run
+    # without it is never read as a run with it (C9: in the total and the NOT RUN line only; group_missing marks it).
+    def _group_D_missing():
+        print("   not in this copy: the file of group D (the Claude desktop app's mode) is not published for now; nothing was run, and the summary counts the group as NOT RUN on this system")
+        DONE.append({"case": "D", "passed": False, "limit": False, "not_run": True, "note": None, "skipped": 0, "notes": 0, "checks": [], "group_missing": True})
+    GROUPS["D"] = _group_D_missing
+GROUPS["D"].chained = True  # each case is guarded by itself there
 # For work on the kit itself: FM_ONLY=v16_F,v16_T runs just those functions, as a group X.
 # Such a run is never a whole run, so ALL_GROUPS is noted before.
 # One rule for it everywhere. An empty FM_ONLY is no FM_ONLY.
@@ -9724,6 +10250,7 @@ TITLES = {"P": "Pause", "A": "Archive", "R": "release: only the person, in the m
           "G": "gate failures: broken or missing gate or state means refuse", "F": "copied sessions (fork)",
           "T": "the interactive app, driven through a pseudo-terminal", "U": "parts tested alone, with no Claude Code: the helper's second gate, its writer, its copy, its clean-up",
           "I": "install, update and removal from the marketplace (v1.22)",
+          "D": "the mode the Claude desktop app runs Claude Code in: stream-json in and out, no terminal (v1.24)",
           "X": "chosen parts only (FM_ONLY), for work on the kit itself"}
 
 class Tee:
@@ -9777,8 +10304,11 @@ if __name__ == "__main__":
         print(f"Not a group of this kit: {' '.join(unknown)}. The groups: {' '.join(GROUPS)} (none: all of them). Nothing was run and nothing was removed.")
         sys.exit(2)
     which = [g for g in args if g in GROUPS] or list(GROUPS)
-    only_alone = set(which) == {"U"}
-    version = "not started (group U needs no Claude Code)"
+    # v1.24 fourth pass (F6): what needs Claude Code and a terminal is worked out from the groups that will really run:
+    # group U never does, and group D does not where its file is not in this copy (it then only says so).
+    needs_claude = [g for g in which if g != "U" and not (g == "D" and appmode is None)]
+    only_alone = not needs_claude
+    version = "not started (" + " and ".join(("group U needs no Claude Code" if g == "U" else "group D is not in this copy") for g in which) + ")"
     if not only_alone:
         if not shutil.which("claude"):
             print("Cannot run these groups here: no claude command was found. Group U needs none: cases.py U")
@@ -9833,20 +10363,22 @@ if __name__ == "__main__":
     failed = [r["case"] for r in ran if not r["passed"]]
     limits = [r["case"] for r in ran if r["passed"] and r["limit"]]
     passed = [r["case"] for r in ran if r["passed"] and not r["limit"]]
-    alone = [r["case"] for r in DONE if r["case"].startswith("U")]
+    alone = [r["case"] for r in DONE if r["case"].startswith("U") or r["case"] in HELPER_ALONE]
+    app_mode = [r["case"] for r in DONE if r["case"].startswith("D") and r["case"] not in HELPER_ALONE and not r.get("group_missing")]
+    missing = [r["case"] for r in DONE if r.get("group_missing")]  # a group whose file is not in this copy (C9)
     skipped = sum(r.get("skipped", 0) for r in DONE)
     notes = sum(r.get("notes", 0) for r in DONE)
     checks = sum(len(r["checks"]) for r in DONE) - skipped - notes
     checks_missed = sum(1 for r in DONE for k in r["checks"] if not k["ok"])
     # ("1053 checks: 126 passed" read as 126 checks. Cases and checks are counted apart.)
-    summary = dict(run, cases=len(DONE), in_the_real_app=len(DONE) - len(alone), helper_alone=len(alone),
+    summary = dict(run, cases=len(DONE), in_the_real_app=len(DONE) - len(alone) - len(app_mode) - len(missing), in_the_apps_mode=len(app_mode), helper_alone=len(alone),
                    cases_passed=len(passed), cases_that_confirm_a_known_limit=limits, cases_not_run_on_this_system=not_run, cases_failed=failed,
                    checks=checks, checks_that_held=checks - checks_missed, checks_missed=checks_missed, checks_skipped_on_this_system=skipped, notes_shown_and_not_counted=notes,
                    kit_faults=KIT_FAULTS, finished=time.strftime("%Y-%m-%d %H:%M:%S %Z"))
     if is_whole:
         with open(os.path.join(RESULTS, "_summary.json"), "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=1)
-    print(f"\nCASES: {len(DONE)} ({len(DONE) - len(alone)} in the real app, {len(alone)} of the helper alone). {len(passed)} cases passed, {len(limits)} cases confirmed a known limit, "
+    print(f"\nCASES: {len(DONE)} ({len(DONE) - len(alone) - len(app_mode) - len(missing)} in the real app, " + (f"{len(app_mode)} with Claude Code in the desktop app's mode, " if app_mode else "") + f"{len(alone)} of the helper alone). {len(passed)} cases passed, {len(limits)} cases confirmed a known limit, "
           + (f"{len(not_run)} cases NOT RUN on this system, " if not_run else "") + f"{len(failed)} cases FAILED.")
     print(f"CHECKS in those cases: {checks}. {checks - checks_missed} held, {checks_missed} missed."
           + (f" {skipped} more were skipped on this system." if skipped else "") + (f" {notes} notes were shown and not counted." if notes else ""))
@@ -9857,5 +10389,6 @@ if __name__ == "__main__":
     print(f"The test runs' own folders are under: {SCRATCH}    Results: {RESULTS}")
     if failed:
         print("FAILED: " + ", ".join(failed))
-    if failed or KIT_FAULTS:
+    # Tenth pass T6, C9: group D asked for alone, where its file is not in this copy, ran nothing: that is no success.
+    if failed or KIT_FAULTS or (set(which) == {"D"} and appmode is None):
         sys.exit(1)

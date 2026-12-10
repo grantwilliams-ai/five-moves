@@ -45,7 +45,9 @@ ALLOWED = {("POST", "/v1/messages"), ("POST", "/v1/messages/count_tokens")}
 # Dollars per million tokens: (input, output, cache read).
 # Claude Opus 5.5 is $4 input / $20 output / $0.20 cache read (0.05x input); 5-minute cache
 # writes cost 1.25x input and 1-hour cache writes cost 2.0x input. Sonnet 5.5 is half of each.
-# A model whose name has neither word in it is counted at the Opus price, so the estimate errs high.
+# A model whose name has neither word in it is counted at the Opus price, so the estimate errs high;
+# its log line then says "price_fallback" (eighth pass, S10), and the runner's summary says so. Claude
+# Haiku 5.5 is not on this list: no price for it is written in docs/RUNNER.md.
 PRICES = {"opus": (4.0, 20.0, 0.20), "sonnet": (2.0, 10.0, 0.10)}
 CACHE_WRITE_5M = 1.25
 CACHE_WRITE_1H = 2.0
@@ -165,15 +167,24 @@ def write_log(rec):
         f.write(json.dumps(rec) + "\n")
 
 
+def listed_price(model):
+    """The price list's word for this model, or None (then the Opus price is used)."""
+    return next((word for word in PRICES if word in (model or "").lower()), None)
+
+
 def price_of(model):
-    for word, price in PRICES.items():
-        if word in (model or "").lower():
-            return price
-    return PRICES["opus"]
+    return PRICES[listed_price(model) or "opus"]
 
 
 def has_usage(u):
     return isinstance(u, dict) and any(k in u for k in USAGE_KEYS)
+
+
+def has_final_count(u):
+    """Eighth pass, S12: a usage that carries the final output-token count (a whole number, not a
+    true/false). Only then has the answer's final usage arrived."""
+    v = u.get("output_tokens") if isinstance(u, dict) else None
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
 def cost(model, usage):
@@ -293,7 +304,7 @@ class Usage:
                 if isinstance(ev.get("message"), dict):
                     self.take(ev["message"].get("usage"))
                 self.take(ev.get("usage"))
-                if ev.get("type") == "message_delta" and has_usage(ev.get("usage")):
+                if ev.get("type") == "message_delta" and has_final_count(ev.get("usage")):
                     self.final = True
 
     def _decode(self, chunk, final=False):
@@ -334,7 +345,7 @@ class Usage:
                 body = json.loads(self.buf or b"{}")
                 if isinstance(body, dict):
                     self.take(body.get("usage"))
-                    self.final = has_usage(body.get("usage"))
+                    self.final = has_final_count(body.get("usage"))
             except Exception:
                 pass
         return dict(self.usage)
@@ -381,6 +392,8 @@ def record_done(entry, fault=None, interrupted=False):
             extra["interrupted"] = True
         if unknown:
             extra["cost_unknown"] = True
+        if rec["path"] == "/v1/messages" and listed_price(rec["model"]) is None:
+            extra["price_fallback"] = True  # counted at the Opus price: the model is not on the price list
         write_log(dict(rec, forwarded=True, status=status, usage=usage, usd=round(usd, 6), total_usd=round(totals["usd"], 6),
                        total_forwarded=totals["forwarded"], end=time.time(), **extra))
 

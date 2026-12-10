@@ -1,14 +1,15 @@
 # Using Five Moves on Windows
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This page is for using the plugin on Windows. People who test the plugin use another page,
 [WINDOWS.md](WINDOWS.md). That page is not part of installing.
 
 Install it with the two lines on the [front page](../README.md#install). Open PowerShell first if you are
 not already in it: press the Windows key, type `PowerShell`, and press Enter. Command Prompt is not that
-window. Windows Terminal is fine if its shell is PowerShell. Use Claude Code in the terminal: the desktop app and VS Code have not been
-tried with Five Moves. If the second install line fails because Claude Code is older than 2.1.336, the
+window. Windows Terminal is fine if its shell is PowerShell. Use Claude Code in the terminal, or in the Claude desktop app
+after one start in the terminal (the front page's install steps include it). VS Code has not been tried with
+Five Moves. If the second install line fails because Claude Code is older than 2.1.335, the
 front page says what to do.
 
 The person can reopen an archived session by typing `/fm-release`. In a terminal, Ctrl+C does not copy. It
@@ -17,7 +18,7 @@ and choose Copy. On Windows Terminal, Ctrl+C copies only when text is already hi
 
 ## What it needs on Windows
 
-- **Claude Code 2.1.336 or later**, found by its name. If the terminal says "claude is not recognized",
+- **Claude Code 2.1.335 or later**, found by its name. If the terminal says "claude is not recognized",
   see [below](#if-the-terminal-says-claude-is-not-recognized). If you have just
   installed Python and the plugin does not find it, close every terminal window and open a new one, then
   start Claude Code again.
@@ -29,7 +30,7 @@ and choose Copy. On Windows Terminal, Ctrl+C copies only when text is already hi
   first start: the `py` launcher, then `python` and `python3` on the PATH, then python.org's own folders
   (such as `%LOCALAPPDATA%\Programs\Python\Python313`). It does not look in the install manager's folders
   (`%LOCALAPPDATA%\Python\`). Set "Python 3 program" by hand there: `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH replaced by that full path, and the whole `"python=PATH"` in double quotes if the path holds a space.
-  It saves the one it found. A Python from the Microsoft Store is taken too, but that way has not been tried on Windows yet.
+  It saves the one it found. A Python from the Microsoft Store may be found too, if it passes the plugin's checks, but that way has not been tried on Windows yet.
   A Store stand-in, or a Python 2, that does not start does not hide "older than 3.10" or "inside the folder".
 
 ### If the terminal says "claude is not recognized"
@@ -83,7 +84,7 @@ than the last Archive until the next `/fm-open`. The page says it contains priva
 | "Five Moves needs Python 3 and found none it can use" | Install Python 3.10 or later from python.org, then start Claude Code again. |
 | "Five Moves found only Python older than 3.10" | Install Python 3.10 or later, then start Claude Code again. This still shows when another candidate, such as the Store stand-in, did not start. |
 | "set Python 3 program" (the step in a message) | The message gives the command: `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH the full path, and the whole `"python=PATH"` in double quotes if the path holds a space. |
-| "could not save it" on a `claude -p` run | The message also says "Starting Claude Code once in a terminal without -p also works: Five Moves then finds Python and saves the setting itself." That is true on a new computer, and after you remove the plugin and install it again. |
+| "Five Moves needs one start in a terminal first" on a `claude -p` run | Open a terminal, type `claude`, then type `/fm-status`. When it says ACTIVE, type `/exit`. That is needed on a new computer, and after you remove the plugin and install it again. |
 | "... is a starter or a wrapper, not the Python program itself" | Run the line the message gives. It names the program the starter (`py.exe`, say) runs. |
 | "... is on a network path" or "is written in Windows' long-path or device form" | Set a Python on this computer's own disk, written plainly (starting `C:\`). |
 | Anything else | The full list is on [the plugin's page](../five-moves/README.md#what-you-see-what-to-do). `/exit` or Ctrl-C twice always close Claude Code. |

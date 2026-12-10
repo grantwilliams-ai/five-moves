@@ -9,7 +9,10 @@ so that a page cannot fall behind unseen:
     heading of that page;
   - every message that says work stays refused gives the command that turns the plugin off, and both front
     pages give it;
-  - both front pages name every command the plugin makes.
+  - both front pages name every command the plugin makes;
+  - the front page's removal starts with the two uninstall lines; the optional move of the copies (on
+    docs/REMOVING_SAVED_COPIES.md) deletes nothing and stops at the first error;
+  - no page holds a "GOES HERE" or "GO HERE" marker in square brackets.
 
     python -X utf8 kit/agree.py       prints one line per check and ends with 0 only when every check held
 
@@ -23,6 +26,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 PAGES = ["README.md", "five-moves/README.md"] + sorted("docs/" + n for n in os.listdir(os.path.join(ROOT, "docs")) if n.endswith(".md"))
 OFF = "claude plugin disable five-moves@grantwilliams-ai"
 REPO_URL = "https://github.com/grantwilliams-ai/five-moves"
+# The pages the repository ships (Markdown and HTML, the kit's old builds apart), for the marker check (tenth pass E4).
+SHIPPED_PAGES = ["CONTRIBUTING.md", "README.md", "SECURITY.md", "docs/CREDITS.md", "docs/DAILY_USE.md", "docs/HISTORY.md", "docs/HOW_IT_WORKS.md",
+                 "docs/LIMITS.md", "docs/REMOVING_SAVED_COPIES.md", "docs/REPORTING.md", "docs/RUNNER.md", "docs/TESTING.md", "docs/THE_OFFER.md",
+                 "docs/USING_ON_WINDOWS.md", "docs/WINDOWS.md", "docs/WINDOWS_RUNS.md", "five-moves/README.md",
+                 "kit/WINDOWS.md", "kit/reading/Archive sample.html", "kit/reading/Helper sample.html"]
 
 
 def text(path):
@@ -146,6 +154,26 @@ def main():
         t = text(page)
         check(all(f"| `/{n}`" in t for n in names), f"{page}'s table names every command the plugin makes ({', '.join(names)})", [n for n in names if f"| `/{n}`" not in t])
 
+    # v1.24 third pass (E13): the old rules do not come back on a current page (the history page keeps its history).
+    STALE = ["counts only when accepted through the terminal app's message box", "typed by itself in the terminal's message box",
+             "and other prompts sent by a script are refused", "names the one command that sets it", "Which of the four commands exist",
+             "fifteen to twenty lines", "In the desktop app and in VS Code, a command may not arrive", "refuses every message in the app",
+             'wait for "Five Moves', "Commands answered in this launch"]
+    # 2026-12-09 (front page F4): "Five Moves works in the Claude desktop app" left this list. The front page now says, on
+    # purpose, that this release runs in the desktop app; the try by hand is the project manager's marker on that page.
+    found = [(page, old) for page in PAGES if not page.endswith("HISTORY.md") for old in STALE if old in " ".join(text(page).split())]
+    check(not found, "no current page says the old terminal-only rules or the old first-start step", found)
+
+    # v1.24 second pass (D5): the words said where there is no terminal are the same pairs, in the same order, in the
+    # main part (NO_TERMINAL_WORDS in register.ts) and in the helper (NO_TERMINAL_WORDS in fm.py).
+    pair = r'"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"'
+    ts_block = ts.split("export const NO_TERMINAL_WORDS", 1)[-1].split("\n]\n", 1)[0]
+    py_block = py.split("\nNO_TERMINAL_WORDS = [", 1)[-1].split("\n]\n", 1)[0]
+    ts_pairs = re.findall(r"\[" + pair + r"\]", ts_block)
+    py_pairs = re.findall(r"\(" + pair + r"\)", py_block)
+    check(len(ts_pairs) >= 10 and ts_pairs == py_pairs, f"the words for no terminal are the same {len(ts_pairs)} pairs, in the same order, in register.ts and fm.py",
+          [p for p in ts_pairs if p not in py_pairs] + [p for p in py_pairs if p not in ts_pairs])
+
     # Sixth pass H2 (Astra 2): where the testing page's "This build" names a Windows run, no page says this build
     # has not run on Windows.
     build = text("docs/TESTING.md").split("## This build", 1)[-1].split("\n## ", 1)[0]
@@ -157,9 +185,14 @@ def main():
 
     # Sixth pass H1 (Astra 1): the front page's removal keeps the copies by default; the optional move goes to a new
     # folder and stops at the first error; the delete is a step of its own; the last /fm-open comes before /exit.
+    # 2026-12-09 (front page F4): the two uninstall lines and the /fm-open before /exit stay on the front page; the
+    # optional move and the delete moved, word for word, to docs/REMOVING_SAVED_COPIES.md, and are checked there.
     rem = text("README.md").split("## Removing it", 1)[-1].split("\n## ", 1)[0]
     blocks = re.findall(r"```(\w+)\n(.*?)```", rem, re.S)
     first = [b.strip() for _, b in blocks[:2]]
+    kept = text("docs/REMOVING_SAVED_COPIES.md")
+    check("](../README.md#removing-it)" in kept and "](docs/REMOVING_SAVED_COPIES.md)" in rem, "the front page's removal and docs/REMOVING_SAVED_COPIES.md link to each other")
+    blocks = re.findall(r"```(\w+)\n(.*?)```", kept, re.S)
     check(first == ["claude plugin uninstall five-moves@grantwilliams-ai", "claude plugin marketplace remove grantwilliams-ai"],
           "the front page's removal starts with the two uninstall lines and nothing else", first)
     check(rem.find("/fm-open") != -1 and rem.find("/fm-open") < rem.find("/exit"), "the last /fm-open is offered before /exit and the uninstall")
@@ -178,6 +211,27 @@ def main():
             rc = subprocess.run(["bash", "-c", line], env={"HOME": home, "PATH": os.environ.get("PATH", "")}, capture_output=True).returncode
             check(rc != 0 and os.path.isdir(os.path.join(src, "archives", "s1")),
                   "run in a throwaway home where five-moves-kept is already there, the Linux move stops and moves nothing", rc)
+
+    # Tenth pass T7, C10, E4: a release does not ship a page that still holds a "GOES HERE" or "GO HERE" marker in square
+    # brackets. The pages read: the Markdown and HTML files Git tracks, where Git's top folder is this project's own
+    # (the kit's old builds apart); elsewhere (an exported copy, perhaps inside another repository) the shipped pages
+    # named in SHIPPED_PAGES, each of which must be there. Where Git is used, every page it tracks must be named there too.
+    import subprocess
+    git = lambda *a: subprocess.run(["git", "-C", ROOT, *a], capture_output=True, timeout=60, check=True).stdout
+    try:
+        is_ours = os.path.realpath(git("rev-parse", "--show-toplevel").decode("utf-8").strip()) == os.path.realpath(ROOT)
+        tracked = git("ls-files", "-z").decode("utf-8").split("\0") if is_ours else []
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        is_ours, tracked = False, []
+    from_git = sorted(p for p in tracked if p.endswith((".md", ".html")) and not p.startswith("kit/old/"))
+    pages = from_git if is_ours else SHIPPED_PAGES
+    gaps = [p for p in SHIPPED_PAGES if not os.path.isfile(os.path.join(ROOT, p))] + ([p for p in from_git if p not in SHIPPED_PAGES] if is_ours else [])
+    markers = []
+    for page in pages:
+        if os.path.isfile(os.path.join(ROOT, page)):
+            t = text(page)
+            markers += [f"{page}:{t.count(chr(10), 0, m.start()) + 1}" for m in re.finditer(r"\[[^\[\]]*\bGO(?:ES)?\s+HERE\b[^\[\]]*\]", t)]
+    check(not markers and not gaps, f"no page holds a GOES HERE or GO HERE marker in square brackets ({len(markers)} found)", markers + [f"not as listed: {p}" for p in gaps])
 
     held = sum(results)
     print(f"CHECKS: {len(results)}. {held} held, {len(results) - held} missed.")

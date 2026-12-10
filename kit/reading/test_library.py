@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import importlib.util
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
@@ -48,14 +49,14 @@ class LibraryTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
 
-    def make_copy(self, name, *, minutes=0, body=None, legacy=False):
+    def make_copy(self, name, *, minutes=0, body=None, legacy=False, more=(), renderer=render):
         folder = self.folder / name
         if body is None:
             shutil.copytree(HELPER_SAMPLE, folder)
         else:
             folder.mkdir()
-            write_lines(folder / "session.jsonl", message("user", body))
-        page, _ = render(folder)
+            write_lines(folder / "session.jsonl", message("user", body), *(message("assistant", m) for m in more))
+        page, _ = renderer(folder)
         if legacy:
             page = page.replace(
                 b'<p class="subhead"><a href="../../../saved-conversations.html">All saved conversations</a></p>\n',
@@ -124,7 +125,7 @@ class LibraryTests(unittest.TestCase):
         self.assertNotIn(b"../../../saved-conversations.html", data)
 
     def test_changed_page_is_reported_and_falls_back_to_an_earlier_checked_copy(self):
-        older = self.make_copy("Earlier copy", body="Earlier checked text")
+        older = self.make_copy("Earlier copy", body="Earlier checked text", more=("Second", "Third"))
         newest = self.make_copy("Newest copy", minutes=1, body="Original view")
         newest_path = newest.folder / PAGE_NAME
         newest_path.write_bytes(newest_path.read_bytes().replace(b"Original view", b"Untrusted edit"))
@@ -136,6 +137,10 @@ class LibraryTests(unittest.TestCase):
         self.assertIn(b"Earlier checked text", data)
         self.assertIn(b"Read an earlier copy", data)
         self.assertIn(b"<summary>Other copies of this conversation (", data)  # folded (Claude's v1.23 change)
+        # K1: the row's date and words are the newest copy's, so no length is taken from the earlier view.
+        catalog = data[:data.index(b"</ol>")]
+        self.assertNotIn(b'<p class="length">', catalog)
+        self.assertIn(b'<span class="length">3 messages</span>', data)  # the earlier view says its own length
 
     def test_a_good_newest_copy_is_the_only_view_included(self):
         oldest = self.make_copy("Oldest folder", body="Oldest view")
@@ -216,7 +221,7 @@ class LibraryTests(unittest.TestCase):
         small = self.make_copy("Small copy", body="Small checked view")
         data, result = self.library(LibraryConversation("large", "Huge opening", [huge]),
                                     LibraryConversation("small", "Small opening", [small]),
-                                    max_bytes=16 << 10)
+                                    max_bytes=20 << 10)  # (v1.24: the one style sheet is larger)
         self.check_document(data)
         self.assertEqual((result.listed, result.included), (2, 1))
         self.assertIn(b"did not fit within", data)
@@ -287,6 +292,58 @@ class LibraryTests(unittest.TestCase):
         self.assertIn(b"&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt; &amp; goodbye", data)
         self.assertIn(reading.html(folder).encode(), data)
         self.assertIn(b'Literal href=&quot;#top&quot;', data)
+
+    def test_rows_state_length_and_views_carry_no_second_mark(self):
+        # v1.24: a row says how long the conversation is, from its checked view; a page made before v1.24 (no
+        # length, no mark) is still taken in; each view's own Five Moves mark is left out (the list has one).
+        newest = self.make_copy("New page", minutes=1, body="New view")
+        older = self.make_copy("Older page", body="Older view")
+        path = older.folder / PAGE_NAME
+        made = path.read_bytes()
+        brand = made[made.index(b'<p class="brand">'):]
+        old = made.replace(brand[:brand.index(b"\n") + 1], b"", 1).replace(b'<span class="length">', b"<span>", 1)
+        path.write_bytes(old)
+        older = replace(older, sha256=sha256(old).hexdigest())
+        data, result = self.library(LibraryConversation("a", "New opening", [newest]),
+                                    LibraryConversation("b", "Older opening", [older]))
+        self.check_document(data)
+        self.assertEqual(result.included, 2)
+        self.assertIn(b'<p class="words" dir="auto">New opening</p><p class="length">1 message</p>', data)
+        self.assertIn(b'<p class="words" dir="auto">Older opening</p><p class="copy">', data)
+        self.assertEqual(data.count(b'<p class="brand">'), 1)
+        self.assertIn(b"Older view", data)
+
+    def test_pages_made_by_older_builds_are_taken_in_and_listed(self):
+        # K3: real pages of the v1.22 and v1.23 reading page (the kit's copies of those builds), not edited new ones.
+        here = Path(__file__).resolve().parent.parent / "old"
+        groups, olds = [], {}
+        for number, build in enumerate(("v1.22-0d8ac36", "v1.23-e5448d1")):
+            name = f"old_reading_{number}"
+            spec = importlib.util.spec_from_file_location(name, here / build / "five-moves" / "hooks" / "reading.py")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module  # its dataclasses look their module up there
+            spec.loader.exec_module(module)
+            self.addCleanup(sys.modules.pop, name, None)
+            copy = self.make_copy(f"Made by {build}", minutes=number, renderer=module.render)
+            olds[build] = (copy.folder / PAGE_NAME).read_bytes()
+            groups.append(LibraryConversation(build, f"Opening {build}", [copy]))
+        for page in olds.values():
+            self.assertNotIn(b'<p class="brand">', page)  # really an older page
+            self.assertIn(b"Line 5 of", page)
+        data, result = self.library(*groups)
+        self.check_document(data)
+        self.assertEqual((result.listed, result.included), (2, 2))
+        catalog = data[:data.index(b"</ol>")]
+        self.assertNotIn(b'<p class="length">', catalog)
+        self.assertEqual(catalog.count(b"The reading page matches Five Moves"), 2)
+        for prefix in ("copy-1-", "copy-2-"):
+            self.assertIn(f'<section class="library-copy" id="{prefix}top">'.encode(), data)
+            self.assertIn(f'href="#{prefix}conversation-2"'.encode(), data)
+            self.assertIn(f'id="{prefix}move-heading"'.encode(), data)
+        self.assertEqual(data.count(b"<h2>Copy saved "), 2)
+        self.assertIn(b"Line 5 of", data)  # the old line references, shown as they were
+        self.assertIn(b"Read Helper pause task", data)
+        self.assertNotIn(b"../../../saved-conversations.html", data)
 
     def test_empty_library_and_impossibly_small_limit(self):
         data, result = self.library()

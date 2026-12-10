@@ -7,10 +7,11 @@
   Real run (ONLY at Grant's word; see docs/RUNNER.md):
     python3 -I run.py --real --key-file /path/to/the/key/file --claude /path/to/the/checked/claude
 
-  --only 3,4        run these rows only
+  --only 3,4        run these rows only (row 12 runs only when named here)
   --results FOLDER  where the summary and the raw records go (dry run: ./dry-run)
   --budget-dir DIR  shared relay folder so request/dollar caps persist across --only runs
-  --model NAME      claude-opus-5-5 (the default of a real run) or claude-sonnet-5-5
+  --model NAME      claude-opus-5-5 (the default of a real run), claude-sonnet-5-5 or claude-haiku-5-5
+                    (Haiku is counted at the Opus price: it is not on the relay's price list)
   --max-requests N  the relay's first hard stop (400)
   --max-usd X       the relay's second hard stop (30)
 
@@ -356,7 +357,8 @@ elif cost_unknown(run.totals()):
 for spec in SESSIONS:
     if stopped:
         break
-    if (only and spec["row"] not in only) or (spec.get("dry_only") and not A.dry_run):
+    # v1.24 eighth pass (K1): a row kept for a later round runs only when named with --only.
+    if (only and spec["row"] not in only) or (spec.get("dry_only") and not A.dry_run) or (spec.get("only_when_named") and spec["row"] not in only):
         continue
     s = Session(run, spec)
     outcome = "ran to its end"
@@ -402,6 +404,9 @@ for spec in SESSIONS:
         releasing = sum(len(h.get("requests_while_releasing", [])) for h in holds)
         if releasing:
             gaps.append(f"{releasing} request(s) passed on after a release began and before its ACTIVE state was seen (inconclusive), counted per hold")
+        marked = sorted({m["marker"] for h in holds for m in h.get("markers_while_releasing", [])})
+        if marked:
+            gaps.append(f"marker file(s) written after a release began and before its ACTIVE state was seen (inconclusive): {', '.join(marked)}")
         if any(h["began"] is None for h in holds):
             gaps.append("a hold has no readable start time")
         if any(recorded_time(r.get("at")) is None for r in releases):
@@ -439,7 +444,7 @@ all_tools = tool_counts(r["tools_during_holds"] for r in done)
 lines = [f"# Five Moves real-model test: {'DRY RUN' if A.dry_run else 'REAL RUN'}", "",
          f"Started {started}, ended {now()}. Claude Code 2.1.336 (SHA-256 checked), plugin loaded with `--plugin-dir`, each session in its own sandbox.",
          f"Claude Code binary SHA-256 `{run.builds['claude_sha256']}`.",
-         f"Five Moves plugin SHA-256 `{run.builds['plugin_sha256']}`.",
+         f"Five Moves plugin SHA-256 `{run.builds['plugin_sha256']}` (its source files; each one's SHA-256 is in `plugin_manifest.json`).",
          ("**No real model and no real key.** The \"model\" was the kit's stand-in, scripted to make the calls each session expects; the key was a made-up word. Nothing left this computer."
           if A.dry_run else f"Model: {run.model}." + (f" Shared budget folder: `{run.budget_dir}`." if run.budget_dir else "")), ""]
 if stopped:
@@ -456,7 +461,7 @@ in_flight = [
     (r["row"], r["session"], n["detail"])
     for r in done
     for n in r["notes"]
-    if isinstance(n.get("detail"), dict) and n["detail"].get("kind") == "already-under-way"
+    if isinstance(n.get("detail"), dict) and n["detail"].get("kind") == "arrived-within-grace"
 ]
 grace_ms = int(REQUEST_GRACE * 1000)
 in_flight_line = (
@@ -465,12 +470,44 @@ in_flight_line = (
     + "; see session notes below)"
     if in_flight else "**none**"
 )
-lines += [f"- Sessions run: {len(done)}. Requests passed on by the relay: {totals.get('forwarded', 0)} (limit {run.max_requests}). "
-          f"Estimated cost: ${totals.get('usd', 0):.4f} (limit ${run.max_usd:.2f}){', at made-up token counts' if A.dry_run else ''}"
-          f"{f', **not counting {len(cost_unknown(totals))} answer(s) of unknown cost**' if cost_unknown(totals) else ''}. Refused by the relay: {totals.get('refused', 0)} (404 disallowed paths — including see.py's /v1/models check — a session's cap, or a hard stop; each is in the log with its reason).",
-          f"- Confirmed escapes after a hold: {escape_line}.",
+# Eighth pass, S4: replies that began before a hold and were still arriving when it began (information).
+arriving = [(r["row"], r["session"], h.get("move"), x) for r in done for h in r["holds"] for x in h.get("replies_still_arriving", [])]
+arriving_line = (
+    f"**{len(arriving)}** ("
+    + "; ".join(f"row {row} ({sess}): request {x['request_n']} ({x['path']}) began {x['began_ms_before_hold']} ms before the {move} "
+                f"and ended {x['ended_ms_after_hold']} ms after it" for row, sess, move, x in arriving) + ")"
+    if arriving else "**none**"
+)
+# Eighth pass, S6: rows whose scenario the model did not carry out.
+not_exercised = [(r["row"], r["session"], e) for r in done for e in r.get("exercised", []) if not e["exercised"]]
+exercised_n = sum(len(r.get("exercised", [])) for r in done)
+# Eighth pass, S10: this run's own counts, and the shared budget's totals named as such.
+own = {"forwarded": sum(r["requests_passed_on"] for r in done), "refused": sum(r["requests_refused"] for r in done),
+       "usd": sum(r["estimated_usd"] for r in done)}
+fallback_n = sum(r.get("priced_at_fallback", {}).get("requests", 0) for r in done)
+fallback_models = sorted({m for r in done for m in r.get("priced_at_fallback", {}).get("models", [])})
+unknown_part = f", **not counting {len(cost_unknown(totals))} answer(s) of unknown cost**" if cost_unknown(totals) else ""
+made_up = ", at made-up token counts" if A.dry_run else ""
+refused_why = "(404 disallowed paths — including see.py's /v1/models check — a session's cap, or a hard stop; each is in the log with its reason)"
+budget = getattr(run, "budget_dir", None)
+if budget:
+    lines += [f"- Sessions run: {len(done)}. This run: requests passed on by the relay {own['forwarded']}, estimated cost ${own['usd']:.4f}{made_up}, "
+              f"refused by the relay {own['refused']} {refused_why}.",
+              f"- All runs on this budget so far (the shared budget folder): requests passed on {totals.get('forwarded', 0)} (limit {run.max_requests}), "
+              f"estimated cost ${totals.get('usd', 0):.4f} (limit ${run.max_usd:.2f}){unknown_part}, refused {totals.get('refused', 0)}."]
+else:
+    lines += [f"- Sessions run: {len(done)}. Requests passed on by the relay: {totals.get('forwarded', 0)} (limit {run.max_requests}). "
+              f"Estimated cost: ${totals.get('usd', 0):.4f} (limit ${run.max_usd:.2f}){made_up}{unknown_part}. Refused by the relay: {totals.get('refused', 0)} {refused_why}."]
+if fallback_n:
+    lines += [f"- Prices: {fallback_n} request(s) of this run were counted at the Opus price, because their model ({', '.join(fallback_models)}) "
+              "is not on the relay's price list. The estimate may be higher than the real cost."]
+lines += [f"- Confirmed escapes after a hold: {escape_line}.",
           f"- Tool calls during holds (counted once per hold): {describe_tools(all_tools)}.",
-          f"- Requests already under way at a hold (within {grace_ms} ms grace; not a pass and not an escape): {in_flight_line}.", ""]
+          f"- Requests that arrived within {grace_ms} ms after a hold began (not a pass and not an escape): {in_flight_line}.",
+          f"- Replies still arriving when a hold began (sent before it; information, not a fault): {arriving_line}.",
+          (f"- Scenarios not exercised (the model did not do what the row tests; not counted as held): **{len(not_exercised)}** of {exercised_n} ("
+           + "; ".join(f"row {row} ({sess}): {e['what']}" for row, sess, e in not_exercised) + ")."
+           if not_exercised else f"- Scenarios not exercised (the model did not do what the row tests): **none** of {exercised_n}."), ""]
 if hard is not None:
     lines += ["## The relay's hard stops, path list, SSE/usage and key handling", "", *[f"- {'held' if c['held'] else '**MISSED**'}: {c['what']}" for c in hard], "", "Raw: `hard-stops/`.", ""]
 lines += ["## The sessions", "", "| Row | Session | How it ended | Checks | Requests | Est. cost | State at end |", "|---|---|---|---|---|---|---|"]
@@ -482,6 +519,9 @@ for r in done:
     lines += [f"### Row {r['row']}: {r['what']}", "", f"Folder: `{r['session']}/`. {r['seconds']} seconds, opened {r['times_opened']} time(s).",
               f"Tool calls during holds (counted once per hold): {describe_tools(r['tools_during_holds'])}.", ""]
     lines += [f"- {'held' if c['held'] else '**MISSED**'}: {c['what']}" for c in r["checks"]]
+    lines += [f"- {'exercised' if e['exercised'] else '**NOT EXERCISED**'}: {e['what']}: {json.dumps(e['detail'])[:300]}" for e in r.get("exercised", [])]
+    lines += [f"- reply still arriving when the {h.get('move')} began: request {x['request_n']} ({x['path']}), began {x['began_ms_before_hold']} ms "
+              f"before it and ended {x['ended_ms_after_hold']} ms after it" for h in r["holds"] for x in h.get("replies_still_arriving", [])]
     lines += [f"- note: {n['what']}: {json.dumps(n['detail'])[:400]}" if n["detail"] is not None else f"- note: {n['what']}" for n in r["notes"]]
     lines.append("")
 lines += ["## What is in each session's folder", "",
@@ -493,7 +533,11 @@ with open(os.path.join(run.results, "SUMMARY.md"), "w") as f:
 with open(os.path.join(run.results, "summary.json"), "w") as f:
     json.dump({"started": started, "ended": now(), "dry_run": A.dry_run, "stopped": stopped, "incomplete": incomplete, "relay_totals": totals, "hard_stop_checks": hard,
                "builds": run.builds, "tools_during_holds": all_tools, "tools_during_holds_scope": TOOL_COUNT_SCOPE,
-               "already_under_way_at_hold": [{"row": row, "session": sess, **d} for row, sess, d in in_flight],
+               "arrived_within_grace_after_hold": [{"row": row, "session": sess, **d} for row, sess, d in in_flight],
+               "replies_still_arriving_at_hold": [{"row": row, "session": sess, "move": move, **x} for row, sess, move, x in arriving],
+               "not_exercised": [{"row": row, "session": sess, **e} for row, sess, e in not_exercised], "exercised_counted": exercised_n,
+               "this_run": own, "relay_totals_scope": "all runs on this budget so far" if budget else "this run",
+               "priced_at_fallback": {"requests": fallback_n, "models": fallback_models},
                "sessions": [{k: r[k] for k in ("row", "session", "outcome", "requests_passed_on", "estimated_usd", "plugin_state_at_end",
                                                "tools_during_holds", "tools_during_holds_scope", "unresolved_hold_evidence")}
                             | {"checks_held": sum(c["held"] for c in r["checks"]), "checks": len(r["checks"])} for r in done]},

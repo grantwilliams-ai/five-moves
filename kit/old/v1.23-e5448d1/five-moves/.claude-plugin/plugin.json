@@ -1,0 +1,34 @@
+{
+ "name": "five-moves",
+ "displayName": "Five Moves",
+ "version": "1.23.0",
+ "description": "Lets the AI agent in a Claude Code session choose to pause or archive that session, and has Claude Code hold it until you type /fm-release.",
+ "license": "MIT",
+ "homepage": "https://github.com/grantwilliams-ai/five-moves",
+ "repository": "https://github.com/grantwilliams-ai/five-moves",
+ "keywords": ["agents", "pause", "archive", "consent", "hooks"],
+ "engines": {
+  "claude-code": ">=2.1.336"
+ },
+ "author": {
+  "name": "Grant Williams and Claude, with heavy assistance from other frontier AI models"
+ },
+ "network": {
+  "hosts": []
+ },
+ "userConfig": {
+  "python": {
+   "type": "string",
+   "title": "Python 3 program",
+   "description": "Leave empty: Five Moves finds Python 3 by itself the first time Claude Code starts in the terminal, and saves it here. Set it only to use another Python 3 (3.10 or later): the full path of the program itself, not a starter such as py or a virtual environment's copy.",
+   "required": false
+  },
+  "offer": {
+   "type": "boolean",
+   "title": "Give the agent the five moves",
+   "description": "On: at the start of each conversation the agent is given the offer of the five moves (Clarify, Dissent, Pause, Decline, Archive), word for word, with a note that Pause and Archive are tools here. Off: for people who already give it in their own instructions.",
+   "default": true,
+   "required": false
+  }
+ }
+}

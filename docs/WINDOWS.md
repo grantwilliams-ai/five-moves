@@ -1,6 +1,6 @@
 # Running the kit on Windows
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 This page is for people who test the plugin. To install and use Five Moves on Windows, see
 [USING_ON_WINDOWS.md](USING_ON_WINDOWS.md). The log of past Windows runs is kept apart, in
@@ -18,7 +18,8 @@ user name. Read it first. A vulnerability is not an issue: see [SECURITY.md](../
   `WindowsApps` in it is the Microsoft Store's stub, and is often not a working Python.
 - **Git for Windows**, on `PATH`, for group I (install, update, removal).
 - **`pywinpty==3.1.2`**, for the cases that drive the interactive app. It is not a need of the plugin.
-- **Claude Code 2.1.337 or 2.1.336**, the versions the plugin was tested on. The kit runs `claude` from
+- **Claude Code 2.1.337 or 2.1.336.** The plugin also supports 2.1.335 (tested on Linux; which tests ran on
+  each version: `docs/TESTING.md`). On Windows the project ran 2.1.337 and 2.1.336. The kit runs `claude` from
   `PATH`. The project's runs took the file from Anthropic's release site
   (`https://downloads.claude.ai/claude-code-releases/` plus the version, then the platform and the file
   name) and checked it against that release's own `manifest.json` before using it. Do not run Anthropic's

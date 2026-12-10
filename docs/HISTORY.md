@@ -1,10 +1,196 @@
 # Five Moves: version history
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
-The current release is 1.23.0. The sections for v1.23 and v1.22 are the record of those versions. Everything below the v1.22 section is a record of older pages, kept as they were, including pages that said the project was not released.
+The current release is 1.24.0. The sections for v1.24, v1.23 and v1.22 are the record of those versions. Everything below the v1.22 section is a record of older pages, kept as they were, including pages that said the project was not released.
 
 Everything that was said version by version on the pages up to v1.21 is kept here, as it was, so that nothing of the record is lost. The newest is at the top. Where an older page spoke of Windows in the present, it now says when that was true: v1.22 ran on Windows on 2026-12-05 (see `WINDOWS_RUNS.md`, the log of those runs, not the current kit guide). Records that were kept outside the repository are not named here; what they showed is said where they were cited.
+
+## v1.24 (2026-12-08): 1.24.0, six changes of words and `/fm-help`
+
+From three outside reads of the real-model round of 2026-12-08 (GPT-6.2 Astra, Gemini 4 Neon, Mistral Large 4).
+Grant approved the words. No change to when a hold is made, kept or released. Version 1.24.0, as a new command
+makes a new version.
+
+- **The agent is told the Archive copy's status at a release.** After an Archive, the line the agent reads (the
+  conversation row, and a helper's release note) says the copy's status at that moment: "The Archive copy was saved
+  and checked at <time>.", the plugin's existing words for a copy not saved, or "The status of the Archive copy
+  could not be read just now." After a Pause and an Archive alike it ends "Earlier messages about the hold describe
+  it as it was then." The row's opening and its mark are as before, and rows written by v1.23 and earlier are
+  still read.
+- **"Nothing refused while it was held is run again." is now "Anything turned away while it was held is not sent
+  again."**, for the agent and the person.
+- **A background task's notice turned away during a hold has its own words:** "Five Moves: paused. A background
+  task finished and its notice was held back. Type /fm-release to go on." (archived: "... Type /fm-release to
+  reopen this session, or /clear for a new one."). Before, it said "your message was not sent ... clear the box
+  (Ctrl+U)" when nobody had typed. The person's own message keeps its words.
+- **The person's own screens say "You" and the local time.** The answer to `/fm-release` says "You ended the
+  Pause ..." or "You reopened this session ...", and times on the person's screens read "3:42 PM", with the day
+  when it is not today ("8 Dec, 3:42 PM"). What the agent reads keeps "the person" and UTC; `/fm-status details`
+  keeps the exact UTC times.
+- **The stop line carries its time:** "Five Moves: paused at 15:42 UTC on 8 Dec; this session takes no more
+  work." (and "archived at ..."), so that read after a release it is plainly about then. The line under it is as
+  before. The supervised runner reads both forms as a refusal.
+- **`/fm-help`** lists the commands, in every state; it starts nothing and changes nothing. The first-start line
+  now says "Type /fm-help to see the commands." Kit I9 updates from the v1.23 build (kept in
+  `kit/old/v1.23-e5448d1`) by the front page's two lines, with holds, an Archive copy and settings kept.
+
+**Second pass (2026-12-08): the Claude desktop app.** From Grant Williams's try of v1.23 in the desktop app, a
+reproduction of the app's mode, and two outside designs (GPT-6.2 Astra, Kimi K3.1 Pro). Grant's decision: the app
+accepts a typed `/fm-release` when Claude Code marks it as the person's, with the limit stated plainly. Still
+1.24.0.
+
+- **The commands also work as typed text.** Where Claude Code did not run a typed `/fm-status`, `/fm-status
+  details`, `/fm-release`, `/fm-open`, `/fm-report` or `/fm-help` as a command (in the app, a conversation's first
+  message), the plugin answers the whole text itself, by the same code and rules; nothing of it reaches the
+  model. The commands are also made earlier at the start, before the search for Python.
+- **Words true where they are shown.** Where Claude Code says there is no terminal (the app, `claude -p`, the SDK),
+  the plugin says "clear the message box", "close this conversation" and "start a new conversation" in place of
+  Ctrl+U, `/exit` and `/clear`. The terminal keeps its words.
+- **The first start with no terminal** is refused, once, with one step: one start in a terminal.
+- **`/fm-report`** says where it runs and how the commands were answered.
+- **Claude Code 2.1.335**, the app's own copy, is now the lowest version (it was 2.1.336). Kit group D
+  (the app's mode; its file is not in the public copy for now) runs the app's mode; one of its cases shows the limit: a program that imitates the app can end a
+  hold.
+
+**Third pass (2026-12-08): what two outside reads of the second pass found** (GPT-6.2 Astra, Kimi K3.1 Pro).
+Still 1.24.0.
+
+- **In a terminal nothing changes:** a command typed as text is answered by the plugin only where Claude Code did
+  not say the session draws in a terminal. In a terminal such text is an ordinary message, as before.
+- **"The commands were made" and "a typed command is answered here" are two facts:** the running mark carries
+  the second by itself, and a session whose `/fm-release` could not be made is still told the way that works.
+- **The first-start step no longer waits for the "is ready" line** (said once per version): it says to type
+  `/fm-status` and wait for ACTIVE. Said once for a message, a held session included. `/fm-report`'s lines for
+  it agree with each other.
+- **Only the plugin's own sentences are said in other words where there is no terminal;** a note, a path, an
+  error's text or a command to copy put into them is shown as it is.
+- **`/fm-report`:** "Commands answered since Five Moves last loaded".
+- **The kit:** more exact checks of what reaches the model and of the first message, and every process a case
+  starts is closed after it. The file of group D is kept out of the public copy for now.
+
+**Ninth pass (2026-12-09): a narrow check** (GPT-6.2 Astra). Still 1.24.0. Words marked new await Grant's OK.
+
+- **Five Moves' own stop of a turn is left out of the model's requests** (Grant's second try showed that a note round
+  it was not enough): Claude Code asks the plugin about the kept stop before storing it, and the plugin leaves its
+  own out. The stop says Grant's approved words again. Where the main part does not run, the helper's stop carries a
+  note for the agent (new words): a request read with it means that hold has ended. In a terminal the stop's reason
+  is no longer drawn under "PostToolBatch hook stopped Claude"; the plugin's own line above it stays.
+- **A release that took effect while a newer move holds the session again (new words)** says, in the conversation
+  and to a helper agent, which hold ended and which stands; only the holds it covers are cleared from what the
+  plugin keeps.
+- **The window that loses** confirms the state under the lock after it checks the winner, and its record, answer and
+  line under the prompt follow that state; at the retry limit it says only that this attempt made no release.
+- **A read-back that settles nothing** is said as that, and the line under the prompt says the session needs
+  attention; a state read back by the helper is taken as checked UTF-8 text.
+- **The prompt guard's own failure** is shown as the plugin's line too where there is no terminal.
+- **Small:** row 12 of the runner judges the answer by itself; "Loaded from" names the place that is known.
+
+**Eighth pass (2026-12-09): Grant's own try in the desktop app.** Still 1.24.0. Words marked new await Grant's OK.
+
+- **The stop of a turn says when it was true (new words).** Claude Code keeps the text with which the plugin stops
+  a turn and sends it with the next request, last, after the release note and the person's message (seen in the
+  try on 2.1.335, and by the kit in the app's mode on 2.1.335, 2.1.337 and 2.1.340, and in a terminal on 2.1.337). In the try
+  the agent read it as a standing state and asked for a second release. The stop now says the time it was made,
+  what it said then, and that a later Five Moves note saying ACTIVE again means the hold is over. The release note
+  is unchanged. (Ninth pass: the dated frame is gone; the plugin leaves its own stop out of the model's requests.)
+- **A dropped message's reason is also the plugin's own line where there is no terminal,** once per message (the
+  short words where they apply): the desktop app shows Claude Code's own line only as "Prompt blocked by a hook".
+- **`/fm-report`'s "Loaded from"** names a folder that a marketplace on this computer names (ninth pass: the place
+  that is known, not how it was installed).
+- **The first-start step (new words)** no longer asks for a new conversation (the open one takes work once the
+  terminal start has saved the setting), and says to type `/exit` in that terminal.
+- **The kit:** D14 to D17 (what the request after a release and after a reopen brings, and in what order; the
+  dropped message's line; a conversation refused at first start that takes work once the setting is saved
+  elsewhere); T21 checks the same request in a terminal; the stand-in logs what each request newly brings, in
+  order. The real-model runner has a row 12 (after a release, does the agent know?), prepared and not run.
+- **Windows (from the run of 2c54a0b):** three kit checks expect a path as the helper shows it on that system; the
+  runner records relative paths with "/" everywhere; its two relay tests are skipped where the relay cannot run (it
+  listens on a Unix socket, and the runner is Linux only).
+
+**Seventh pass (2026-12-09): the release command closed** (GPT-6.2 Astra). Still 1.24.0.
+
+- **A release's read-back is judged by all the state says.** This release named in the state read back, as its
+  last release or among the ended holds, means it took effect, even under a newer move: the release is kept,
+  noted and recorded, and where a newer move holds the session again the person is told so and that hold stands.
+  The very state the write tried to replace means it did not. ACTIVE by another valid release of this hold is
+  answered as two releases at once. Anything else is "not known", and the release file is kept.
+- **Every release the state names for a hold is looked at,** not only the first; only ids checked and found
+  without a valid file of their own are set aside, and newly named ones are checked before anything is written.
+- **A damaged original replaced by a write whose answer was lost** is recorded and said, as on the ordinary path;
+  the window that loses two releases at once clears its line under the prompt; the locked read does not wait on a
+  pipe.
+- **Python lines:** a changed setting's outcome is kept apart from its value (a setting set to the word "empty"
+  is shown as that); a check that could not finish keeps what it found and is said in `/fm-status details` and
+  `/fm-report` for what is missing.
+- **Known and left for a later version:** the completion routine for a release cut short (see LIMITS); two
+  terminal starts at once both trying the owed save of the Python setting; a setting value that itself quotes a
+  whole repair block; a case-owned supervisor for D8's process groups.
+- **The kit:** D7 counts its readiness check on the command route only and looks for the report's whole last
+  line; D1 checks the wait before its third send; the private check's folder mode fails on a missing root, raises
+  walk errors and reads linked folders as links.
+
+**Sixth pass (2026-12-09): a closing read** (Kimi K3.1 Pro). Still 1.24.0.
+
+- **A write failure that can come after the state was replaced is read back too:** any failure of the state write
+  other than "changed" or "busy" (an error that comes after the file was replaced, as leaving the lock can raise;
+  the helper's folder sync keeps its own error) takes the fifth pass's read-back, so a release that took effect is
+  never withdrawn.
+- **Two releases at once:** the earlier release counts only when its own release file is there for this session and
+  covers this hold; without it, the second command makes an ordinary release of its own.
+- **A setting changed while the plugin looked for a Python** is said as that in `/fm-status details` and
+  `/fm-report`, not as "not set" or as a setting that does not pass.
+- **Known and left:** a release cut short after its state is saved (before its note and record row are written)
+  is not finished later, and a release whose outcome was "not known" and that later reads ACTIVE keeps its
+  "not known" row; see LIMITS.
+- **The kit:** D1 waits for the commands before a text-first Report's second, bare send; D8 stops each of its
+  process groups whether or not the system shows its processes.
+
+**Fifth pass (2026-12-09): a third read** (GPT-6.2 Astra). Still 1.24.0.
+
+- **A note or a saved fault is never laid out as a repair step.** Only the plugin's own set-up step of this launch
+  is laid out as one on a single line; a note or a fault that quotes the step's words is flattened plainly, and keeps
+  its last words and the way on after it.
+- **A release whose state write has no clear answer is read back.** If the helper fails or runs out of time while
+  it writes the state, the plugin reads the state under the writer's lock: if it names this release, the release
+  happened and is answered as one; if not, nothing changed; if it cannot be read, the release file is kept and the
+  person is told the outcome is not known and how to see it.
+- **Two releases at once end a hold once,** where the hold has an id to match (a damaged state, or an old held state
+  with no hold id, gives the check nothing to match). The second finds the hold already ended by the first, makes no
+  second release (no state change, no note, no release row; its record has one "release-not-needed" row), and says
+  so.
+- **Words that outlive a start.** The descriptions of the commands and of the two moves say "in the message box"
+  everywhere, so a later start on another surface finds them right; a save of the Python setting owed by a start
+  with no terminal is made by a later start in a terminal in the same loaded plugin.
+- **The Python lines of `/fm-status details` and `/fm-report` come from a record of the last check,** not from a
+  message's wording: a Python that passed is never reported as "none passed".
+- **Smaller:** the agent's "(the person's /fm-status shows ...)" is chosen before a path goes in; the second guard
+  says a saved fault's own reason as the main part does; an earlier build's running mark with no terminal gets the
+  second guard's own words. The fourth pass's "shown as it is, whatever it holds" holds for the words for no
+  terminal only: they never change a value put into a sentence, and the display limits (one line, shortening, a
+  note stored trimmed) apply as before.
+- **The kit:** U58; group D tells a command's route by its answer, sends a bare report once the commands are there
+  before it asks for both routes, matches the person's text and tool results by their own blocks, looks for a
+  replayed command in every user message of the next request, checks Help's list and Report's end, compares the
+  whole box in D12, and runs each of D8's programs in a process group of its own, which its clean-up waits for and
+  checks gone.
+
+**Fourth pass (2026-12-09): a second read of the third pass** (GPT-6.2 Astra). Still 1.24.0.
+
+- **The words for no terminal are chosen where each sentence is made.** The plugin's own words are said in the
+  words of where they are shown, and only then is a note, a path, a saved fault or an error's text put in. Such
+  a value is shown as it is, whatever it holds; nothing is set aside and nothing is remembered from one sentence
+  to the next. The main part and the helper do it alike.
+- **In a terminal the helper answers raw text as the main part does:** Claude Code runs the commands there
+  itself, so text that reads as a command is an ordinary message to the helper too, refused while a session is
+  held. A running mark of an older build keeps the earlier rule.
+- **Where the session draws is set at every start** (a terminal, no terminal, or not said); a start that does
+  not say no longer keeps what the start before it said.
+- **The first-start screens agree:** `/fm-status details` says, as the report does, that a Python was found and
+  passed and could not be saved there; a saved setting that no longer passes is not called "not set".
+- **The kit:** the check for the held-back field is a private script now; group D's checks are stricter (which
+  route a first command takes, which request answers which message, what is scanned is first found, each
+  program a case starts is waited for); a fault inside group D's file is a fault, not "not in this copy".
 
 ## v1.23 (2026-12-07): 1.23.0, the repair round after the recon audit
 

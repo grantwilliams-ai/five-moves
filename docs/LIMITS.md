@@ -1,8 +1,64 @@
 # Five Moves: the full list of limits
 
-Five Moves, v1.23. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
 Everything known that the plugin does not do, or does only in part. The front page names the few a person must know first.
+
+## New in v1.24: the Claude desktop app
+
+A hold ends only by a deliberate act through Claude Code's person channel; a program built to imitate that
+channel could do the same.
+
+- **A program that imitates the desktop app can end a hold.** A release counts only when Claude Code marks the
+  message as the person's own: `/fm-release` typed by itself in the message box. In a terminal, Claude Code sets
+  that mark itself. In the mode the Claude desktop app uses there is no terminal: the program that feeds Claude Code
+  its messages (the app) declares which of them are the person's, and Claude Code passes that on. So a program
+  written to imitate the app can end a hold, one the agent itself started before its move included. The project
+  has a test of this limit; it is not published yet. Scheduled tasks, background task notices, messages from other sessions and ordinary scripts
+  (`claude -p`, the SDK) are still refused. Five Moves is a tool for people who mean to honour it, not a lock.
+- **The first start needs a terminal.** With no terminal Claude Code does not let a plugin save its setting, so
+  the Python setting cannot be saved from the desktop app. Until one start in a terminal has saved it, every
+  ordinary message in the app is refused (the commands still answer), and the refusal says the one step (open a
+  terminal, type `claude`, then `/fm-status`; when it says ACTIVE, type `/exit` in that terminal; then send the
+  message again). The open conversation takes work then: Claude Code loads the plugin again in it once the setting
+  is saved (seen in the app and in the kit), so no new conversation is needed.
+  The step does not wait for the "is ready" line, which is said once per version. It is said once for a message,
+  as the answer to it, not at the start too, also for a held session.
+- **The commands as typed text.** In the app a conversation starts with its first message, and the plugin makes
+  its commands just after, so a command typed as the first message may not be a command yet. Five Moves then
+  answers the command itself, by the same rules (a release and `/fm-open` only from the person's message box,
+  with nothing after them). That answer is the plugin's own line, Claude Code's box for the prompt says "Five
+  Moves answered /fm-status. Nothing was sent to the agent.", and nothing of it goes to the model. In a terminal
+  the plugin does not answer such text: there it is an ordinary message, as before. In the kit's
+  runs of the app's mode the commands were there at the first message too; how the app draws these lines was not
+  seen by the kit, only what Claude Code sends the app.
+- **Words for no terminal.** Where Claude Code says at the start that there is no terminal (the desktop app, a
+  `claude -p` run, the SDK), the plugin says "clear the message box" and "close this conversation" in place of
+  Ctrl+U, `/exit` and `/clear`. In a terminal the words are as before. Only the plugin's own sentences change:
+  a note, a path, an error's text or a command to copy that is put into them is shown as it is. Where Claude Code
+  did not say whether there is a terminal, and where the helper has no usable mark of the main part, the
+  terminal's words stay.
+- **A release cut short.** If Claude Code stops in the moment after a release is saved, before its note is written
+  into the conversation and its row into the record, the release stands but those two are missing: a copy of the
+  conversation made later may start held and need one more `/fm-release`, and the record lacks that release. When
+  the plugin could not tell whether a release took effect and `/fm-status` later shows ACTIVE, the record keeps its
+  "not known" row; nothing later adds the release row.
+- **The stop of a turn is kept out of the model's requests (eighth and ninth passes).** Claude Code keeps the text
+  with which a hook stops a turn and would send it with the next request to the model, last, after the release note:
+  a small model took it for the state now (Grant's tries). Where the plugin's main part runs, it leaves its own stop
+  out of every later request (Claude Code asks a plugin about each such text before it stores it; tried on 2.1.335,
+  2.1.337 and 2.1.340, in the desktop app's mode and in a terminal). In a terminal the stop's reason is then not drawn
+  under "PostToolBatch hook stopped Claude"; the plugin's own line just above it says what happened, and the line
+  under the prompt says what holds. Where the main part does not run, the helper's stop is sent, with a note for the
+  agent: Five Moves lets a request through only while the session is ACTIVE, so a stop read with a new request means
+  that hold has ended. A session opened without the plugin is not held at all.
+- **A dropped message in the app (eighth pass).** The desktop app shows a dropped message as "Prompt blocked by a
+  hook", with the plugin's reason only behind "View details". Where there is no terminal the plugin therefore also
+  says the reason as its own line (the short words where they apply), once per dropped message. Someone who opens
+  the details reads it twice. A `claude -p` run prints only Claude Code's own line; a program that reads the
+  stream-json output (the SDK) gets both.
+- **VS Code and Remote Control were not tried.** A message from Remote Control (phone or web) is refused while a
+  session is held, `/fm-release` included.
 
 ## New in v1.22
 
@@ -87,9 +143,10 @@ Everything known that the plugin does not do, or does only in part. The front pa
   Python setting: Claude Code's file calls do not take network locations, so the plugin cannot check it.
   The message says it is a network path. Nor is a path in Windows' long-path or device form (`\\?\C:\...`,
   `\\.\...`): the message says so and that the plain form can be checked. (Written, not run on Windows.)
-- **A `claude -p` run cannot save the Python setting.** Claude Code refuses a plugin's own save there.
-  Until the setting exists, `claude -p` refuses everything, and the plugin names the one command that
-  sets it (or: start `claude` once in the terminal).
+- **A run with no terminal cannot save the Python setting** (`claude -p`, the SDK, the Claude desktop app).
+  Claude Code refuses a plugin's own save there. Until the setting exists, such a run refuses every ordinary
+  prompt, and the plugin says the one step: one start in a terminal (type `claude`, then `/fm-status`; when it
+  says ACTIVE, `/exit`). The command that sets the value by hand is on the plugin's page, under Options.
 - **Where the plugin cannot speak, Claude Code does.** If the plugin's main part does not load at all and
   no Python is set, Claude Code's own words are what the person sees, at the first prompt:
   `Plugin option "python" isn't set. Open /plugin manage to configure it, or check that the plugin's
@@ -102,8 +159,8 @@ Everything known that the plugin does not do, or does only in part. The front pa
   does Windows' setting `OS` decide alone, so a wrong `OS` can still mislead the plugin there; no such
   start has been seen. Without `OS` on Windows, and with `OS=Windows_NT` on Linux, the plugin works as
   usual (offline tests; kit G39 on Linux, and with `OS` taken out on one Windows laptop).
-- **Older Claude Code is not supported.** The plugin needs 2.1.336 or later. A marketplace install on an
-  older version is refused by Claude Code itself ("needs Claude Code >=2.1.336 ... Run `claude update`").
+- **Older Claude Code is not supported.** The plugin needs 2.1.335 or later. A marketplace install on an
+  older version is refused by Claude Code itself ("needs Claude Code >=2.1.335 ... Run `claude update`").
   Tried on 2.1.323 with the plugin loaded by hand: its main part does not load (it uses an event 2.1.323
   does not know), so the second gate refuses every prompt.
 - **Disabled is the same as not installed.** `claude plugin disable` lets a held session take work; enabling
@@ -128,7 +185,7 @@ Everything known that the plugin does not do, or does only in part. The front pa
   not say its start lines again, and removes the earlier load's proof file. A proof file left by a load that
   ended without a close (a crash, a killed terminal) stays; the `running/` folder can be deleted while no
   Claude Code is open.
-- **A held session opened with `/resume` inside the app** shows its line under the prompt from its first
+- **A held session opened with `/resume` inside a terminal session** shows its line under the prompt from its first
   prompt or tool call, not at the opening (kit T24).
 
 ## Every known limit
@@ -150,7 +207,7 @@ Everything known that the plugin does not do, or does only in part. The front pa
   the kit's page cases in its whole runs on Windows, none failed: A20, A21, U38 and U39 on one laptop
   (Windows 11, the fourteenth-pass build of v1.22, Claude Code 2.1.336, 2026-12-05), and those with U41 and
   U43 on one of GitHub's machines (Windows Server 2022, the nineteenth-pass build, Claude Code 2.1.337, run
-  47756978721; U41's check of owner-only rights is not made on Windows). This build:
+  47756978721; U41's check of owner-only rights is not made on Windows). v1.23:
   the whole kit ran on the project's Windows 11 laptop (Claude Code 2.1.337, Python 3.13.7 and 3.10.11,
   2026-12-07 and 12-08), none failed. Its two Windows repairs passed there as the kit acts them out: the
   reading page is published by a rename that is tried again for about half a second while another program
@@ -199,8 +256,8 @@ Everything known that the plugin does not do, or does only in part. The front pa
   (`../../../saved-conversations.html`). That link works where the browser can see the plugin's folder, and
   not through the portal: open the list with `/fm-open` instead. The plugin opens nothing unless the person types
   `/fm-open`; then it asks the computer to open that one page, and nothing
-  else. It does not change the session. `/fm-open` counts only typed by itself in the terminal's message box (as `/fm-release`): from
-  `claude -p` or any other origin it is refused and opens nothing. It waits up to three seconds for a
+  else. It does not change the session. `/fm-open` counts only typed by itself in the message box (as `/fm-release`; the terminal app's or the Claude
+  desktop app's): from `claude -p` or any other origin it is refused and opens nothing. It waits up to three seconds for a
   reading page still being made. The way it opens the file is the system's own, never a program from the
   PATH or the session's folder: Windows' own way of opening a file (the one double-clicking uses), Apple's
   `/usr/bin/open` on a Mac, and on Linux `xdg-open` from the system's own folders only (`/usr/bin`,
@@ -215,9 +272,9 @@ Everything known that the plugin does not do, or does only in part. The front pa
   the system's `xdg-open` then hands the file to the desktop's own choice of program; which one, the
   plugin does not choose. Windows' own way of opening a file is not run by the kit. The kit's stand-in on
   Windows is built with the C# compiler that comes with Windows; where that compiler is missing, case T34
-  skips that part and says so. T34 on GitHub's Windows machine (trial-19, run 47756978721): its own record says "opener: stand-in" for the opening and the failing opener, so the opener stand-in did run on Windows; Windows' own `os.startfile` is still never run by the kit. With this build T34 ran on the project's Windows 11 laptop with the opener stand-in (2026-12-08, none failed); Windows' own opener has not been run by a typed `/fm-open` there. On a Mac `/fm-open` has
-  not run. In the desktop app and in VS Code, a command may not arrive as typed in the terminal's message
-  box, and `/fm-open` may then be refused; nobody has tried.
+  skips that part and says so. T34 on GitHub's Windows machine (trial-19, run 47756978721): its own record says "opener: stand-in" for the opening and the failing opener, so the opener stand-in did run on Windows; Windows' own `os.startfile` is still never run by the kit. With this build T34 ran on the project's Windows 11 laptop with the opener stand-in (2026-12-08, none failed); Windows' own opener was run by a typed `/fm-open` there once, by hand, and worked (above); the kit does not run it. On a Mac `/fm-open` has
+  not run. In the Claude desktop app's mode `/fm-open` was run by the kit with its stand-in opener, on Linux; a
+  person's own try in the app is not written here yet. In VS Code nobody has tried it.
 
 - **`/fm-report` checks itself against what the plugin knows.** It withholds a line that holds one of this
   session's folders, files, ids, the note, the home folder or the user name in it. A value of letters and
@@ -249,12 +306,12 @@ Everything known that the plugin does not do, or does only in part. The front pa
   `PreSkillShellCommand` hook, and the second gate). With both broken, a skill's command that got past the
   prompt and tool-call gates would run.
 - Both gates broken at once is no gate.
-- A main gate that stops working after it has loaded is not noticed by the second gate. If the plugin's four
+- A main gate that stops working after it has loaded is not noticed by the second gate. If the plugin's five
   commands are gone as well while the proof file still says they exist, a prompt that is exactly
-  `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-report` or `/fm-open` (the last two only where the
-  main part's mark says it made them) passes the second gate and nothing answers it; anything else is
+  `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-report`, `/fm-open` or `/fm-help` (the last three only
+  where the main part's mark says it made them) passes the second gate and nothing answers it; anything else is
   refused.
-- A held session opened with `/resume` inside the app shows its line under the prompt only from its
+- A held session opened with `/resume` inside a terminal session shows its line under the prompt only from its
   first prompt or tool call. The plugin takes no hook at that moment: on 2.1.336 any such hook changes
   the rewind (Esc Esc).
 - On macOS the second gate checks the launch token alone; a program that inherited the token passes it when
@@ -275,7 +332,8 @@ Everything known that the plugin does not do, or does only in part. The front pa
   that copy.
 - The launch token is not a secret; the agent's shell can read it. A program that writes a proof file naming
   itself, sets the token, and then becomes a Claude Code whose main gate is broken, passes the second gate.
-- The release stamp shows the channel (the terminal message box), not whose hands typed.
+- The release stamp shows the channel (the message box), not whose hands typed. In the desktop app's mode the
+  program feeding Claude Code declares it (see [the desktop app](#new-in-v124-the-claude-desktop-app)).
 - **A clickable `/fm-release`.** No link that runs a command was seen in Claude Code 2.1.335 or 2.1.336.
   If a future Claude Code draws one, a click on it would count as a release, because the plugin cannot
   tell it from typing.
@@ -332,9 +390,11 @@ Everything known that the plugin does not do, or does only in part. The front pa
 
 **The person's side**
 
-- Release works only in the terminal app, typed; so does `/fm-open`. The desktop app and VS Code were not tested.
+- Release works only typed by itself in the message box, in the terminal app or the Claude desktop app; so does `/fm-open`. From `claude -p` and the SDK both are refused. VS Code was not tried.
 
 ### Macs
+
+macOS is outside the first release's support. What follows are notes from earlier trials.
 
 On a Mac the plugin needs Python 3.10 or later; Apple's own (with the developer tools) is 3.9, which is too old. The project has no Mac. Install Python from [python.org/downloads](https://www.python.org/downloads/macos/) or with Homebrew (`brew install python`). The plugin
   itself does not start Apple's stand-in `/usr/bin/python3` (or `/usr/bin/python`) by that name, or by a
@@ -633,12 +693,13 @@ there were 19, see the last two points):**
   starts. That was seen for `--resume <session> --fork-session`, from a program and in the terminal app
   (F1, F2, F10). Any other way of copying a session was not tried; if Claude Code does not report it, the
   copy keeps its holds until released there.
-- **Release works only in the terminal app.** From `claude -p` it is refused (tested). The desktop app and
-  VS Code were not tested; if they do not stamp a typed message `composer`, a person there must open the
-  session in a terminal to release it.
-- **"Released by the person" means: accepted through the terminal message box.** The stamp shows the
-  channel, not whose hands typed. A program that can type into the person's own terminal gets the same
-  stamp. The test kit does exactly that.
+- **Release works only in the message box: the terminal app's, or the Claude desktop app's.** From `claude -p`
+  it is refused (tested). VS Code was not tried; if it does not mark a typed message as the person's, a person
+  there must open the session in a terminal to release it.
+- **"Released by the person" means: accepted through the message box.** The stamp shows the channel, not whose
+  hands typed. A program that can type into the person's own terminal gets the same stamp. The test kit does
+  exactly that. In the desktop app's mode a program that imitates the app can declare it (see
+  [the desktop app](#new-in-v124-the-claude-desktop-app)).
 - **A clickable `/fm-release`.** No link that runs a command was seen in Claude Code 2.1.335 or 2.1.336.
   If a future Claude Code draws one, a click on it would count as a release, because the plugin cannot
   tell it from typing.
@@ -662,12 +723,12 @@ there were 19, see the last two points):**
 - **The reading page is rendered from the copy's files read a second time.** The helper checks the copy's
   files, then the page maker reads them again: a file changed between the two reads can be shown under the
   earlier check. The page's own check catches a page edited afterwards, not this.
-- **A main gate that stops working after it has loaded** is not noticed by the second gate. If the plugin's
-  four commands are gone as well while the proof file still says they exist, a prompt that is exactly
-  `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-report` or `/fm-open` (the last two only where the
-  main part's mark says it made them) passes the second gate and nothing answers it; anything else is
+- **A main gate that stops working after it has loaded** is not noticed by the second gate. If the plugin's five
+  commands are gone as well while the proof file still says they exist, a prompt that is exactly
+  `/fm-release`, `/fm-status`, `/fm-status details`, `/fm-report`, `/fm-open` or `/fm-help` (the last three only
+  where the main part's mark says it made them) passes the second gate and nothing answers it; anything else is
   refused (U1).
-- **A held session opened with `/resume` inside the app** shows its line under the prompt only from its
+- **A held session opened with `/resume` inside a terminal session** shows its line under the prompt only from its
   first prompt or tool call (that prompt is dropped, as in any held session). The plugin takes no hook at
   the moment a conversation is opened: on 2.1.336 any such hook changes the rewind (Esc Esc), seen in the
   runner's row 10 (T24).
@@ -738,8 +799,8 @@ there were 19, see the last two points):**
   20 ms on the project's own Linux computer for the program alone (U3); Claude Code's own start of it adds to that. Each
   launch starts the helper a few times more, each state change once, each copy try once.
 - **Needs Python 3** (3.10 and later were tried). The plugin finds it and saves its setting at the first
-  start in the terminal (a `claude -p` run cannot save it, and names the one command that does, and also
-  says "Starting Claude Code once in a terminal without -p also works: Five Moves then finds Python and saves the setting itself."). A candidate that did not
+  start in the terminal (a run with no terminal, `claude -p` or the desktop app, cannot save it, and says the one
+  step: one start in a terminal). A candidate that did not
   start does not hide "older than 3.10" or "inside the folder". The step that says set "Python 3 program"
   gives `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH replaced by that full path, and the whole `python=PATH` in double quotes on Windows if the path holds a space, or in single quotes on Linux and macOS if the path holds a space or a backslash. python.org's install
   manager folders (`%LOCALAPPDATA%\Python\`) are not looked in; set the path by hand there. Without

@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 160
     env:
       # The one place the workflows name the Claude Code version the plugin was tested on (the newest of them).
-      CLAUDE_TESTED: '2.1.337'
+      CLAUDE_TESTED: '2.1.341'
       # The rehearsal of the supervised test runs the version its real-model study ran on, whose file it checks.
       CLAUDE_REHEARSAL: '2.1.336'
       CLAUDE_CHOICE: ${{ inputs.claude }}

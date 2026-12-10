@@ -22,6 +22,9 @@ from urllib.parse import quote_from_bytes
 
 
 PAGE_NAME = "Read the conversation.html"
+# Two plain lines of the page (v1.24 rc2, S4): what the page is, under its heading; and where the saved conversation ends.
+SAVED_WHAT = "A Claude Code conversation saved by Five Moves."
+SAVED_END = "End of the saved conversation."
 CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 FORMAT_VERSION = 1
 ARCHIVE_TOOL = "mcp__five-moves__archive"
@@ -43,6 +46,7 @@ BOOKKEEPING = {
 }
 ASSETS = {"image", "document", "audio", "video", "attachment"}
 THINKING = {"thinking", "redacted_thinking"}
+MACHINE = {"notification", "context"}
 ACTION_LABELS = {"omitted": "Left out", "shortened": "Cut short",
                  "unreadable": "Could not read", "unrecognized": "Format not understood"}
 TOOL_TITLES = {
@@ -91,13 +95,31 @@ def utc(value):
     return ""
 
 
-def time_html(stamp):
+def plural(count, one, many=None):
+    return f"{count:,} {one if count == 1 else many or one + 's'}"
+
+
+def day_and_clock(stamp, *, date=True, seconds=False):
+    """A normalized UTC stamp for people: "3 Dec 2026, 10:15", or the clock alone."""
+    when = datetime.fromisoformat(stamp[:-1] + "+00:00")
+    clock = f"{when:%H:%M:%S}" if seconds else f"{when:%H:%M}"
+    return f"{when.day} {when:%b %Y}, {clock}" if date else clock
+
+
+def time_html(stamp, last=None):
+    """The time to the minute; the date only where it differs from the last one shown (last: a one-item list).
+    The exact recorded time stays in the element's attributes."""
     if not stamp:
         return ""
     clock = stamp[11:-1]
     if "." in clock:
         clock = clock.rstrip("0").rstrip(".")
-    return f'<time datetime="{stamp}">{stamp[:10]} · {clock} UTC</time>'
+    day = stamp[:10]
+    show_date = last is None or last[0] != day
+    if last is not None:
+        last[0] = day
+    return (f'<time datetime="{stamp}" title="{day} · {clock} UTC">'
+            f'{day_and_clock(stamp, date=show_date)}</time>')
 
 
 def label_kind(value):
@@ -269,6 +291,9 @@ class Conversation:
         self.claude = []
         self.cwd = ""
         self.first_time = ""
+        self.earliest = ""
+        self.latest = ""
+        self.cover_note = None  # (move, tool id, note) whose note the cover shows: not shown again below
 
     def add(self, source, where, kind, action="shown", *, limit=False, **fields):
         entry = Entry(where, kind, action, **fields)
@@ -315,6 +340,11 @@ class Conversation:
                 source.lines = number
                 where = Where(source.number, source.file, number)
                 start = len(source.entries)
+                if not raw.strip():
+                    # A blank line holds nothing to read: left out, not "could not be read".
+                    self.add(source, where, "blank line", "omitted")
+                    source.line_counts["omitted"] += 1
+                    continue
                 try:
                     row = json.loads(raw)
                 except (ValueError, RecursionError):
@@ -339,8 +369,10 @@ class Conversation:
         if not source.helper and not self.cwd:
             self.cwd = string(row.get("cwd"))
         stamp = utc(row.get("timestamp"))
-        if stamp and not self.first_time and not source.helper:
-            self.first_time = stamp
+        if stamp and not source.helper:
+            self.first_time = self.first_time or stamp
+            self.earliest = min(self.earliest or stamp, stamp)
+            self.latest = max(self.latest, stamp)
         message = obj(row.get("message"))
         self.collect_evidence(source, where.line, message, raw, stamp)
         kind = label_kind(row.get("type"))
@@ -376,8 +408,10 @@ class Conversation:
     def message_row(self, source, where, row, content, stamp):
         label, kind = speaker(source, row, content)
         if isinstance(content, str):
+            # Claude Code's own notices and context are folded under their label, not shown as dialogue.
             self.add(source, where, kind, "shown" if content else "omitted",
-                     label=label, text=content, stamp=stamp)
+                     label=label, text=content, stamp=stamp, closed=kind in MACHINE,
+                     subject=notification_summary(content) if kind == "notification" else "")
         elif isinstance(content, list) and content:
             for index, block in enumerate(content, 1):
                 location = Where(source.number, source.file, where.line, index)
@@ -393,7 +427,9 @@ class Conversation:
         if kind == "text":
             value = block.get("text")
             action = "shown" if isinstance(value, str) and value else "omitted" if value == "" else "unrecognized"
-            self.add(source, where, speaker_kind, action, label=label, text=string(value), stamp=stamp)
+            self.add(source, where, speaker_kind, action, label=label, text=string(value), stamp=stamp,
+                     closed=speaker_kind in MACHINE,
+                     subject=notification_summary(string(value)) if speaker_kind == "notification" else "")
         elif kind in THINKING:
             self.add(source, where, kind, "omitted", text_present=bool(string(block.get("thinking"))))
         elif kind in ASSETS:
@@ -419,8 +455,14 @@ class Conversation:
             filename = ""
         if len(subject) > 120 or "\n" in subject or "\r" in subject:
             subject = ""
+        # An empty input, or a move's input that holds only the note shown with it, adds nothing to read.
+        # A move's note is shown as the note (on the cover or in its card), so the request shows the other fields.
+        shown = value
+        if move and isinstance(value, dict) and isinstance(value.get("note"), str):
+            shown = {key: item for key, item in value.items() if key != "note"}
+        empty = shown is None or shown == {}
         try:
-            text = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) if "input" in block else ""
+            text = json.dumps(shown, ensure_ascii=False, sort_keys=True, indent=2) if "input" in block and not empty else ""
         except RecursionError:
             self.add(source, where, "tool input", "unreadable")
             text = ""
@@ -562,7 +604,7 @@ def speaker(source, row, content):
         return "Claude Code notification", "notification"
     if origin == "human" or prompt_source == "typed" or row.get("turnOrigin") == "human":
         return "Person", "human text"
-    if (isinstance(content, str) and content.startswith("<task-notification>")
+    if (isinstance(content, str) and content.strip().startswith("<task-notification>")
             and content.rstrip().endswith("</task-notification>")):
         return "Claude Code notification", "notification"
     if (row.get("isMeta") is True or row.get("isSynthetic") is True or prompt_source == "system"
@@ -574,9 +616,21 @@ def speaker(source, row, content):
     return "Message with an unclear sender", "user-role text"
 
 
-def original_line(where):
-    return (f'<span class="source-ref">Line {where.line} of '
-            f'<bdi>{html(where.file)}</bdi></span>')
+def notification_summary(text):
+    """The summary a Claude Code task notification carries, for its folded label."""
+    found = re.search(r"<summary>([^<]{1,300})</summary>", text)
+    summary = " ".join(found[1].split()) if found else ""
+    return summary if len(summary) <= 120 else summary[:119] + "…"
+
+
+def original_line(where, full=False):
+    """The line of the original file: the line alone in its own thread (the file in a tooltip and in About this
+    copy), the file too where it is another thread's."""
+    if full:
+        return (f'<span class="source-ref">Line {where.line} of '
+                f'<bdi>{html(where.file)}</bdi></span>')
+    return (f'<span class="source-ref" title="Line {where.line} of {html(where.file)}">'
+            f'Line {where.line}</span>')
 
 
 def entry_link(where, label):
@@ -673,10 +727,10 @@ def cover_move(conversation, key, ambiguous):
                 "<p>See the conversation below for each move.</p>", "")
     if key is None:
         return ("Saved conversation", "<p>No Archive or Pause was found in these files.</p>", "")
-    move, _ = key
     calls = conversation.calls.get(key, ())
+    move, _ = key
     if not calls:
-        return ("Archive", "<p>The Archive request could not be found in these files.</p>", "")
+        return (move, f"<p>The {move} request could not be found in these files.</p>", "")
     where, stamp, note = calls[0]
     if where.source == 1:
         actor = "The agent"
@@ -693,7 +747,9 @@ def cover_move(conversation, key, ambiguous):
     if any(other_note != note for _, _, other_note in calls):
         body += '<p>Several requests match this move and their notes differ.</p>'
     elif note:
-        body += f'<blockquote dir="auto"><strong>Agent’s note</strong> {html(note)}</blockquote>'
+        body += (f'<blockquote dir="auto"><strong>Agent’s note</strong> '
+                 f'<span class="note">{html(note)}</span></blockquote>')
+        conversation.cover_note = (move, key[1], note)
     if not confirmed:
         body += f'<p>These files contain no confirmation that {move} took effect.</p>'
     shown = any(entry.where == where and entry.kind == "move call"
@@ -716,14 +772,19 @@ def tool_title(entry, result):
         label += f" {entry.filename}" if entry.filename else " a file"
     elif entry.tool in {"Agent", "Task"} and entry.subject:
         label += f" · {entry.subject}"
+    elif entry.tool == "Bash" and entry.subject:
+        return f"{label} ({entry.tool}) · {entry.subject}"
     return f"{label} ({entry.tool})"
 
 
-def entry_meta(entry):
-    return f'<div class="entry-meta">{time_html(entry.stamp)}{original_line(entry.where)}</div>'
+def entry_meta(entry, last=None):
+    return f'<span class="entry-meta">{time_html(entry.stamp, last)}{original_line(entry.where)}</span>'
 
 
-def render_entry(entry, calls, results, children, launch_notes, conversation, paired=None):
+VOICES = {"human text": "person", "agent text": "agent"}
+
+
+def render_entry(entry, calls, results, children, launch_notes, conversation, paired=None, last=None):
     where = entry.where
     label = entry.label
     links = []
@@ -749,7 +810,8 @@ def render_entry(entry, calls, results, children, launch_notes, conversation, pa
         move_key = entry.label, entry.tool_id
         recorded = any(location == where for location, _, _ in conversation.calls.get(move_key, ()))
         confirmations = conversation.receipts.get(move_key, ()) if recorded else ()
-        links.extend(f'<span>Confirmation · {original_line(location)}</span>' for location in confirmations)
+        links.extend(f'<span>Confirmation · {original_line(location, location.source != where.source)}</span>'
+                     for location in confirmations)
     elif entry.kind == "tool result":
         peers = calls.get(key, ())
         label = f"{peers[0].label} result" if len(peers) == 1 else "Tool result"
@@ -758,33 +820,48 @@ def render_entry(entry, calls, results, children, launch_notes, conversation, pa
         if not entry.text and (notice := result_notice(entry)):
             statuses.append(notice)
         links.extend(entry_link(peer.where, f"See request on line {peer.where.line}") for peer in peers)
+    elif entry.kind == "notification" and entry.subject:
+        label = f"{label} · {entry.subject}"
 
     escaped_label = f'<bdi>{html(label)}</bdi>'
-    meta = entry_meta(entry)
+    meta = entry_meta(entry, last)
+    if entry.kind == "move call":
+        # A milestone in the conversation, open: the move, its time, its note (once on the page), its confirmation.
+        if (entry.label, entry.tool_id, entry.note) == conversation.cover_note:
+            links.insert(0, '<a href="#move-heading">Agent’s note</a>')
+            note = ""
+        else:
+            note = f'<blockquote dir="auto">{html(entry.note)}</blockquote>' if entry.note else ""
+        request = (f'<details><summary>Request</summary><div class="detail-body">{detail_text(entry)}</div></details>'
+                   if entry.text else "")
+        related = f'<div class="related">{"".join(links)}</div>' if links else ""
+        content = (f'<div class="entry-head"><p class="speaker">{escaped_label}</p>{meta}</div>'
+                   f'{note}{request}{related}')
+        return f'<article id="{where.anchor}" class="entry move-entry">{content}</article>'
     related = f'<div class="related">{"".join(links)}</div>' if links else ""
     if entry.closed:
         badge = "".join(f'<span class="status">{status}</span>' for status in statuses)
-        note = f'<blockquote dir="auto">{html(entry.note)}</blockquote>' if entry.note else ""
-        body = note + detail_text(entry)
+        body = detail_text(entry)
         if paired:
-            body = (f'<h4>Request</h4>{body}'
-                    f'<div class="tool-result" id="{paired.where.anchor}"><h4>Result</h4>'
-                    f'{entry_meta(paired)}{detail_text(paired)}</div>')
-        content = f'<details><summary>{escaped_label}{badge}</summary><div class="detail-body">{body}</div></details>'
+            body = (f'<p class="part-label">Request</p>{body}'
+                    f'<div class="tool-result" id="{paired.where.anchor}"><p class="part-label">Result '
+                    f'{entry_meta(paired, last)}</p>{detail_text(paired)}</div>')
+        content = (f'<details><summary>{escaped_label}{badge}{meta}</summary>'
+                   f'<div class="detail-body">{body}</div></details>')
+        style = "entry technical"
     else:
-        tag = "p" if entry.action == "omitted" else "h3"
-        content = f'<{tag} class="speaker">{escaped_label}</{tag}>'
+        content = f'<div class="entry-head"><p class="speaker">{escaped_label}</p>{meta}</div>'
         if entry.text:
             content += words(entry.text)
-    style = "entry technical" if entry.closed else "entry dialogue"
-    if entry.kind == "move call":
-        style += " move-entry"
-    return f'<article id="{where.anchor}" class="{style}">{meta}{content}{related}</article>'
+        voice = VOICES.get(entry.kind, "other")
+        style = f"entry dialogue {voice}"
+    return f'<article id="{where.anchor}" class="{style}">{content}{related}</article>'
 
 
 def render_thread(source, calls, results, children, launch_notes, conversation):
     visible = [entry for entry in source.entries if entry.visible]
     cards = []
+    last = [""]
     skip_next = False
     for index, entry in enumerate(visible):
         if skip_next:
@@ -797,7 +874,7 @@ def render_thread(source, calls, results, children, launch_notes, conversation):
             if len(calls[key]) == len(peers) == 1 and peers[0] is visible[index + 1]:
                 paired = peers[0]
                 skip_next = True
-        cards.append(render_entry(entry, calls, results, children, launch_notes, conversation, paired))
+        cards.append(render_entry(entry, calls, results, children, launch_notes, conversation, paired, last))
     body = "".join(cards) or '<p class="muted">There are no messages or tool steps to show here.</p>'
     if source.helper:
         info = [f'<span>Original file <bdi>{html(source.file)}</bdi></span>']
@@ -812,9 +889,11 @@ def render_thread(source, calls, results, children, launch_notes, conversation):
         metadata = f'<div class="section-meta">{"".join(info)}</div>'
     else:
         metadata = ""
+    # After the main conversation's last entry, a plain line that the saved conversation ends there (v1.24 rc2, S4).
+    end = "" if source.helper else f'<p class="end">{html(SAVED_END)}</p>'
     return (f'<section class="thread" id="{source.conversation}">'
             f'<h2><bdi>{html(source.title)}</bdi></h2>{metadata}'
-            f'<div class="entries">{body}</div>'
+            f'<div class="entries">{body}</div>{end}'
             '<p class="back"><a href="#top">Back to top</a></p></section>')
 
 
@@ -836,13 +915,13 @@ def line_ranges(numbers):
         start = end = line
     hidden = count - len(first) - len(last)
     if hidden:
-        first.append(f"… {hidden:,} more ranges …")
+        first.append(f"… {plural(hidden, 'more range', 'more ranges')} …")
     return ", ".join([*first, *last])
 
 
 def render_source(source, group_budget):
     out = [f'<div class="original-file"><h3><bdi>{html(source.file)}</bdi></h3>'
-           f'<p class="muted">{source.lines:,} lines · {source.size:,} bytes</p>']
+           f'<p class="muted">{plural(source.lines, "line")} · {plural(source.size, "byte")}</p>']
     exceptions = defaultdict(list)
     for entry in source.entries:
         if entry.action != "shown":
@@ -858,7 +937,7 @@ def render_source(source, group_budget):
             out.append(f'<tr><th scope="row"><bdi>{html(label)}</bdi></th><td>{ACTION_LABELS[action]}</td>'
                        f'<td>{len(lines):,}</td><td>{line_ranges(lines)}</td></tr>')
         out.append("</tbody></table></div></details>")
-    hidden = len(exceptions) - len(shown)
+    hidden = len(exceptions) - len(shown)  # (said below with its own singular)
     if hidden:
         out.append(f'<p class="muted">Line numbers for {hidden:,} more '
                    f'{"group are" if hidden == 1 else "groups are"} left out of this list.</p>')
@@ -866,7 +945,7 @@ def render_source(source, group_budget):
     return "".join(out), group_budget - len(shown)
 
 
-def rendering_notes(conversation, counts, plugin_version):
+def rendering_notes(conversation, counts, plugin_version, copy_facts=""):
     omitted = sum(c.get("omitted", 0) for c in counts.values())
     unread = sum(c.get("unreadable", 0) for c in counts.values())
     unknown = sum(c.get("unrecognized", 0) for c in counts.values())
@@ -874,10 +953,12 @@ def rendering_notes(conversation, counts, plugin_version):
     thinking = [entry for source in conversation.sources for entry in source.entries
                 if entry.kind in THINKING]
     out = ['<section id="rendering-notes" class="notes"><h2>About this copy</h2>',
+           copy_facts,
            '<p class="print-tip">Open any folded sections you want to include before printing.</p>',
            '<h3>What this page left out</h3>',
-           f'<p>This page left out {omitted:,} parts and cut {shortened:,} short. '
-           f'It could not read {unread:,} parts or understand the format of {unknown:,} others.</p>',
+           f'<p>This page left out {plural(omitted, "part")} and cut {shortened:,} short. '
+           f'It could not read {plural(unread, "part")} or understand the format of '
+           f'{plural(unknown, "other")}.</p>',
            '<p class="muted">One line can hold several parts. Attachments and Claude Code’s extra records '
            'stay in the original files. Long lists of line numbers are shortened here.</p>']
     if thinking:
@@ -893,7 +974,7 @@ def rendering_notes(conversation, counts, plugin_version):
         out.append('<details><summary>Other original files</summary><ul class="file-list">')
         for item in conversation.other_files:
             out.append(f'<li><bdi>{html(item["file"])}</bdi> · '
-                       f'{item["bytes"]:,} bytes · {item["kind"]}</li>')
+                       f'{plural(item["bytes"], "byte")} · {item["kind"]}</li>')
         out.append("</ul></details>")
     fields = [
         ("Folder Claude Code was using", conversation.cwd),
@@ -912,117 +993,242 @@ def rendering_notes(conversation, counts, plugin_version):
 STYLE = """
 :root {
   color-scheme: light dark;
-  --page: #f4f5f2;
+  --brand: #24525a;
+  --brand-ink: #f4ede0;
+  --dot: #e7ba6c;
+  --page: #f8f6f1;
   --surface: #fff;
-  --ink: #182825;
-  --muted: #505f5b;
-  --line: #cbd3cd;
-  --accent: #166353;
-  --tint: #e7f2ea;
-  --cut: #70461d;
-  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  font-family: system-ui, sans-serif;
+  --person: #f3ecdf;
+  --tech: #f0eee8;
+  --ink: #172528;
+  --muted: #536569;
+  --line: #ddd9ce;
+  --accent: #1e5b65;
+  --tint: #e8f1f2;
+  --gold: #c08a35;
+  --gold-ink: #7d5512;
+  --cut: #8c4e1a;
+  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   font-size: 100%;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #151d1b;
-    --surface: #1e2926;
-    --ink: #e8eee9;
-    --muted: #b9c8bf;
-    --line: #45584e;
-    --accent: #9adcc7;
-    --tint: #253b33;
-    --cut: #f2ca9b;
+    --page: #12191b;
+    --surface: #1a2427;
+    --person: #29271f;
+    --tech: #161f22;
+    --ink: #ecf0ee;
+    --muted: #a5b6b9;
+    --line: #2f4045;
+    --accent: #8fcfd8;
+    --tint: #1c3338;
+    --gold: #c9a05a;
+    --gold-ink: #e7ba6c;
+    --cut: #f0be82;
   }
 }
 * { box-sizing: border-box; }
-html { scroll-padding-block: 1.5rem; }
+html { scroll-padding-block: 1.5rem; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--page); color: var(--ink); line-height: 1.6; }
-main { max-inline-size: 57rem; margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
-h1, h2, h3, h4, p, blockquote { margin: 0; }
-h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; }
-h1 { font-size: clamp(1.85rem, 4.5vw, 2.8rem); letter-spacing: -.045em; }
-h2 { font-size: clamp(1.45rem, 4vw, 2rem); letter-spacing: -.035em; }
+main { max-inline-size: 46rem; margin-inline: auto; padding: clamp(1rem, 4vw, 2.5rem) clamp(1rem, 4vw, 2rem) 3rem; }
+h1, h2, h3, h4, h5, p, blockquote { margin: 0; }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.65rem, 4.2vw, 2.15rem); letter-spacing: -.02em; }
+h2 { font-size: clamp(1.25rem, 3vw, 1.5rem); letter-spacing: -.01em; }
 h3 { font-size: 1rem; }
 a { color: var(--accent); text-underline-offset: .18em; }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: .2rem; }
 :target { outline: 2px solid var(--accent); outline-offset: 4px; }
-.masthead { padding-block: .15rem .9rem; }
-.subhead { color: var(--muted); margin-block-start: .25rem; font-size: .9rem; }
+.muted { color: var(--muted); }
+.masthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; }
+.masthead > h1, .masthead > h2, .masthead > .summary { flex-basis: 100%; }
+.masthead > h1, .masthead > h2 { margin-block-start: 1.1rem; }
+.subhead { color: var(--muted); font-size: .9rem; }
+.brand { display: flex; align-items: center; gap: .55rem; font-weight: 650; color: var(--accent); }
+.fm-mark {
+  position: relative; display: inline-block; flex: none; inline-size: 1.75rem; block-size: 1.75rem;
+  border-radius: 22%; background: var(--brand); print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+.fm-mark i { position: absolute; display: block; }
+.fm-mark i:nth-child(-n+5) { inline-size: 8.4%; block-size: 8.4%; border-radius: 50%; background: var(--dot); }
+.fm-mark i:nth-child(1) { left: 23.4%; top: 30.3%; }
+.fm-mark i:nth-child(2) { left: 34.6%; top: 26.9%; }
+.fm-mark i:nth-child(3) { left: 45.8%; top: 25.8%; }
+.fm-mark i:nth-child(4) { left: 57%; top: 26.9%; }
+.fm-mark i:nth-child(5) { left: 68.2%; top: 30.3%; }
+.fm-mark i:nth-child(n+6) { top: 45.5%; inline-size: 12%; block-size: 32%; border-radius: 12%; background: var(--brand-ink); }
+.fm-mark i:nth-child(6) { left: 34.5%; }
+.fm-mark i:nth-child(7) { left: 53.5%; }
+.summary { font-variant-numeric: tabular-nums; margin-block-start: .3rem; }
 .move {
-  padding: .7rem 1rem;
-  border: 1px solid var(--line); border-inline-start: .32rem solid var(--accent);
-  border-radius: .65rem; background: var(--tint); overflow-wrap: anywhere;
+  margin-block-start: 1.4rem; padding: 1.1rem 1.25rem 1rem;
+  border: 1px solid var(--line); border-inline-start: .3rem solid var(--brand);
+  border-radius: .75rem; background: var(--surface); overflow-wrap: anywhere;
 }
-.move h2 { font-size: 1.35rem; margin-block-end: .25rem; }
+.move h2 {
+  display: inline-block; margin-block-end: .55rem; padding: .1rem .7rem; border-radius: 99rem;
+  background: var(--brand); color: var(--brand-ink); font-size: .9rem; font-weight: 650; letter-spacing: .01em;
+}
+.move p + p { margin-block-start: .4rem; }
 blockquote { white-space: pre-wrap; }
-.move blockquote { margin-block-start: .3rem; }
-.move blockquote strong { color: var(--accent); margin-inline-end: .35rem; }
+.move blockquote:has(.note) { white-space: normal; }
+.move .note { white-space: pre-wrap; }
+.move blockquote {
+  margin-block-start: .7rem; padding: .65rem .9rem; border-inline-start: .2rem solid var(--gold);
+  border-radius: .35rem; background: var(--person); font-size: 1.05rem; line-height: 1.55;
+}
+.move blockquote strong {
+  display: block; margin-block-end: .15rem; color: var(--gold-ink);
+  font-size: .78rem; letter-spacing: .05em; text-transform: uppercase;
+}
 .move-refs, nav, .section-meta, .related { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
-.move-refs, .section-meta, .related { color: var(--muted); font-size: .875rem; }
-.move-refs { margin-block-start: .25rem; }
-.guidance { margin-block: .75rem; color: var(--muted); overflow-wrap: anywhere; }
-.guidance p + p { margin-block-start: .35rem; }
-.checks { margin: .35rem 0; font-size: .9rem; }
+.move-refs, .section-meta, .related { color: var(--muted); font-size: .85rem; }
+.move-refs { margin-block-start: .6rem; font-variant-numeric: tabular-nums; }
+.guidance { margin-block: 1rem 0; color: var(--muted); font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
+.guidance p + p { margin-block-start: .3rem; }
+.guidance .checked { color: var(--ink); }
+.checks { margin: .5rem 0; font-size: .85rem; }
 .checks div { display: flex; flex-wrap: wrap; column-gap: .6rem; }
-.checks dd { margin: 0; font-family: var(--mono); min-inline-size: 0; }
-nav { border-block: 1px solid var(--line); padding-block: .5rem; font-weight: 650; font-size: .925rem; }
-.thread, .notes, .helper-index { margin-block-start: 1.35rem; }
-.thread h2 { margin-block-end: .55rem; }
-.section-meta { margin-block-end: .75rem; overflow-wrap: anywhere; }
-.entries { display: grid; gap: .65rem; }
-.entry {
-  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
-  padding: .68rem 1rem .8rem; min-inline-size: 0; overflow-wrap: anywhere;
+.checks dt { font-weight: 600; }
+.checks dd { margin: 0; font-family: var(--mono); min-inline-size: 0; overflow-wrap: anywhere; }
+nav {
+  margin-block-start: 1.25rem; border-block: 1px solid var(--line); padding-block: .55rem;
+  font-weight: 600; font-size: .9rem;
 }
-.dialogue { padding: .9rem 1rem 1rem; }
-.move-entry { border-inline-start: .22rem solid var(--accent); }
+.outline { margin-block-start: .6rem; font-size: .9rem; }
+.outline summary { color: var(--accent); font-weight: 600; }
+.outline ol { margin: .5rem 0 0; padding: 0; list-style: none; display: grid; gap: .15rem; }
+.outline a { display: block; padding: .2rem .5rem; border-radius: .35rem; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.outline a:hover { background: var(--tech); }
+.outline time { color: var(--muted); font-variant-numeric: tabular-nums; margin-inline-end: .4rem; }
+.outline .mark a { color: var(--accent); }
+.thread, .notes, .helper-index { margin-block-start: 2.25rem; }
+.thread > h2 { margin-block-end: .8rem; }
+.section-meta { margin-block-end: .8rem; overflow-wrap: anywhere; }
+.entries { display: grid; gap: .7rem; }
+.entry { min-inline-size: 0; overflow-wrap: anywhere; border-radius: .75rem; }
+.dialogue { padding: .8rem 1.1rem .95rem; background: var(--surface); border: 1px solid var(--line); }
+.dialogue.person { background: var(--person); border-color: transparent; border-inline-start: .22rem solid var(--gold); }
+.entry-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem 1rem; margin-block-end: .25rem; }
+.speaker { font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.person .speaker { color: var(--gold-ink); }
+.agent .speaker { color: var(--accent); }
 .entry-meta {
-  display: flex; flex-wrap: wrap; gap: .1rem .65rem; color: var(--muted);
-  font-size: .8rem; font-variant-numeric: tabular-nums; margin-block-end: .2rem;
+  display: inline-flex; flex-wrap: wrap; gap: .1rem .6rem; color: var(--muted);
+  font-size: .78rem; font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums;
 }
-.speaker { font-weight: 710; margin-block-end: .3rem; }
+div.entry-meta { display: flex; margin-block-end: .2rem; }
 .words, .payload { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
-.words { font-size: 1.025rem; }
-.payload { font: .9rem/1.6 var(--mono); }
-summary { cursor: pointer; font-weight: 680; }
-.status { color: var(--muted); font-size: .8rem; font-weight: 550; margin-inline-start: .7rem; }
-.detail-body { padding: .6rem 0 .2rem .7rem; border-inline-start: 1px solid var(--line); }
+.words { font-size: 1rem; line-height: 1.65; }
+.payload { font: .85rem/1.55 var(--mono); }
+.technical { padding: .15rem 0 .15rem .9rem; border-inline-start: .15rem solid var(--line); border-radius: 0; }
+summary { cursor: pointer; font-weight: 600; }
+.technical summary { color: var(--muted); font-size: .9rem; }
+.technical summary bdi { color: var(--ink); font-weight: 550; }
+.technical summary .entry-meta { margin-inline-start: .7rem; }
+.status { color: var(--cut); font-size: .8rem; font-weight: 550; margin-inline-start: .7rem; }
+.detail-body { margin-block-start: .4rem; padding: .7rem .9rem; border-radius: .5rem; background: var(--tech); }
 .detail-body blockquote { margin-block-end: .75rem; }
-.detail-body h4 { margin-block-end: .25rem; }
+.detail-body h4, .part-label { margin-block-end: .25rem; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.part-label .entry-meta { margin-inline-start: .5rem; }
 .tool-result { border-block-start: 1px solid var(--line); margin-block-start: .7rem; padding-block-start: .65rem; }
+.move-entry {
+  padding: .75rem 1.1rem .85rem; background: var(--tint);
+  border: 1px solid var(--line); border-inline-start: .3rem solid var(--brand);
+}
+.move-entry .speaker { color: var(--accent); font-size: .85rem; }
+.move-entry blockquote { margin-block: .3rem .2rem; font-size: 1rem; }
+.move-entry details { margin-block-start: .4rem; font-size: .9rem; }
 .cut { color: var(--cut); margin-block: .55rem; font-weight: 650; }
 .related { margin-block-start: .4rem; }
+.technical .related { margin-block-start: .1rem; padding-inline-start: 1.1rem; font-size: .8rem; }
 .helper-index ul, .file-list { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
-.notes { border-block-start: 1px solid var(--line); padding-block-start: 1.25rem; }
-.notes p { margin-block-start: .45rem; }
-.muted { color: var(--muted); }
+.notes { border-block-start: 1px solid var(--line); padding-block-start: 1.5rem; font-size: .9rem; color: var(--muted); }
+.notes h2, .notes h3, .notes dt { color: var(--ink); }
+.notes h2 { font-size: 1.15rem; }
+.notes h3 { margin-block-start: .9rem; font-size: .95rem; }
+.notes p { margin-block-start: .45rem; overflow-wrap: anywhere; }
 .notes > details, .original-file { padding-block: .6rem; border-block-end: 1px solid var(--line); }
 .original-file { overflow-wrap: anywhere; }
-.original-file > h3 { font: 650 .9rem/1.5 var(--mono); }
+.original-file > h3 { font: 600 .85rem/1.5 var(--mono); }
 .original-file > p { font-size: .85rem; }
 .original-file > details { margin-block-start: .35rem; }
-.print-tip { color: var(--muted); margin-block-end: .65rem; }
-.back { margin-block-start: .65rem; font-size: .875rem; }
-table { border-collapse: collapse; inline-size: 100%; font-size: .855rem; }
+.print-tip { color: var(--muted); }
+.back { margin-block-start: .8rem; font-size: .85rem; }
+table { border-collapse: collapse; inline-size: 100%; font-size: .85rem; }
 th, td { text-align: start; vertical-align: top; border-block-end: 1px solid var(--line); padding: .2rem .4rem; }
-dt { font-weight: 650; }
+dt { font-weight: 600; }
 dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
 @media print {
   :root {
     color-scheme: light;
-    --page: #fff; --surface: #fff; --ink: #000; --muted: #333;
-    --line: #aaa; --accent: #263a33; --tint: #fff; --cut: #333;
+    --page: #fff; --surface: #fff; --person: #f6f1e8; --tech: #fff; --ink: #000; --muted: #333;
+    --line: #aaa; --accent: #1e3c42; --tint: #fff; --cut: #333; --gold-ink: #333;
   }
   main { max-inline-size: none; padding: 0; }
-  nav, .back, .print-tip { display: none; }
-  h1 { font-size: 32pt; }
-  h2, h3, h4, summary, .entry-meta { break-after: avoid; }
-  .move { break-inside: avoid-page; }
+  nav, .back, .print-tip, .outline, .masthead > .subhead:not(.summary):not(.what) { display: none; }
+  h1 { font-size: 24pt; }
+  h2, h3, h4, summary, .entry-head { break-after: avoid; }
+  .move, .dialogue, .move-entry { break-inside: avoid-page; }
   a { color: inherit; }
 }
 """
+
+
+def time_span(conversation):
+    first, last = conversation.earliest, conversation.latest
+    if not first:
+        return ""
+    start = day_and_clock(first)
+    if first[:16] == last[:16]:
+        return start
+    return f"{start} to {day_and_clock(last, date=first[:10] != last[:10])}"
+
+
+def length_words(conversation):
+    """How long the main conversation is, in the reader's units: its messages and its tool steps."""
+    main = conversation.sources[0].entries
+    messages = sum(entry.visible and not entry.closed and entry.kind != "move call" and entry.action != "omitted"
+                   for entry in main)
+    steps = sum(entry.kind in {"tool call", "move call"} for entry in main)
+    parts = [plural(messages, "message")]
+    if steps:
+        parts.append(plural(steps, "tool step"))
+    helpers = len(conversation.sources) - 1
+    if helpers:
+        parts.append(plural(helpers, "helper conversation"))
+    return " · ".join(parts)
+
+
+OUTLINE_SIZE = 4
+OUTLINE_WORDS = 90
+
+
+def outline(source):
+    """Links to the person's messages and to each Pause and Archive, for a conversation long enough to need them."""
+    marks = [entry for entry in source.entries if entry.visible
+             and (entry.kind == "human text" and entry.text or entry.kind == "move call")]
+    if len(marks) < OUTLINE_SIZE:
+        return ""
+    items = []
+    last = [""]
+    for entry in marks:
+        when = time_html(entry.stamp, last)
+        if entry.kind == "move call":
+            text = f'<strong><bdi>{html(entry.label)}</bdi></strong>'
+            css = ' class="mark"'
+        else:
+            opening = " ".join(entry.text.split())
+            if len(opening) > OUTLINE_WORDS:
+                opening = opening[:OUTLINE_WORDS - 1].rstrip() + "…"
+            text = f'<bdi>{html(opening)}</bdi>'
+            css = ""
+        items.append(f'<li{css}><a href="#{entry.where.anchor}">{when} {text}</a></li>')
+    return (f'<details class="outline"><summary>Outline</summary><ol>{"".join(items)}</ol></details>')
+
+
+MARK = '<span class="fm-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>'
 
 
 def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, plugin_version):
@@ -1034,20 +1240,29 @@ def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, pl
     trouble = sum(t.get("unreadable", 0) + t.get("unrecognized", 0) for t in counts.values())
     warning = (f'<p><a href="#rendering-notes">See what could not be read or understood '
                f'({trouble:,} {"part" if trouble == 1 else "parts"})</a>.</p>') if trouble else ""
-    start_date = f'Started {conversation.first_time[:10]}. ' if conversation.first_time else ""
+    span = time_span(conversation)
+    summary = (f'<span class="span">{span}</span> · ' if span else "") + f'<span class="length">{length_words(conversation)}</span>'
     date = (move_stamp or conversation.first_time)[:10]
     title = " · ".join(part for part in ("Read the conversation", key[0] if key else "", date) if part)
     original_url = "./" + quote_from_bytes(os.fsencode(main_source.file), safe="")
+    checked = ""
     facts = []
     if checked_at:
+        stamp = utc(checked_at)
+        shown = f'{day_and_clock(stamp, seconds=True)} UTC' if stamp else checked_at
+        checked = f'<p class="checked">Original files checked at <bdi>{html(shown)}</bdi>.</p>'
         facts.append(f'<div><dt>Original files checked at</dt><dd><bdi>{html(checked_at)}</bdi></dd></div>')
     if raw_digest:
         facts.append(f'<div><dt>Checksum of the original files</dt><dd><bdi>{html(raw_digest)}</bdi></dd></div>')
     checks = f'<dl class="checks">{"".join(facts)}</dl>' if facts else ""
-    has_tools = any(entry.kind in {"tool call", "move call", "tool result"}
-                    for source in conversation.sources for entry in source.entries)
+    copy_facts = (f'<p>This folder is the saved copy. The main original file is <a href="{original_url}">'
+                  f'<bdi>{html(main_source.file)}</bdi></a>, beside this page.</p>\n{checks}')
+    every = [entry for source in conversation.sources for entry in source.entries]
+    has_tools = any(entry.kind in {"tool call", "move call", "tool result"} for entry in every)
     tool_note = ('<p>Tool details are rearranged for reading. The original wording is in the original files.</p>'
                  if has_tools else "")
+    notices = ('<p>The notices below quote what Claude Code said during the session. They may describe earlier copies.</p>'
+               if any(entry.kind == "system notice" and entry.visible for entry in every) else "")
     out = [f"""<!doctype html>
 <html lang="en">
 <head>
@@ -1062,19 +1277,20 @@ def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, pl
 <body>
 <main id="top">
 <header class="masthead">
+<p class="brand">{MARK}Five Moves</p>
 <p class="subhead"><a href="../../../saved-conversations.html">All saved conversations</a></p>
 <h1>Read the conversation</h1>
-<p class="subhead">{start_date}Times use UTC.</p>
+<p class="subhead what">{html(SAVED_WHAT)}</p>
+<p class="subhead summary">{summary} · Times use UTC.</p>
 </header>
 <section class="move" aria-labelledby="move-heading">
 <h2 id="move-heading">{heading}</h2>
 {move}
 </section>
 <div class="guidance">
-<p>This folder is the saved copy. The main original file is <a href="{original_url}"><bdi>{html(main_source.file)}</bdi></a>, beside this page.</p>
-{checks}
+{checked}
 <p>This page is for reading and contains private conversation. The original files are the record. Any private notes the agent recorded stay in those files.</p>
-<p>The notices below quote what Claude Code said during the session. They may describe earlier copies.</p>
+{notices}
 {tool_note}
 {warning}
 </div>
@@ -1082,6 +1298,7 @@ def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, pl
 <a href="#conversation-1">Main conversation</a>{helper_nav}
 <a href="#rendering-notes">About this copy</a>
 </nav>
+{outline(main_source)}
 """, render_thread(main_source, calls, results, children, launch_notes, conversation)]
     if helpers:
         out.append('<section id="helpers" class="helper-index"><h2>Helper conversations</h2><ul>')
@@ -1090,7 +1307,7 @@ def render_page(conversation, counts, key, ambiguous, raw_digest, checked_at, pl
         out.append("</ul></section>")
         out.extend(render_thread(source, calls, results, children, launch_notes, conversation)
                    for source in helpers)
-    out.append(rendering_notes(conversation, counts, plugin_version))
+    out.append(rendering_notes(conversation, counts, plugin_version, copy_facts))
     out.append("</main>\n</body>\n</html>\n")
     return "\n".join(out).encode("utf-8")
 
@@ -1167,25 +1384,41 @@ class LibraryTooSmall(ValueError):
 
 
 LIBRARY_STYLE = """
-#saved-conversations > p { margin-block: .5rem 1rem; color: var(--muted); }
-.catalog { list-style: none; display: grid; gap: .65rem; padding: 0; }
+#saved-conversations > h1 { margin-block-start: 1.1rem; }
+#saved-conversations > p:not(.brand) { margin-block: .4rem 1.4rem; color: var(--muted); font-size: .95rem; }
+.catalog { list-style: none; display: grid; gap: .8rem; padding: 0; margin: 0; }
 .catalog > li, .library-copy { overflow-wrap: anywhere; }
 .catalog > li {
-  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
-  padding: .68rem 1rem .8rem;
+  border: 1px solid var(--line); border-radius: .75rem; background: var(--surface);
+  padding: .9rem 1.2rem 1rem;
 }
-.catalog .when { font-weight: 680; font-variant-numeric: tabular-nums; }
-.catalog .copy { font-size: .9rem; color: var(--muted); }
-.catalog .copy ul { padding-inline-start: 1.25rem; }
-.catalog details summary { cursor: pointer; }
-.catalog .offer { margin-block-start: .45rem; }
-.library-copy { margin-block-start: 2rem; padding-block-start: 1rem; border-block-start: 1px solid var(--line); }
-.library-copy h3 { font-size: 1.3rem; letter-spacing: -.02em; }
-.library-copy h4 { font-size: 1rem; line-height: 1.2; overflow-wrap: anywhere; }
-.library-copy .move h3 { font-size: 1.35rem; margin-block-end: .25rem; }
-.library-copy .thread h3 { margin-block-end: .55rem; }
-.library-copy .original-file > h4 { font: 650 .9rem/1.5 var(--mono); }
-.library-copy h5 { margin: 0 0 .25rem; font-size: 1rem; }
+.catalog .when { color: var(--muted); font-size: .85rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.catalog .words { margin-block-start: .15rem; font-size: 1.05rem; font-weight: 600; line-height: 1.45; white-space: normal; }
+.catalog .length { color: var(--muted); font-size: .875rem; margin-block-start: .15rem; }
+.catalog .copy { font-size: .82rem; color: var(--muted); margin-block-start: .45rem; }
+.catalog .copy bdi { font-family: var(--mono); font-size: .78rem; }
+.catalog .copy.attention { color: var(--cut); }
+.catalog .copy ul { padding-inline-start: 1.25rem; margin-block: .3rem 0; }
+.catalog details summary { cursor: pointer; font-weight: 550; }
+.catalog .offer { margin-block-start: .7rem; font-size: .9rem; }
+.catalog .offer a {
+  display: inline-block; padding: .3rem .95rem; border-radius: 99rem; background: var(--brand);
+  color: var(--brand-ink); font-weight: 600; text-decoration: none;
+}
+.catalog .offer a:hover { text-decoration: underline; }
+.library-copy { margin-block-start: 3.5rem; padding-block-start: 1.25rem; border-block-start: .2rem solid var(--brand); }
+.library-copy > .subhead { font-size: .9rem; }
+.library-copy h3 { font-size: 1.2rem; letter-spacing: -.01em; }
+.library-copy h4 { font-size: 1rem; line-height: 1.25; overflow-wrap: anywhere; }
+.library-copy .move h3 {
+  display: inline-block; margin-block-end: .55rem; padding: .1rem .7rem; border-radius: 99rem;
+  background: var(--brand); color: var(--brand-ink); font-size: .9rem; font-weight: 650;
+}
+.library-copy .thread > h3 { margin-block-end: .8rem; }
+.library-copy .notes h3 { font-size: 1.1rem; }
+.library-copy .original-file > h4 { font: 600 .85rem/1.5 var(--mono); }
+.library-copy h5 { margin: 0 0 .25rem; font-size: .95rem; }
+.library-copy h4.speaker { font-size: .78rem; }
 @media print { .library-copy { break-before: page; } .library-copy h5 { break-after: avoid; } .catalog > li { break-inside: avoid; } }
 """
 LIST_ID = "saved-conversations"
@@ -1229,6 +1462,7 @@ def _library_head(has_entries):
 <body>
 <main>
 <section id="{LIST_ID}" aria-label="Saved conversations">
+<p class="brand">{MARK}Five Moves</p>
 <h1>Saved conversations</h1>
 <p>The conversations Five Moves saved when an agent chose Archive, newest first.
 Saved dates use this computer’s time ({html(zone)}). This page contains private conversation.</p>
@@ -1255,7 +1489,10 @@ def _catalog_offer(outcome, prefix):
     return f'<p class="offer">{text}</p>\n'.encode("utf-8")
 
 
-def _catalog_row(first_words, copies, states, offer):
+GOOD_STATES = ("verified", "recorded")
+
+
+def _catalog_row(first_words, copies, states, offer, length=b""):
     def details(number):
         copy, state = copies[number], states[number]
         note = PAGE_STATES[state]
@@ -1264,9 +1501,11 @@ def _catalog_row(first_words, copies, states, offer):
         return f'{html(note)} Saved files in <bdi>{html(os.fspath(copy.folder))}</bdi>.'
 
     shown = html(first_words) if first_words else '<span class="muted">(no words of the person’s at its start)</span>'
+    attention = "" if states[0] in GOOD_STATES else " attention"
     row = [f'<li><p class="when">{html(_copy_stamp(copies[0].at))}</p>',
            f'<p class="words" dir="auto">{shown}</p>',
-           f'<p class="copy">{details(0)}</p>']
+           f'<p class="length">{length.decode("utf-8")}</p>' if length else "",
+           f'<p class="copy{attention}">{details(0)}</p>']
     if len(copies) > 1:
         stamps = [_copy_stamp(copy.at, seconds=True) for copy in copies]
         counts = Counter(stamps)
@@ -1288,6 +1527,7 @@ PAGE_ANCHORS = re.compile(
     rb'|(?P<back><p class="subhead"><a href="\.\./\.\./\.\./saved-conversations\.html">All saved conversations</a></p>\n)'
     rb'|<a href="(?!#)[^"]*">(?P<label>.*?)</a>'
     rb'| (?P<attribute>id|aria-labelledby|href)="(?P<fragment>#?)(?P<target>[^"]+)"'
+    rb'|(?P<brand><p class="brand">[^\n]*</p>\n)'
     rb'|(?P<title><h1>Read the conversation</h1>)'
     rb'|</?h[2-4](?=[\s>])', re.DOTALL)  # (an opening tag with attributes moves with its closing tag)
 # The standalone wrapper, CSS and encoded original-file URL are removed from the
@@ -1358,7 +1598,7 @@ def _library_section(data, copy, prefix, room, deadline):
         if match["original"] is not None:
             markup = (b'<p>Saved files are in <bdi>' + location
                       + b'</bdi>. The main original file is ' + match["original"] + b'.</p>')
-        elif match["back"] is not None:
+        elif match["back"] is not None or match["brand"] is not None:
             markup = b""
         elif match["label"] is not None:
             markup = match["label"]
@@ -1380,6 +1620,16 @@ def _library_section(data, copy, prefix, room, deadline):
     section.extend(closing)
     _check_library_time(deadline)
     return "verified", section
+
+
+VIEW_LENGTH = re.compile(rb'<span class="length">([^<>]{1,200})</span>')
+
+
+def _view_length(section):
+    """The length a checked view states at its top ("12 messages · 3 tool steps"), for its row; b"" if none
+    (a page made before v1.24 does not state it)."""
+    found = VIEW_LENGTH.search(section, 0, 8192)
+    return found[1] if found else b""
 
 
 def _try_library_copy(copy, prefix, room, deadline):
@@ -1458,7 +1708,9 @@ def write_library(out, conversations, *, max_bytes, max_seconds):
             if section is not None:
                 outcome = "earlier" if number else "newest"
                 break
-        row = _catalog_row(group.first_words, copies, states, _catalog_offer(outcome, prefix))
+        # The row's date and words are the newest copy's: a length only from that copy's own view.
+        length = _view_length(section) if section is not None and outcome == "newest" else b""
+        row = _catalog_row(group.first_words, copies, states, _catalog_offer(outcome, prefix), length)
         if section is not None and len(row) + len(section) > room:
             row = _catalog_row(group.first_words, copies, states, _catalog_offer("size", prefix))
             section = None

@@ -178,6 +178,25 @@ class ReadingTests(unittest.TestCase):
         self.check_page(page, next(HELPER_SAMPLE.glob("*.jsonl")).name.encode())
         self.check_coverage(account)
 
+    def test_the_two_plain_lines_of_v124_rc2(self):
+        # Under the heading, what the page is; after the main conversation's last entry, before its "Back to top",
+        # where the saved conversation ends. Plain text, once each, and not in a helper's section.
+        what = '<h1>Read the conversation</h1>\n<p class="subhead what">A Claude Code conversation saved by Five Moves.</p>\n'.encode()
+        end = b'<p class="end">End of the saved conversation.</p><p class="back"><a href="#top">Back to top</a></p></section>'
+        for sample in (ARCHIVE_SAMPLE, HELPER_SAMPLE):
+            page, _ = render(sample)
+            self.assertEqual(page.count(what), 1)
+            self.assertEqual(page.count(b"A Claude Code conversation saved by Five Moves."), 1)
+            self.assertEqual(page.count(end), 1)
+            self.assertEqual(page.count(b"End of the saved conversation."), 1)
+            main = page[page.index(b'<section class="thread" id="conversation-1">'):]
+            main = main[:main.index(b"</section>") + len(b"</section>")]
+            self.assertTrue(main.endswith(end))
+            self.assertLess(main.rindex(b"</article>"), main.index(b"End of the saved conversation."))
+        page, _ = render(HELPER_SAMPLE)
+        helper = page[page.index(b'<section class="thread" id="conversation-2">'):]
+        self.assertNotIn(b"End of the saved conversation.", helper[:helper.index(b"</section>")])
+
     def test_cli_reproduces_page(self):
         invocation = subprocess.run([sys.executable, str(HOOKS / "reading.py"), str(ARCHIVE_SAMPLE)],
                                     cwd=self.folder, capture_output=True, check=True)
@@ -189,17 +208,24 @@ class ReadingTests(unittest.TestCase):
         checked = "2026-12-05T14:15:16Z"
         digest = "a" * 64
         page, _ = render(ARCHIVE_SAMPLE, checked_at=checked, raw_digest=digest)
-        cover, timeline = page.split(b'<section class="thread"', 1)
+        cover, rest = page.split(b'<section class="thread"', 1)
+        timeline, notes = rest.split(b'<section id="rendering-notes"', 1)
         original = next(ARCHIVE_SAMPLE.glob("*.jsonl"))
+        # v1.24: the cover says what this copy is and what it proves, before the conversation and its
+        # historical notices; the file facts (the original file, the raw time and the checksum) are in About this copy.
         for words in ("The agent chose Archive to end this session and keep its record.",
-                      "Agent’s note", "This folder is the saved copy.", original.name,
+                      "Agent’s note", "Original files checked at <bdi>5 Dec 2026, 14:15:16 UTC</bdi>.",
                       "This page is for reading and contains private conversation.",
                       "The original files are the record.",
                       "Any private notes the agent recorded stay in those files.",
                       "The notices below quote what Claude Code said during the session.",
                       "They may describe earlier copies.",
-                      "Original files checked at", checked, "Checksum of the original files", digest):
+                      "3 Dec 2026, 10:15", "1 message · 2 tool steps", "Times use UTC."):
             self.assertIn(words.encode("utf-8"), cover)
+        for words in ("This folder is the saved copy.", original.name, "Original files checked at",
+                      checked, "Checksum of the original files", f"<bdi>{digest}</bdi>"):
+            self.assertIn(words.encode("utf-8"), notes)
+        self.assertNotIn(digest.encode(), cover)
         for words in (b"NOT saved yet", b"187047 bytes"):
             self.assertNotIn(words, cover)
             self.assertIn(words, timeline)
@@ -209,12 +235,20 @@ class ReadingTests(unittest.TestCase):
         self.assertIn(b'<title>Read the conversation \xc2\xb7 Archive \xc2\xb7 2026-12-03</title>', page)
         self.assertIn(b"Open any folded sections you want to include before printing.", page)
         self.assertIn(b'<a href="#top">Back to top</a>', page)
+        # The agent's note is shown once, at the top; the request in the conversation links to it.
+        self.assertEqual(page.count(b"Archived at user&#x27;s request after writing last-note.txt."), 1)
+        self.assertIn(b'<a href="#move-heading">Agent\xe2\x80\x99s note</a>', timeline)
+        # A notice sentence only where there are notices.
+        write_lines(self.main, message("user", "Hello", origin={"kind": "human"}))
+        quiet, _ = render(self.folder)
+        self.assertNotIn(b"The notices below quote", quiet)
 
     def test_source_line_references_and_encoded_sibling_link(self):
         filename = "archive #100% é.jsonl"
         write_lines(self.folder / filename, message("assistant", "Open file comment"))
         page, _ = render(self.folder)
-        self.assertIn(f'Line 1 of <bdi>{filename}</bdi>'.encode(), page)
+        self.assertIn(f'<span class="source-ref" title="Line 1 of {filename}">Line 1</span>'.encode(), page)
+        self.assertIn(f'<bdi>{filename}</bdi>'.encode(), page)
         self.assertNotIn(b"Raw line", page)
         self.assertNotIn(b'href="#source-', page)
         self.check_page(page, filename.encode())
@@ -264,11 +298,12 @@ class ReadingTests(unittest.TestCase):
                                           {"type": "text", "text": "Readable after errors"}]))
         page, account = render(self.folder)
         self.assertIn(b"Readable after errors", page)
-        self.assertIn(b"See what could not be read or understood (7 parts)", page)
+        self.assertIn(b"See what could not be read or understood (6 parts)", page)
         self.assertIn(b"block/future-block", page)
         self.assertNotIn(b"secret future data", page)
         self.assertNotIn(b"future block data", page)
-        self.assertEqual(account["counts"]["JSON line"], {"unreadable": 4})
+        self.assertEqual(account["counts"]["JSON line"], {"unreadable": 3})
+        self.assertEqual(account["counts"]["blank line"], {"omitted": 1})  # a blank line is not damage (v1.24, B12)
         self.assertEqual(account["counts"]["new-kind"], {"unrecognized": 1})
         self.check_coverage(account)
 
@@ -525,8 +560,8 @@ class ReadingTests(unittest.TestCase):
             self.assertIn(b"<bdi>" + title + b"</bdi>" if title != b"Tool reported an error" else title, page)
         self.assertEqual(page.count(b"Tool details are rearranged for reading."), 1)
         first_card = page.split(b'<article id="entry-1-1-1-0"', 1)[1].split(b"</article>", 1)[0]
-        self.assertIn(b"Line 1 of", first_card)
-        self.assertIn(b"Line 3 of", first_card)
+        self.assertIn(b">Line 1</span>", first_card)
+        self.assertIn(b">Line 3</span>", first_card)
         self.assertIn(b'id="entry-1-3-1-0"', first_card)
         self.assertLess(first_card.index(b"&quot;a&quot;"), first_card.index(b"&quot;z&quot;"))
         self.assertEqual(page.count(b'<div class="tool-result"'), 4)
@@ -562,6 +597,113 @@ class ReadingTests(unittest.TestCase):
         self.assertIn(b"@media print", page)
         self.check_page(page)
         self.check_coverage(account)
+
+    def test_reading_aids_and_machine_text(self):
+        # v1.24: voices told apart, no heading per message, machine notices folded with their summary, no empty
+        # inputs, plurals, a way through a long conversation and a marker where the Pause happened.
+        notification = ("\n<task-notification>\n<task-id>t1</task-id>\n<status>stopped</status>\n"
+                        "<summary>Helper & co stopped.</summary>\n</task-notification>")
+        rows = [message("user", f"Question {n}", origin={"kind": "human"}) for n in range(3)]
+        rows += [message("assistant", [{"type": "text", "text": "An answer"}]),
+                 call("mcp__five-moves__pause", "pause-1", note="Waiting for you"), result("pause-1", "Paused. ok"),
+                 call("Glob", "empty-input"), result("empty-input", "a.txt"),
+                 call("Bash", "described", command="ls", description="List the files"), result("described", "a.txt"),
+                 message("user", notification),
+                 message("user", "<system-reminder>context</system-reminder>", isMeta=True),
+                 message("user", "Last question", origin={"kind": "human"})]
+        write_lines(self.main, *rows)
+        page, account = render(self.folder)
+        self.check_page(page)
+        self.check_coverage(account)
+        # Headings: the page's parts only (B3), not one per message or per tool step.
+        self.assertEqual(page.count(b"<h3"), 2)  # About this copy: what was left out, and the one original file
+        self.assertNotIn(b"<h4", page)
+        self.assertEqual(page.count(b'class="entry dialogue person"'), 4)
+        self.assertEqual(page.count(b'class="entry dialogue agent"'), 1)
+        self.assertIn(b"<summary><bdi>Claude Code notification \xc2\xb7 Helper &amp; co stopped.</bdi>", page)
+        self.assertIn(b"<summary><bdi>Claude Code context</bdi>", page)
+        self.assertIn(b"&lt;task-notification&gt;", page)  # still there, folded
+        self.assertIn(b"Ran a command (Bash) \xc2\xb7 List the files", page)
+        self.assertNotIn(b">{}<", page)
+        self.assertIn(b'<article id="entry-1-5-1-0" class="entry move-entry">', page)
+        self.assertEqual(page.count(b"Waiting for you"), 1)  # the cover's move: its note at the top only
+        self.assertIn(b'<a href="#move-heading">Agent\xe2\x80\x99s note</a>', page)
+        self.assertIn(b'<details class="outline"><summary>Outline</summary>', page)
+        self.assertIn(b'<li class="mark"><a href="#entry-1-5-1-0">', page)
+        self.assertIn(b"5 messages \xc2\xb7 3 tool steps", page)
+        short, _ = render(ARCHIVE_SAMPLE)
+        self.assertNotIn(b'class="outline"', short)
+
+    def test_note_shown_once_with_other_fields_and_repeated_ids(self):
+        # K2: the note is left out of the shown request, the other fields kept; a repeated request of the cover's
+        # move links to the note at the top instead of saying it again.
+        write_lines(self.main, call(ARCHIVE_TOOL, "move-1", note="Keep this note", extra="Other field"),
+                    call(ARCHIVE_TOOL, "move-1", note="Keep this note", extra="Other field"),
+                    result("move-1", "Archived. ok"))
+        page, account = render(self.folder)
+        self.check_page(page)
+        self.check_coverage(account)
+        self.assertEqual(page.count(b"Keep this note"), 1)
+        self.assertEqual(page.count(b"Other field"), 2)  # each request's own fields, folded under Request
+        self.assertEqual(page.count(b'<a href="#move-heading">Agent\xe2\x80\x99s note</a>'), 2)
+        self.assertNotIn(b"&quot;note&quot;", page)
+
+    def test_note_with_other_fields_in_a_move_the_cover_does_not_show(self):
+        write_lines(self.main, call("mcp__five-moves__pause", "pause-a", note="Pause note", extra="Pause field"),
+                    result("pause-a", "Paused. ok"),
+                    call(ARCHIVE_TOOL, "archive-a", note="Archive note"), result("archive-a", "Archived. ok"))
+        page, _ = render(self.folder)
+        self.check_page(page)
+        self.assertEqual(page.count(b"Pause note"), 1)  # in its own card, not again in its request
+        self.assertEqual(page.count(b"Archive note"), 1)
+        self.assertIn(b"Pause field", page)
+
+    def test_markup_in_a_notification_summary_and_in_outline_entries_is_escaped(self):
+        hostile = 'Tom & "Jerry" > \'x\' &lt;b&gt;'
+        tagged = "<task-notification><summary>a <img src=x> b</summary></task-notification>"
+        rows = [message("user", f'<script>alert({n})</script> & "q{n}"', origin={"kind": "human"}) for n in range(4)]
+        rows += [message("user", f"<task-notification><summary>{hostile}</summary></task-notification>"),
+                 message("user", tagged)]
+        write_lines(self.main, *rows)
+        page, account = render(self.folder)
+        parsed = self.check_page(page)  # no img, script or event attribute anywhere
+        self.check_coverage(account)
+        outline = page.split(b'<details class="outline">', 1)[1].split(b"</details>", 1)[0]
+        self.assertEqual(outline.count(b"&lt;script&gt;alert("), 4)
+        self.assertIn(b"&amp; &quot;q0&quot;", outline)
+        self.assertNotIn(b"<script", page)
+        self.assertIn("Claude Code notification · " + hostile, "".join(parsed.text))
+        self.assertIn(b"Tom &amp; &quot;Jerry&quot; &gt; &#x27;x&#x27; &amp;lt;b&amp;gt;", page)
+        # A summary holding markup gives no label text; the notification itself stays, escaped, in its fold.
+        self.assertIn(b"&lt;img src=x&gt;", page)
+        self.assertIn(b"<summary><bdi>Claude Code notification</bdi>", page)
+
+    def test_times_across_midnight_out_of_order_and_missing(self):
+        write_lines(self.main,
+                    message("user", "Second", origin={"kind": "human"}, timestamp="2026-12-31T23:59:30.250Z"),
+                    message("user", "First", origin={"kind": "human"}, timestamp="2026-12-31T22:10:00Z"),
+                    message("assistant", "No time"),
+                    message("assistant", "Next year", timestamp="2027-01-01T00:01:05+00:00"))
+        page, _ = render(self.folder)
+        self.check_page(page)
+        self.assertIn(b"31 Dec 2026, 22:10 to 1 Jan 2027, 00:01", page)  # earliest to latest, not file order
+        # The date is shown where it changes in file order; the exact time stays in the attributes.
+        self.assertIn(b'<time datetime="2026-12-31T23:59:30.250000Z" title="2026-12-31 \xc2\xb7 23:59:30.25 UTC">'
+                      b'31 Dec 2026, 23:59</time>', page)
+        self.assertIn(b'title="2026-12-31 \xc2\xb7 22:10:00 UTC">22:10</time>', page)
+        self.assertIn(b'>1 Jan 2027, 00:01</time>', page)
+
+    def test_singular_words(self):
+        write_lines(self.main, message("assistant", "x"))
+        page, _ = render(self.folder)
+        self.assertIn(b"1 line \xc2\xb7 ", page)
+        self.assertIn(b"1 message", page)
+        size = self.main.stat().st_size
+        self.assertIn(f"{size:,} bytes".encode(), page)
+        from reading import line_ranges, plural
+        self.assertEqual(plural(1, "byte"), "1 byte")
+        self.assertIn("… 1 more range …", line_ranges(range(1, 19, 2)))
+        self.assertIn("… 2 more ranges …", line_ranges(range(1, 21, 2)))
 
     def test_empty_file(self):
         self.main.touch()
