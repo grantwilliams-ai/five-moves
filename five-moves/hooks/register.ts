@@ -468,6 +468,8 @@ async function firstRun($: Engine): Promise<boolean> {
   // effort: two windows started at the same moment can both say it, and an unreadable manifest
   // writes nothing (the version must be known).
   if (!(hasRelease && hasStatus && hasHelp) || noProof() || !hasBothMoves()) return false
+  // Wait for the install line's ownership note before announcing this version.
+  if (pendingNote && !pendingNote.retire) return false
   try {
     const version = await pluginVersion($)
     const path = `${await dir($)}/seen-version.json`
@@ -765,6 +767,7 @@ export function setupWordsForTest(root: string, win: boolean): Array<{ kind: str
   out.push({ kind: 'none found: only old', text: noneFound(look([fail('old')]), win) })
   out.push({ kind: 'none found: none', text: noneFound(look([fail('start')]), win) })
   out.push({ kind: 'found value gone', text: foundGone(v, fail('missing'), look([]), win) })
+  out.push({ kind: 'given value gone (the install line gave it)', text: foundGone(v, fail('missing'), look([]), win, true) })
   out.push({ kind: 'not checked yet (before the start)', text: PY_WAITING })
   out.push({ kind: 'not checked', text: PY_UNCHECKED })
   out.push({ kind: 'no proof: a starter', text: indirectText(v, other, win) })
@@ -818,11 +821,16 @@ export function setupWordsForTest(root: string, win: boolean): Array<{ kind: str
 // once the save is confirmed) is looked for again when it no longer passes, and the new one is
 // saved and said. When the setting differs from that note, the person has changed it: the note is
 // retired, so a later return to the same path counts as the person's.
+// rc3 (install line, second step): a value that is there before any start of the plugin with this config folder (no
+// python-found.json at all, and no seen-version.json; the front page's install line gives such a value), is noted as
+// the plugin's own at the first start where it passes, and from then on is treated as a found one. A note once retired
+// is never written again for the value then set, and a value set by hand under an earlier version stays the person's.
 const PY_MIN = [3, 10]
 const PY_KEY = 'five-moves.python'
 const PY_BOUND_MS = 20000 // the whole search, at most; each start of a program at most PY_CALL_MS
 const PY_CALL_MS = 4000
-let pythonFrom: 'set' | 'found' | undefined // where the value in use came from: the person (or v1.21), or this plugin
+// given: there before the plugin's first start (the install line gives it), and taken as the plugin's own then
+let pythonFrom: 'set' | 'found' | 'given' | undefined // where the value in use came from: the person (or v1.21), or this plugin
 let pythonFoundAt: string | undefined // when this plugin found and saved it
 // v1.24 fourth pass (F3): kept as the making of the words, not the words, so that they are said where they are shown
 // (a start that says another surface is said in its words).
@@ -1266,21 +1274,116 @@ async function lookForPython($: Engine, ctx: PyCtx): Promise<PyLook> {
   return { tried, fails, inside, mac }
 }
 // The note this plugin keeps of a setting it saved itself. A retired note (python '') is none.
-async function readFoundNote($: Engine): Promise<{ python: string; at: string } | undefined> {
+// given: the setting was there before any start of the plugin (the install line gives it), and the plugin took it as
+// its own at the first start where it passed (rc3 install-line second step).
+async function noteText($: Engine, name: string): Promise<string | undefined | null> {
   try {
-    const j: unknown = JSON.parse(await $.fs.read(`${await dir($)}/python-found.json`))
-    if (isObj(j) && isStr(j.python) && j.python !== '' && isStr(j.at)) return { python: j.python, at: j.at }
+    const path = `${await dir($)}/${name}`
+    if (!(await $.fs.exists(path))) return undefined
+    return await $.fs.read(path)
   } catch {
-    // none
+    return null // Could not check the file. Only undefined establishes absence.
+  }
+}
+function activeNote(raw: string | undefined | null): { python: string; at: string; given: boolean; raw: string } | undefined {
+  if (!raw) return undefined
+  try {
+    const j: unknown = JSON.parse(raw)
+    if (isObj(j) && isStr(j.python) && j.python !== '' && isStr(j.at)) return { raw, python: j.python, at: j.at, given: j.given === true }
+  } catch {
+    // An incomplete note cannot authorize repair.
   }
   return undefined
 }
-async function retireFoundNote($: Engine, why: string): Promise<void> {
+// Whether this is the plugin's first start with this config folder: no note of a found Python at all, and no note of a
+// version whose ready line was said (seen-version.json, written since v1.21 once a start could take work). A retired
+// note, an unreadable one, and a place that cannot be looked at all count as there: so a retired note is never put
+// back, and a value set by hand under an earlier version stays the person's.
+async function firstStartHere($: Engine): Promise<boolean> {
   try {
-    await $.fs.write(`${await dir($)}/python-found.json`, JSON.stringify({ v: 1, python: '', retiredAt: iso(await $.clock.now()), why }) + '\n')
+    const d = await dir($)
+    return !(await $.fs.exists(`${d}/python-found.json`)) && !(await $.fs.exists(`${d}/seen-version.json`))
   } catch {
-    // then the note may still name the old value; ownership is decided again at the next start
+    return false
   }
+}
+// rc3 install line, third step (two loads at once): whether the setting, read again now, still names this load's value.
+async function settingStill($: Engine, value: string, win: boolean): Promise<boolean> {
+  try {
+    const row = (await $.config.list()).find(x => x.key === PY_KEY) as { value?: unknown } | undefined
+    if (row && 'value' in row) return typeof row.value === 'string' && sameFile(row.value, value, win)
+  } catch {
+    // not read: the note read again decides
+  }
+  return true
+}
+// A retirement names the exact old note, if there was one.
+type PendingNote = { python: string; why: string; retire?: string; previous?: string }
+let pendingNote: PendingNote | undefined
+const PENDING_FILE = 'python-note-pending.json'
+const FIRST_RETIRE = "the plugin's first start here had no Python that passed, so a value set after it is the person's"
+const CHANGED_RETIRE = 'the setting no longer names the value the plugin had saved'
+
+// A short write can leave an incomplete file. Publish only the complete note.
+async function writeFoundNote($: Engine, body: object): Promise<void> {
+  const path = `${await dir($)}/python-found.json`
+  const part = `${path}.${rand()}.new`
+  try {
+    await $.fs.write(part, JSON.stringify(body) + '\n')
+    await $.fs.rename(part, path)
+  } finally {
+    await $.fs.remove(part).catch(() => undefined)
+  }
+}
+function parsePending(raw: string | null | undefined): PendingNote | undefined {
+  if (!raw) return undefined
+  try {
+    const p: unknown = JSON.parse(raw)
+    if (isObj(p) && isStr(p.python) && isStr(p.why) && (p.retire === undefined || isStr(p.retire)) && (p.previous === undefined || isStr(p.previous)))
+      return { python: p.python, why: p.why, retire: p.retire, previous: p.previous }
+  } catch {
+    // A partial record cannot authorize adoption.
+  }
+  return undefined
+}
+async function readPendingNote($: Engine): Promise<PendingNote | undefined> {
+  const raw = await noteText($, PENDING_FILE)
+  const disk = parsePending(raw)
+  const local = parsePending(await $.env.get('FIVE_MOVES_NOTE_PENDING').catch(() => undefined)) ?? pendingNote
+  // Once the retry ended, an older copy naming A cannot open it again.
+  if (local?.retire && !disk?.retire) return local
+  return disk ?? local ?? (raw === undefined ? undefined : { python: '', why: 'the pending note could not be read', retire: FIRST_RETIRE })
+}
+async function rememberNoteFailure($: Engine, failure: PendingNote): Promise<void> {
+  pendingNote = failure
+  pythonNoteFailed = failure.why
+  await $.env.set('FIVE_MOVES_NOTE_FAILED', `${failure.python}\n${failure.why}`).catch(() => undefined)
+  await $.env.set('FIVE_MOVES_NOTE_PENDING', JSON.stringify(failure)).catch(() => undefined)
+  // A separate file also works where publishing the main note by rename was refused.
+  try {
+    await $.fs.write(`${await dir($)}/${PENDING_FILE}`, JSON.stringify(failure) + '\n')
+  } catch {
+    // This module and its process can still retry.
+  }
+}
+async function clearNoteFailure($: Engine): Promise<void> {
+  if (pendingNote) {
+    await $.fs.remove(`${await dir($)}/${PENDING_FILE}`).catch(() => undefined)
+    await $.env.set('FIVE_MOVES_NOTE_PENDING', '').catch(() => undefined)
+    pendingNote = undefined
+  }
+  pythonNoteFailed = undefined
+  await $.env.set('FIVE_MOVES_NOTE_FAILED', '').catch(() => undefined)
+}
+async function retireFoundNote($: Engine, why: string, previous?: string): Promise<boolean> {
+  try {
+    await writeFoundNote($, { v: 1, python: '', retiredAt: iso(await $.clock.now()), why })
+  } catch (err) {
+    await rememberNoteFailure($, { python: '', retire: why, previous, why: short(err instanceof Error ? err.message : err) })
+    return false
+  }
+  await clearNoteFailure($)
+  return true
 }
 // Why no Python was found, in the person's words, with the one step.
 // A search that ran out of time says so first, and does not say to install
@@ -1353,9 +1456,10 @@ function setValueFails(value: string, fail: PyFail, other: string | undefined, w
 }
 // A value this plugin found itself that no longer passes, with nothing found in
 // its place. The person is not told to set a path by hand: the plugin looks again at the next start.
-function foundGone(was: string, fail: PyFail, look: PyLook, win: boolean): string {
+// given: one the plugin took as its own at its first start (the install line gave it), not one it found.
+function foundGone(was: string, fail: PyFail, look: PyLook, win: boolean, given = false): string {
   if (fail.kind === 'time' || look.fails.some(f => f.kind === 'time')) return PY_LATE
-  return `The Python Five Moves had found and saved (${was}) no longer passes its check (${fail.why}), and it found no other it can use, so Claude Code refuses every prompt for now. ${installStep(win).replace(/\.$/, '')}: Five Moves then looks again by itself.`
+  return `The Python Five Moves ${given ? 'took from its settings at its first start' : 'had found and saved'} (${was}) no longer passes its check (${fail.why}), and it found no other it can use, so Claude Code refuses every prompt for now. ${installStep(win).replace(/\.$/, '')}: Five Moves then looks again by itself.`
 }
 // The check of this load. The session's start always makes its
 // own check, with the session's own folder, whatever a guard before it did. A guard that comes before
@@ -1450,7 +1554,30 @@ const PY_UNCHECKED = 'Five Moves could not check the Python in its settings in t
 let pythonNoteFailed: string | undefined // Why the note of a found setting could not be written, for /fm-status details
 // At the start: settle which Python this launch uses, or why it has none. Only a program that passes
 // here is put in runPython.
+// rc3 install line, third step: a first start here that ends with no Python that passed leaves a retired note, so that
+// only a value that is there and passes at the plugin's very first start is ever taken as its own. A value the person
+// sets after such a start (the desktop app could not save one) stays theirs. A later search of the plugin's own that
+// finds and saves a Python writes its found note over it, as before.
 async function settlePython($: Engine, cwd: string, isInteractive: boolean): Promise<void> {
+  const firstHere = await firstStartHere($)
+  pendingNote = await readPendingNote($)
+  if (!pendingNote && firstHere) {
+    // A reload from the previous build can carry only the path and error in its environment.
+    const old = await $.env.get('FIVE_MOVES_NOTE_FAILED').catch(() => undefined)
+    const [value, why] = (old ?? '').split('\n')
+    if (value && why) pendingNote = { python: value, why }
+  }
+  pythonNoteFailed = pendingNote?.why
+  let passed = false
+  try {
+    await settleSetting($, cwd, isInteractive, firstHere)
+    passed = runPython !== ''
+  } finally {
+    // (read again: another load may have written a note meanwhile, and then that one stands)
+    if (firstHere && !passed && !pendingNote?.retire && (await firstStartHere($))) await retireFoundNote($, FIRST_RETIRE)
+  }
+}
+async function settleSetting($: Engine, cwd: string, isInteractive: boolean, noNoteYet: boolean): Promise<void> {
   pluginRoot = $.plugin.root
   runPython = ''
   pythonIssue = undefined // Whatever a guard before the start found, this check decides
@@ -1460,25 +1587,90 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   saveOwed = false
   const ctx = await pyContext($, cwd)
   const win = ctx.win
-  let note = await readFoundNote($)
+  let raw = await noteText($, 'python-found.json')
+  if (pendingNote) {
+    const changed = !sameFile(pendingNote.python, python, win)
+    const retire = pendingNote.retire ?? (changed ? CHANGED_RETIRE : undefined)
+    if (retire) {
+      noNoteYet = false
+      if (raw === pendingNote.previous || raw === undefined) {
+        const now = await noteText($, 'python-found.json')
+        if (now === raw) {
+          await retireFoundNote($, retire, raw)
+          // Even if the write failed, this old note cannot authorize repair.
+          raw = undefined
+        } else raw = now
+      }
+      if (raw != null) {
+        // A newer note also ends this retry. Use it if it matches, leave it alone otherwise.
+        await clearNoteFailure($)
+        if (!sameFile(activeNote(raw)?.python ?? '', python, win)) raw = undefined
+      }
+    } else if (raw != null || (raw === undefined && !noNoteYet && await noteText($, 'seen-version.json') != null)) {
+      // A later writer's note (active or retired) settles the retry.
+      await clearNoteFailure($)
+    }
+  }
+  let note = activeNote(raw)
   let ownFail: PyFail | undefined
   if (python) {
     if (note && !sameFile(note.python, python, win)) {
       // The setting is not the value this plugin saved: the person changed it. From now on it is theirs.
-      await retireFoundNote($, 'the setting no longer names the value the plugin had saved')
-      note = undefined
+      // rc3 third step (two loads at once): the note and the setting are read again first. A note another load has
+      // since retired, or written for this very value, is taken as it is now; a setting changed since this load began
+      // means this load's view is old, and it leaves the note alone.
+      const now = activeNote(await noteText($, 'python-found.json'))
+      if (now && sameFile(now.python, python, win)) note = now
+      else {
+        if (now?.raw === note.raw && (await settingStill($, python, win))) await retireFoundNote($, CHANGED_RETIRE, note.raw)
+        note = undefined
+      }
     }
-    pythonFrom = note ? 'found' : 'set'
+    pythonFrom = note ? (note.given ? 'given' : 'found') : 'set'
     pythonFoundAt = note?.at
     if (!note) {
       const failed = (await $.env.get('FIVE_MOVES_NOTE_FAILED').catch(() => undefined)) ?? ''
       const [value, why] = failed.split('\n')
       if (value && why && sameFile(value, python, win)) pythonNoteFailed = why
+    } else if (pythonNoteFailed || await $.env.get('FIVE_MOVES_NOTE_FAILED').catch(() => undefined)) {
+      await clearNoteFailure($)
     }
     const fail = await pythonFails($, python, ctx)
     pyCheck.setPassed = !fail
     if (!fail) {
       runPython = python
+      // rc3 (install line, second step): a value that was there before any start of the plugin (no note of a found
+      // Python at all, never one retired, and no version seen), is taken as the plugin's own once it passes, so that it is looked for again if it later
+      // stops passing, as a found one is. The install line gives such a value. A value set by hand after the first
+      // start, and any value once a note was retired, stays the person's.
+      if (pythonFrom === 'set' && noNoteYet) {
+        // rc3 third step (two loads at once): read again just before writing. Another load that has meanwhile written
+        // a note (or retired one), or noted a version, decides; a setting changed since this load began is not taken.
+        const stillSet = await settingStill($, python, win)
+        if (!(await firstStartHere($))) {
+          const latest = await noteText($, 'python-found.json')
+          const now = activeNote(latest)
+          if (now && sameFile(now.python, python, win)) {
+            pythonFrom = now.given ? 'given' : 'found'
+            pythonFoundAt = now.at
+          }
+          if (latest != null) await clearNoteFailure($)
+          return
+        }
+        if (!stillSet) {
+          if (pendingNote) await retireFoundNote($, CHANGED_RETIRE)
+          return
+        }
+        const at = iso(await $.clock.now())
+        try {
+          await writeFoundNote($, { v: 1, python, at, given: true })
+          pythonFrom = 'given'
+          pythonFoundAt = at
+          await clearNoteFailure($)
+        } catch (err) {
+          await rememberNoteFailure($, { python, why: short(err instanceof Error ? err.message : err) })
+        }
+      }
       return
     }
     ownFail = fail
@@ -1511,7 +1703,8 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   const look = await lookForPython($, ctx)
   pythonTried = look.tried
   if (!look.found) {
-    pythonIssue = was && ownFail ? () => foundGone(was, ownFail, look, win) : () => noneFound(look, win)
+    const given = pythonFrom === 'given'
+    pythonIssue = was && ownFail ? () => foundGone(was, ownFail, look, win, given) : () => noneFound(look, win)
     return
   }
   const found = look.found
@@ -1553,13 +1746,13 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
     pythonIssue = () => saveFailed(found, why, isInteractive, root, win, version)
     return
   }
+  const wasGiven = pythonFrom === 'given'
   // Saved and confirmed: only now is it noted as this plugin's own.
   pyCheck.saved = 'yes' // (seventh pass, J6: a fact as soon as it is one)
   const at = iso(await $.clock.now())
   try {
     await $.fs.write(`${await dir($)}/python-found.json`, JSON.stringify({ v: 1, python: found, at, was: was || undefined }) + '\n')
-    pythonNoteFailed = undefined
-    await $.env.set('FIVE_MOVES_NOTE_FAILED', '').catch(() => undefined) // An earlier failure is over
+    await clearNoteFailure($)
   } catch (err) {
     // then it counts as the person's value at the next start: it is not replaced, only reported.
     // Said in /fm-status details, also by the load Claude Code makes after the
@@ -1576,7 +1769,7 @@ async function settlePython($: Engine, cwd: string, isInteractive: boolean): Pro
   pythonIssue = undefined
   launch = undefined // asked again, with the program now set
   try {
-    uiLog($, was ? `Five Moves: the Python it had found (${was}) no longer passes its check, so it now uses ${found}, and saved it in its settings.` : `Five Moves found Python 3 at ${found} and saved it in its settings.`)
+    uiLog($, was ? `Five Moves: the Python it ${wasGiven ? 'took from its settings at its first start' : 'had found'} (${was}) no longer passes its check, so it now uses ${found}, and saved it in its settings.` : `Five Moves found Python 3 at ${found} and saved it in its settings.`)
   } catch {
     // said in /fm-status details too
   }
@@ -3355,7 +3548,7 @@ export function setupKind(words: string | undefined): string | undefined {
     [/The only candidate for Python 3 that Five Moves found lies inside/, "the only Python found lies inside the session's folder"],
     [/found only Python older than 3\.10/, 'only Python older than 3.10 was found'],
     [/needs Python 3 and found none it can use/, 'no Python 3 was found'],
-    [/had found and saved \(.*\) no longer passes/s, 'the Python found earlier no longer passes'],
+    [/(?:had found and saved|took from its settings at its first start) \(.*\) no longer passes/s, 'the Python found earlier no longer passes'],
     [/setting was changed while it looked/, 'the setting was changed during the search'],
     [/but Claude Code did not save it as its setting/, 'Claude Code did not save the Python that was found'],
     [/but could not save it as its setting/, 'a run with no terminal could not save the Python that was found'],
@@ -4701,7 +4894,7 @@ async function answerStatus($: Engine, raw: string): Promise<Said> {
                 : !runPython
                   ? 'none: no Python passed the plugin\'s check in this start, so this launch has no helper program for its second gate, and the second gate refuses everything'
                   : 'none: the helper program could not be started, so the second gate refuses everything'
-        }. Python setting${!runPython && pyCheck.changed !== undefined ? ' when the check began' : ''}: ${python || 'not set'}${pythonFrom === 'found' ? ` (found and saved by the plugin itself${pythonFoundAt ? `, ${pythonFoundAt}` : ''})` : pythonFrom === 'set' ? ' (set by the person, or by an earlier version)' : ''}${realPython && realPython !== python ? `; the program that runs is ${realPython}` : ''}.${
+        }. Python setting${!runPython && pyCheck.changed !== undefined ? ' when the check began' : ''}: ${python || 'not set'}${pythonFrom === 'found' ? ` (found and saved by the plugin itself${pythonFoundAt ? `, ${pythonFoundAt}` : ''})` : pythonFrom === 'given' ? ` (there before the plugin's first start, as the install line gives it, and taken as the plugin's own${pythonFoundAt ? `, ${pythonFoundAt}` : ''}; another is looked for if it stops passing)` : pythonFrom === 'set' ? ' (set by the person, or by an earlier version)' : ''}${realPython && realPython !== python ? `; the program that runs is ${realPython}` : ''}.${
           // What the last search tried and why each failed, and a note
           // that could not be written.
           pythonTried.length || pythonFoundFirst
@@ -4709,7 +4902,7 @@ async function answerStatus($: Engine, raw: string): Promise<Said> {
             : pythonFrom === 'found'
               ? ' The search that found it is in the record (its "python-found" entry), written by the start that saved it.'
               : ''
-        }${pythonNoteFailed ? ` The plugin's note that it found this value itself could NOT be written (${pythonNoteFailed}), so from the next start the value counts as one you set.` : ''}`,
+        }${pendingNote?.retire ? ` The plugin could not retire its Python note (${pendingNote.why}). It will try again at the next start.` : pythonNoteFailed ? ` The plugin's note that this value is its own could NOT be written (${pythonNoteFailed}), so from the next start the value may count as one you set.` : ''}`,
         `The offer of the five moves to the agent: ${offerShown ? 'on' : 'off (the plugin option "offer")'}.`,
         ...(s.born ? [`This session began as a copy of another (found on ${s.born.at}); ${s.born.releases.length} release(s) made before it was copied came with it.`] : []),
         `Record folder: ${shownPlace(`${where}/record/`)}.${source ? ` Conversation file: ${shownPlace(source)}.` : ''} Session id: ${s.session}.`,
@@ -4799,7 +4992,7 @@ async function answerReport($: Engine, raw: string): Promise<Said> {
       faultKind: s.state === 'FAULT' && !s.unready ? reportFaultKind(s.fault) : undefined,
       setupKind: setupKind(setup),
       python: runPython
-        ? `${pythonFrom === 'found' ? 'found and saved by the plugin itself' : 'set by the person (or by an earlier version)'}, Python ${pyVersions.get(runPython) ?? '(version not asked in this launch)'}`
+        ? `${pythonFrom === 'found' ? 'found and saved by the plugin itself' : pythonFrom === 'given' ? "given before the plugin's first start and taken as its own" : 'set by the person (or by an earlier version)'}, Python ${pyVersions.get(runPython) ?? '(version not asked in this launch)'}`
         : pyCheck.error
           ? // v1.24 seventh pass (J6)
             `${python ? 'set' : 'not set'}: ${pyUnfinished()}`
@@ -5324,10 +5517,11 @@ export const register: Register = (on, options) => {
     // This load still makes the commands and the tools and starts the session, so a save that
     // no reload follows leaves the person with both; when the reload comes, the new load leaves out
     // what this one has said.
-    // v1.24 fifth pass (G4): a save owed by an earlier start with no terminal is made by a start in a terminal.
-    if (e.isInteractive && pythonSettled) {
-      await pythonSettled
-      if (saveOwed) pythonSettled = undefined
+    // Either surface retries a pending note. Only a terminal can retry saving the setting.
+    const previous = pythonSettled
+    if (previous) {
+      await previous
+      if (pythonSettled === previous && (pendingNote || (e.isInteractive && saveOwed))) pythonSettled = undefined
     }
     await settleOnce($, () => settlePython($, e.cwd, e.isInteractive))
     // The agent's two moves. Each is tried again at every guard if it cannot be made here, and until both exist

@@ -20,7 +20,7 @@
   "python": {
    "type": "string",
    "title": "Python 3 program",
-   "description": "Leave empty: Five Moves finds Python 3 by itself the first time Claude Code starts in the terminal, and saves it here. Set it only to use another Python 3 (3.10 or later): the full path of the program itself, not a starter such as py or a virtual environment's copy.",
+   "description": "The full path of the Python 3 program itself (3.10 or later), not a starter such as py or a virtual environment's copy. The front page's install line sets it; if that one later stops passing, Five Moves looks for another and saves it at a start in the terminal. Left empty, Five Moves finds Python 3 by itself the first time Claude Code starts in the terminal, and saves it here.",
    "required": false
   },
   "offer": {

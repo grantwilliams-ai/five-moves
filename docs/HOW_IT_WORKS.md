@@ -112,7 +112,10 @@ At every start the main part settles which Python this launch uses, by one rule,
    started for the plugin's own short checks (once for its version and whether it is Python itself, once
    or twice more to name its launch, each with a time limit); only a value that passed the rule in
    that very start runs the helper's work; the setting's text is kept apart, for showing and for the repair step. A value the person
-   set is never replaced (see the limits for the one case the plugin cannot tell apart): when it fails, the
+   set is never replaced (see the limits for the one case the plugin cannot tell apart; a value there before the
+   plugin's first start, with no note of its own at all, as the install line gives, is noted as the plugin's own
+   if it passes at that very first start; a first start where no Python passes leaves a retired note, so a value
+   set after it is the person's): when it fails, the
    plugin says why and gives one step, naming a Python that passes when there is one; for a starter, the
    program it really runs is checked first. A bare name from v1.21 (`python3`)
    fails the rule (it is not a full path); the step names the full path found. A value the plugin found

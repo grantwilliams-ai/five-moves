@@ -26,8 +26,14 @@ and choose Copy. On Windows Terminal, Ctrl+C copies only when text is already hi
   fetch the plugin. If the first install line ends with an error that the marketplace could not be added,
   Git could not read the repository: check that `git --version` works in a new terminal window.
 - **Python 3.10 or later**, from [python.org/downloads](https://www.python.org/downloads/). The installer's
-  default options work; Python does not need to be on your PATH. Five Moves looks for it by itself at the
-  first start: the `py` launcher, then `python` and `python3` on the PATH, then python.org's own folders
+  default options work; Python does not need to be on your PATH. The front page's install line for Windows starts
+  the `py` launcher's newest Python 3 (python.org's installer and the install manager put `py` in), which checks
+  that it is 3.10 or later and then installs Five Moves with itself as the Python setting.
+  The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now has not been run on Windows yet. A Python older than 3.10 was not tried there.
+  If PowerShell says `py` is not recognized, or the line says the Python is too old, nothing is installed:
+  install Python 3.10 or later and run the line again in a new terminal window, or install with the plain line,
+  `claude plugin install five-moves@grantwilliams-ai`. After the plain line the first start in the terminal looks for Python:
+  the `py` launcher, then `python` and `python3` on the PATH, then python.org's own folders
   (such as `%LOCALAPPDATA%\Programs\Python\Python313`). It does not look in the install manager's folders
   (`%LOCALAPPDATA%\Python\`). Set "Python 3 program" by hand there: `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH replaced by that full path, and the whole `"python=PATH"` in double quotes if the path holds a space.
   It saves the one it found. A Python from the Microsoft Store may be found too, if it passes the plugin's checks, but that way has not been tried on Windows yet.
@@ -81,6 +87,7 @@ than the last Archive until the next `/fm-open`. The page says it contains priva
 | "claude is not recognized" | Claude Code's folder is not on your PATH: [the lines to run](#if-the-terminal-says-claude-is-not-recognized). |
 | The first install line ends with an error, the marketplace could not be added | Git could not read the repository. Install Git for Windows, open a new terminal window, and run the line again. |
 | "SSH clone failed, retrying with HTTPS" | Normal without a GitHub SSH key. If the retry finishes, go on. |
+| "py is not recognized", or "Five Moves needs Python 3.10 or later; this one is …", at the second install line | Nothing was installed. Install Python 3.10 or later from python.org, open a new terminal window, and run the second line again. Or install with the plain line, `claude plugin install five-moves@grantwilliams-ai`, then open a terminal, type `claude`, then type `/fm-status`; when it says ACTIVE, type `/exit`. Do this before you use the desktop app. |
 | "Five Moves needs Python 3 and found none it can use" | Install Python 3.10 or later from python.org, then start Claude Code again. |
 | "Five Moves found only Python older than 3.10" | Install Python 3.10 or later, then start Claude Code again. This still shows when another candidate, such as the Store stand-in, did not start. |
 | "set Python 3 program" (the step in a message) | The message gives the command: `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH the full path, and the whole `"python=PATH"` in double quotes if the path holds a space. |

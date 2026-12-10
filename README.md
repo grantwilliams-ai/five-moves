@@ -48,28 +48,44 @@ You type the setup lines in a terminal: on Windows, PowerShell (press the Window
 
 - **Claude Code 2.1.335 or later.** In your terminal, `claude --version` shows yours. Older versions are not supported; `claude update` updates Claude Code. Five Moves was tested on 2.1.341, 2.1.340, 2.1.337, 2.1.336 and 2.1.335 ([which tests ran on each](docs/TESTING.md#this-build-v124)).
 - **Git.** Claude Code uses it to fetch the plugin. In your terminal, `git --version` shows whether you have it; on Windows it comes with [Git for Windows](https://git-scm.com/downloads/win).
-- **Python 3.10 or later.** Five Moves finds it by itself. If you have none, get it from [python.org/downloads](https://www.python.org/downloads/) or from your Linux system's package manager. On Windows, the python.org installer's default options work, and Python does not need to be on your PATH. A Python from the Microsoft Store may be found too, if it passes the plugin's checks, but that way has not been tried on Windows yet. More: [Python on Windows](docs/USING_ON_WINDOWS.md#what-it-needs-on-windows).
+- **Python 3.10 or later.** The install line finds it for you. If you have none, get it from [python.org/downloads](https://www.python.org/downloads/) or from your Linux system's package manager. On Windows, the python.org installer's default options work, and Python does not need to be on your PATH. A Python from the Microsoft Store may be found too, if it passes the plugin's checks, but that way has not been tried on Windows yet. More: [Python on Windows](docs/USING_ON_WINDOWS.md#what-it-needs-on-windows).
 
 If you run Claude Code from scripts (`claude -p`), read that [before you install](five-moves/README.md#if-you-run-claude-code-from-scripts).
 
 ### 1. Add the plugin
 
-If Claude Code is open, type `/exit` in its message box first. Then run these two lines in your terminal, one at a time, and wait for each to finish:
+If Claude Code is open in a terminal, type `/exit` in its message box first. Then open a new terminal window and run these two lines there, in your home folder, not inside a project folder, one at a time, and wait for each to finish. The first line is the same everywhere:
 
 ```bash
 claude plugin marketplace add grantwilliams-ai/five-moves
 ```
 
+The second line has your Python 3 check that it is 3.10 or later, and then install Five Moves with that Python as its Python setting. On Linux:
+
 ```bash
-claude plugin install five-moves@grantwilliams-ai
+python3 -I -c 'import pathlib,sys,shutil,subprocess; p=getattr(sys,"_base_executable",None) or sys.executable; c=shutil.which("claude"); m="Five Moves needs Python 3.10 or later; this one is "+sys.version.split()[0]+", so nothing was installed." if sys.version_info<(3,10) else "Five Moves could not find where this Python is, so nothing was installed." if not p or not pathlib.Path(p).is_absolute() else "" if c else "This terminal does not find claude, so nothing was installed."; sys.exit(m or subprocess.call([c,"plugin","install","five-moves@grantwilliams-ai","--config","python="+p]))'
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+py -3 -I -c "import pathlib,sys,shutil,subprocess; p=sys.executable; c=shutil.which('claude'); m='Five Moves needs Python 3.10 or later; this one is '+sys.version.split()[0]+', so nothing was installed.' if sys.version_info<(3,10) else 'Five Moves could not find where this Python is, so nothing was installed.' if not p or not pathlib.Path(p).is_absolute() else '' if c else 'This terminal does not find claude, so nothing was installed.'; sys.exit(m or subprocess.call([c,'plugin','install','five-moves@grantwilliams-ai','--config','python='+p]))"
+```
+
+The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now has not been run on Windows yet. A Python older than 3.10 was not tried there.
+
+If the second line finds no Python 3.10 or later, it stops and installs nothing, so conversations already open in the Claude desktop app are not touched. Install Python 3.10 or later and run the second line again. Or install with the plain line, `claude plugin install five-moves@grantwilliams-ai`, and do step 2 below before you use the desktop app: Five Moves looks for Python by itself there. Conversations already open in the Claude desktop app take no messages until Five Moves has its Python setting.
 
 A "marketplace" here is just this repository's list of plugins. It is not an app store, and Anthropic has not reviewed this plugin. Installing downloads the plugin from GitHub. Five Moves itself makes no network requests.
 
 What you may see:
 
 - "SSH clone failed, retrying with HTTPS": normal without a GitHub SSH key. If the retry finishes, go on.
-- "2 userConfig options not yet set", with a hint to run `/plugin configure`: skip that hint. Both options are optional.
+- "1 userConfig option not yet set", with a hint to run `/plugin configure`: skip that hint. The other option is optional.
+- "python3: not found" (Linux) or "py is not recognized" (Windows): the terminal found no Python, and nothing was installed. Install Python 3.10 or later, open a new terminal window, and run the second line again, or use the plain line above.
+- "Five Moves needs Python 3.10 or later; this one is …, so nothing was installed.": the Python the line found is too old. Install a newer one and run the second line again, or use the plain line above: at step 2 Five Moves looks for a newer one by itself.
+- "Five Moves could not find where this Python is, so nothing was installed.": the Python the line found does not give its full path, and nothing was installed. Use the plain line above: at step 2 Five Moves looks for a Python by itself.
+- "This terminal does not find claude, so nothing was installed.": the same as a terminal that does not know `claude` (see What you need).
 - The first line ends with an error that the marketplace could not be added: stop. Git on this computer could not read the repository.
 - The second line fails because Claude Code is older than 2.1.335: update Claude Code (`claude update`), then run the second line again ([if you would rather not update](five-moves/README.md#quick-start)).
 - On Windows, "claude is not recognized": the lines to run are in [using Five Moves on Windows](docs/USING_ON_WINDOWS.md#if-the-terminal-says-claude-is-not-recognized).
@@ -82,18 +98,19 @@ In your terminal, start Claude Code in a project folder you trust, not your home
 claude
 ```
 
-Answer Claude Code's question about trusting the folder if it asks. The first time, Five Moves looks for a usable Python and tries to save its path; Claude Code then reloads the plugin once ("options changed — reloaded"), which is normal. There is nothing to set by hand. Five Moves says something like this (an example from Linux; your Python path will differ):
+Answer Claude Code's question about trusting the folder if it asks. The first time, Five Moves checks the Python the install line gave it, and says:
 
 ```
-● five-moves: Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings.
 ● five-moves: Five Moves 1.24.0 is ready. The agent can pause or archive this session. Type /fm-help to see the commands.
 ```
+
+If you installed with the plain line, Five Moves looks for a Python now and saves it; Claude Code then reloads the plugin once ("options changed — reloaded"), which is normal, and Five Moves first says something like "Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings." (your Python path will differ).
 
 Then type `/fm-status` in Claude Code's message box (where you type to the agent). A new conversation says ACTIVE, with no repair or refusal message. That is the check, also when the "is ready" line does not show (it is said once per version).
 
 If there is no usable Python 3.10 or later, Five Moves says what to install, and refuses work until it is there ([Python on Windows](docs/USING_ON_WINDOWS.md#what-it-needs-on-windows); to turn the plugin off meanwhile, see [Help](#help)).
 
-**Using the Claude desktop app?** When `/fm-status` says ACTIVE in the terminal, type `/exit` there. That start saves the plugin's Python setting, which the app cannot save; until it is done, Five Moves refuses every ordinary message in the app, and says this step (its commands still answer). Then type `/fm-status` in a Code conversation in the app: ACTIVE. If Claude Code's box says "Five Moves answered /fm-status. Nothing was sent to the agent.", that is normal: when the app hands a command in as plain text (most often the first message), Five Moves answers it itself.
+**Using the Claude desktop app?** When `/fm-status` says ACTIVE in the terminal, type `/exit` there. If you installed with the plain line, that start saves Five Moves's Python setting, which the app cannot do; until it is saved, Five Moves refuses every ordinary message in the app, and says this step (its commands still answer). Then type `/fm-status` in a Code conversation in the app: ACTIVE. If Claude Code's box says "Five Moves answered /fm-status. Nothing was sent to the agent.", that is normal: when the app hands a command in as plain text (most often the first message), Five Moves answers it itself.
 
 ### 3. Try a pause
 

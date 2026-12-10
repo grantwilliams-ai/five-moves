@@ -14,23 +14,46 @@ been tried with it yet. Nobody has used it on a Mac by hand yet (see [Macs](http
 **Before you start:** Claude Code 2.1.335 or later in a terminal (older versions are not supported; it was
 tested on 2.1.341, 2.1.340, 2.1.337, 2.1.336 and 2.1.335), Git, and Python 3.10 or later
 ([python.org/downloads](https://www.python.org/downloads/), or your Linux system's package manager). Nothing
-to set by hand: the plugin finds Python by itself, and if there is none it says what to install. Installing
+to set by hand: the install line finds Python, and if there is none it stops and installs nothing. Installing
 downloads the plugin from GitHub; Five Moves itself makes no network requests.
 
-If Claude Code is open, type `/exit` first. Run these two lines in your usual terminal, one at a time, and
-wait for each to finish:
+If Claude Code is open in a terminal, type `/exit` first. Open a new terminal window and run these two lines
+there, in your home folder, not inside a project folder, one at a time, and wait for each to finish. The first:
 
 ```bash
 claude plugin marketplace add grantwilliams-ai/five-moves
 ```
 
+The second has your Python 3 check that it is 3.10 or later, and then install Five Moves with that Python as its
+Python setting. On Linux:
+
 ```bash
-claude plugin install five-moves@grantwilliams-ai
+python3 -I -c 'import pathlib,sys,shutil,subprocess; p=getattr(sys,"_base_executable",None) or sys.executable; c=shutil.which("claude"); m="Five Moves needs Python 3.10 or later; this one is "+sys.version.split()[0]+", so nothing was installed." if sys.version_info<(3,10) else "Five Moves could not find where this Python is, so nothing was installed." if not p or not pathlib.Path(p).is_absolute() else "" if c else "This terminal does not find claude, so nothing was installed."; sys.exit(m or subprocess.call([c,"plugin","install","five-moves@grantwilliams-ai","--config","python="+p]))'
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+py -3 -I -c "import pathlib,sys,shutil,subprocess; p=sys.executable; c=shutil.which('claude'); m='Five Moves needs Python 3.10 or later; this one is '+sys.version.split()[0]+', so nothing was installed.' if sys.version_info<(3,10) else 'Five Moves could not find where this Python is, so nothing was installed.' if not p or not pathlib.Path(p).is_absolute() else '' if c else 'This terminal does not find claude, so nothing was installed.'; sys.exit(m or subprocess.call([c,'plugin','install','five-moves@grantwilliams-ai','--config','python='+p]))"
+```
+
+The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now has not been run on Windows yet. A Python older than 3.10 was not tried there.
+
+If the second line finds no Python 3.10 or later, it stops and installs nothing, so conversations already open in
+the Claude desktop app are not touched. Install Python 3.10 or later and run it again. Or install with the plain
+line, `claude plugin install five-moves@grantwilliams-ai`, and start Claude Code once in the terminal (below)
+before you use the desktop app: Five Moves looks for Python by itself there. Conversations already open in the
+Claude desktop app take no messages until Five Moves has its Python setting.
+
 Claude Code may print "SSH clone failed, retrying with HTTPS" (normal without a GitHub SSH key) and
-"2 userConfig options not yet set", with a hint to run `/plugin configure`. Skip that: both options are
-optional. If the second line fails because Claude Code is older than 2.1.335, update Claude Code (`claude update`), then run the second line again. If you would rather not update, remove the marketplace you just added: `claude plugin marketplace remove grantwilliams-ai`. The plugin finds Python by itself at the first start, and the offer is on. On Windows, if
+"1 userConfig option not yet set", with a hint to run `/plugin configure`. Skip that: the other option is
+optional. "python3: not found" (Linux) or "py is not recognized" (Windows) means the terminal found no
+Python, and nothing was installed: install Python 3.10 or later, open a new terminal window, and run the second
+line again, or use the plain line. "Five Moves needs Python 3.10 or later; this one is …, so nothing was
+installed." means the Python the line found is too old: install a newer one, or use the plain line (the start below
+then looks for a newer one). "Five Moves could not find where this Python is, so nothing was installed." means the Python the line found does not give its full
+path: use the plain line (the start below then looks for a Python). "This terminal does not find claude, so nothing was installed." is a terminal that
+does not know `claude`. If the second line fails because Claude Code is older than 2.1.335, update Claude Code (`claude update`), then run the second line again. If you would rather not update, remove the marketplace you just added: `claude plugin marketplace remove grantwilliams-ai`. The offer is on. On Windows, if
 `claude` is "not recognized", the lines to run are in
 [using Five Moves on Windows](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/USING_ON_WINDOWS.md#if-the-terminal-says-claude-is-not-recognized). Then start Claude Code in the terminal:
 
@@ -38,14 +61,15 @@ optional. If the second line fails because Claude Code is older than 2.1.335, up
 claude
 ```
 
-The first time, Claude Code says "options changed — reloaded" (normal: the plugin saved its setting),
-and Five Moves looks for Python 3 on your computer and saves it in its settings. You see something like
-this (an example from Linux; your Python path will differ):
+The first time, Five Moves checks the Python the install line gave it, and says:
 
 ```
-● five-moves: Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings.
 ● five-moves: Five Moves 1.24.0 is ready. The agent can pause or archive this session. Type /fm-help to see the commands.
 ```
+
+If you installed with the plain line, Five Moves looks for a Python now and saves it: Claude Code says
+"options changed — reloaded" (normal: the plugin saved its setting), and Five Moves first says something like
+"Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings." (your Python path will differ).
 
 To check it works, type `/fm-status`. A new session says ACTIVE. (After reinstalling the same version
 the "is ready" line does not come again, so `/fm-status` is the check.)
@@ -69,8 +93,9 @@ Five Moves is built for the Claude desktop app's Code conversations, after one s
 in the app's mode with a scripted stand-in for the model, on Linux; a person's own try in the app is not written here
 yet. The app runs its own copy of Claude Code, which must be 2.1.335 or later. Install it with the two lines above,
 in a terminal. Then start Claude Code once in that terminal: type `claude`, then type `/fm-status`. When it says
-ACTIVE, type `/exit`. That start saves the plugin's Python setting, which the app cannot save; until it is done,
-Five Moves refuses every ordinary message in the app and says this step (its commands still answer). Then type
+ACTIVE, type `/exit`. If you installed with the plain line, that start saves the plugin's Python setting, which
+the app cannot do; until it is saved, Five Moves refuses every ordinary message in the app and says this step (its
+commands still answer). Then type
 `/fm-status` in the app: ACTIVE. The open conversation takes work then; no new conversation is needed.
 
 The commands are the same. Where Claude Code does not run a typed command as a command (a conversation's first
@@ -89,7 +114,7 @@ writes it. Until then this page says nothing of a try in the app.]**
 | Option | What it does | How to change it |
 |---|---|---|
 | `offer` | On: the agent is given the five moves offer at the start of each conversation. Off: not (for people who give it in their own instructions). | `claude plugin install five-moves@grantwilliams-ai --config offer=false` (or `=true`), then start Claude Code again. |
-| `python` | The Python 3 program for the plugin's helper, by its full path. Found and saved by the plugin. A value you set is never replaced (one exception: you set by hand the very path the plugin had found and saved before; it cannot tell that apart from its own). The plugin checks where a value lies before it starts anything; one in an allowed place is started for the plugin's own short checks (its version, whether it is Python itself, and which program the launch is), each with a time limit, and only one that passes runs the plugin's helper. When the session is open in the home folder, or above it, that place check is not made, because every install of yours lies there. A program in the home folder can then be the one the plugin starts. Where the plugin's main part did not load, Claude Code itself still starts the value as the second guard until it is changed. | Only if a message asks you to: it gives the exact line. To set it by hand: `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH the full path. If the path holds a space, put the whole `python=PATH` in double quotes on Windows (`"python=C:\Program Files\Python313\python.exe"`), in single quotes on Linux and macOS (there a backslash needs them too). A path with other characters than letters, digits, spaces and `/ \ . : _ - ( ) , + = @ ~` needs the form that always works: `claude plugin configure five-moves@grantwilliams-ai --values-stdin`, then paste one line of JSON and end the input (Ctrl+D; on Windows Ctrl+Z, then Enter). In JSON a backslash is written twice and a double quote as `\"`, so a Windows path is pasted as `{"python": "C:\\Program Files\\Python313\\python.exe"}`; the messages print that line ready made. A copy loaded with `--plugin-dir` (no marketplace) keeps it in Claude Code's `settings.json`, under `pluginConfigs`, `five-moves@inline`, `options`, `python`. |
+| `python` | The Python 3 program for the plugin's helper, by its full path. Given by the install line, or else found and saved by the plugin. The plugin looks for another and saves it when the one it found, or the one the install line gave, stops passing its check (it takes a value that is there before its first start, with no note of its own yet, as its own if it passes at that first start; after a first start where no Python passed, a value set later is yours). A value you set by hand after that is never replaced (one exception: you set by hand the very path the plugin had found and saved before; it cannot tell that apart from its own). The plugin checks where a value lies before it starts anything; one in an allowed place is started for the plugin's own short checks (its version, whether it is Python itself, and which program the launch is), each with a time limit, and only one that passes runs the plugin's helper. When the session is open in the home folder, or above it, that place check is not made, because every install of yours lies there. A program in the home folder can then be the one the plugin starts. Where the plugin's main part did not load, Claude Code itself still starts the value as the second guard until it is changed. | Only if a message asks you to: it gives the exact line. To set it by hand: `claude plugin install five-moves@grantwilliams-ai --config python=PATH`, with PATH the full path. If the path holds a space, put the whole `python=PATH` in double quotes on Windows (`"python=C:\Program Files\Python313\python.exe"`), in single quotes on Linux and macOS (there a backslash needs them too). A path with other characters than letters, digits, spaces and `/ \ . : _ - ( ) , + = @ ~` needs the form that always works: `claude plugin configure five-moves@grantwilliams-ai --values-stdin`, then paste one line of JSON and end the input (Ctrl+D; on Windows Ctrl+Z, then Enter). In JSON a backslash is written twice and a double quote as `\"`, so a Windows path is pasted as `{"python": "C:\\Program Files\\Python313\\python.exe"}`; the messages print that line ready made. A copy loaded with `--plugin-dir` (no marketplace) keeps it in Claude Code's `settings.json`, under `pluginConfigs`, `five-moves@inline`, `options`, `python`. |
 
 ## If you run Claude Code from scripts
 
@@ -211,7 +236,7 @@ To start a new session in the same window, type `/clear` (a fresh session). To l
 | "The Python in Five Moves's settings ... lies inside the folder this session is open in" | Start Claude Code in another folder, or set a Python outside this one. |
 | "The Python in Five Moves's settings ... is a starter or a wrapper, not the Python program itself" | Run the line the message gives (it names the program the starter runs), or set the full path of the Python program itself. |
 | "Five Moves could not finish checking the Python in its settings within its 20 seconds" | Start Claude Code again: it checks again by itself. |
-| "The Python Five Moves had found and saved ... no longer passes its check" | Install Python 3 (3.10 or later), then start Claude Code again: it looks again by itself. |
+| "The Python Five Moves had found and saved ... no longer passes its check", or "The Python Five Moves took from its settings at its first start ... no longer passes its check" | Install Python 3 (3.10 or later), then start Claude Code again: it looks again by itself. |
 | "its Python setting was changed while it looked for one" | Start Claude Code again. |
 | "Five Moves has not checked its Python in this start yet" | Wait a moment and try again. If it comes back, `/exit` and start Claude Code again. |
 | "Five Moves could not check the Python in its settings in this start" or "Five Moves cannot start its helper with the Python in its settings" | `/exit`, then start Claude Code again in the terminal. If it comes back, reinstall the plugin (the two lines under "Removing it", then the two of "Quick start"). |

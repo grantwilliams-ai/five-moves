@@ -154,6 +154,40 @@ def main():
         t = text(page)
         check(all(f"| `/{n}`" in t for n in names), f"{page}'s table names every command the plugin makes ({', '.join(names)})", [n for n in names if f"| `/{n}`" not in t])
 
+    # 2026-12-10 (install gap): the install line gives the Python setting at once, so that conversations already open in
+    # the desktop app take work. Both front pages give the same lines, for Linux and for Windows (PowerShell); kit/try_it.py
+    # types the Linux ones as the front page gives them.
+    def install_blocks(page):
+        t = text(page)
+        return {lang: [ln.strip() for blk in re.findall(r"^```" + lang + r"\n(.*?)^```", t, re.M | re.S) for ln in blk.splitlines()
+                       if ln.strip().startswith(("claude plugin install", "claude plugin marketplace add", "python3 ", "py "))]
+                for lang in ("bash", "powershell")}
+    # Second step: Python itself checks its version and starts `claude plugin install` with an argument list, so a missing
+    # or too old Python installs nothing (third step: nor one that does not give its full path). These are the exact lines, character for character.
+    linux_line = 'python3 -I -c \'import pathlib,sys,shutil,subprocess; p=getattr(sys,"_base_executable",None) or sys.executable; c=shutil.which("claude"); m="Five Moves needs Python 3.10 or later; this one is "+sys.version.split()[0]+", so nothing was installed." if sys.version_info<(3,10) else "Five Moves could not find where this Python is, so nothing was installed." if not p or not pathlib.Path(p).is_absolute() else "" if c else "This terminal does not find claude, so nothing was installed."; sys.exit(m or subprocess.call([c,"plugin","install","five-moves@grantwilliams-ai","--config","python="+p]))\''
+    win_line = 'py -3 -I -c "import pathlib,sys,shutil,subprocess; p=sys.executable; c=shutil.which(\'claude\'); m=\'Five Moves needs Python 3.10 or later; this one is \'+sys.version.split()[0]+\', so nothing was installed.\' if sys.version_info<(3,10) else \'Five Moves could not find where this Python is, so nothing was installed.\' if not p or not pathlib.Path(p).is_absolute() else \'\' if c else \'This terminal does not find claude, so nothing was installed.\'; sys.exit(m or subprocess.call([c,\'plugin\',\'install\',\'five-moves@grantwilliams-ai\',\'--config\',\'python=\'+p]))"'
+    # The two lines say and do the same, apart from how Python is started and which of its names is given (Linux: the
+    # helper's own expression, fm.py real_python(); Windows: sys.executable, which a Store Python can start), and the
+    # quotes: third step, the Linux line is in single quotes outside and double quotes inside (literal text in sh, bash,
+    # zsh and fish alike), the Windows line the other way round (Windows PowerShell 5.1 does not pass a " inside an
+    # argument on to a program). So the Linux line is compared with its two quote characters swapped.
+    same = lambda line, start, expr: line.replace(start, "<python>", 1).replace(expr, "<path>", 1)
+    swapped = linux_line.translate(str.maketrans({"'": '"', '"': "'"}))
+    check(same(swapped, "python3 -I -c", "getattr(sys,'_base_executable',None) or sys.executable") == same(win_line, "py -3 -I -c", "sys.executable")
+          and linux_line.startswith("python3 -I -c '") and linux_line.endswith("'") and linux_line.count("'") == 2
+          and "getattr(sys, \"_base_executable\", None) or sys.executable" in text("five-moves/hooks/fm.py"),
+          "the Linux and Windows install lines are the same program, apart from how Python is started, which of its names is given, and the quotes (the Linux line in single quotes outside, with no single quote inside)")
+    for page in ("README.md", "five-moves/README.md"):
+        got = install_blocks(page)
+        check(got["bash"][:2] == ["claude plugin marketplace add grantwilliams-ai/five-moves", linux_line] and got["powershell"][:1] == [win_line],
+              f"{page} gives the install lines that set the Python at once, for Linux and for Windows", got)
+        flat = " ".join(text(page).split())
+        check("Conversations already open in the Claude desktop app take no messages until Five Moves has its Python setting" in flat
+              and "finds no Python 3.10 or later, it stops and installs nothing" in flat and "`claude plugin install five-moves@grantwilliams-ai`" in flat,
+              f"{page} says, beside the install lines, that a line with no usable Python installs nothing, gives the plain line, and that open conversations wait for the Python setting")
+    check("front_page_lines()" in text("kit/try_it.py") and "claude plugin install five-moves@" not in text("kit/try_it.py"),
+          "kit/try_it.py types the front page's own install lines, and has none of its own")
+
     # v1.24 third pass (E13): the old rules do not come back on a current page (the history page keeps its history).
     STALE = ["counts only when accepted through the terminal app's message box", "typed by itself in the terminal's message box",
              "and other prompts sent by a script are refused", "names the one command that sets it", "Which of the four commands exist",

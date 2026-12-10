@@ -31,9 +31,15 @@ const forRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // Every test gets a Python setting, as a person's settings or the plugin's own search would give
 // it (a full path, which the made-up computer below has); a test may name another.
+const configured = new WeakMap<On, string>()
+const withPythonRow = (name: string, opts: TestOptions, body: TestBody) =>
+  plainTest(name, opts, async ($, on) => {
+    configured.set(on, typeof opts.options?.python === 'string' ? opts.options.python : '')
+    await body($, on)
+  })
 const test = (name: string, ...rest: [TestBody] | [TestOptions, TestBody]) => {
   const [given, body] = rest.length === 2 ? rest : [{}, rest[0]]
-  plainTest(name, { ...given, options: { python: '/usr/bin/python3', ...(given.options ?? {}) } }, body)
+  withPythonRow(name, { ...given, options: { python: '/usr/bin/python3', ...(given.options ?? {}) } }, body)
 }
 
 // Offline tests of the module's own decisions (run: claude plugin test <plugin folder>).
@@ -613,7 +619,8 @@ function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unread
   const configSets: Array<{ key: string; value: unknown }> = []
   on('config.list', () => {
     if (faults.configListThrows) throw new Error('the settings could not be read')
-    return { value: [{ key: 'five-moves.python', value: faults.configNow?.() ?? '' }] as never }
+    const value = faults.configNow ? faults.configNow() : configured.get(on) ?? ''
+    return { value: (value === undefined ? [] : [{ key: 'five-moves.python', value }]) as never }
   })
   on('config.set', ($, e) => {
     if (faults.configThrows) throw new Error('five-moves: $.config.set: no /config row with key five-moves.python ($.config.list names them)')
@@ -5577,7 +5584,7 @@ const world122 = (on: On, files: Record<string, string> = {}, rows: Row[] = [], 
   on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
   return world(on, files, rows, faults)
 }
-const plainTest122 = plainTest // tests with no Python setting at all (the wrapper above always sets one)
+const plainTest122 = withPythonRow // tests with no Python setting at all (the wrapper above always sets one)
 const SYS_PY = { base: '/usr/bin/python3' }
 const begin = async ($: { session: { start: (e: never) => Promise<unknown> } }, isInteractive = true, cwd = '/home/u/proj') => {
   await $.session.start({ cwd, isInteractive, surface: isInteractive ? 'terminal' : null } as never)
@@ -5729,7 +5736,7 @@ plainTest122('v1.22 second pass item 11: a save refused in the terminal names th
   const { configSets, logs, disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configDeny: 'a trusted source owns this row' })
   await begin($)
   expect(configSets).toEqual([])
-  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{"python":""}').python).toBe('') // no note names a Python (rc3 third step: a failed first start leaves a retired one)
   expect(said(logs)).toMatch(/^Five Moves found Python 3 at \/usr\/bin\/python3 but Claude Code did not save it as its setting \(a trusted source owns this row\), so Claude Code refuses every prompt for now\. (Run this once in a terminal|Change the plugin's "Python 3 program" setting to \/usr\/bin\/python3 \(for a copy loaded with --plugin-dir: [^)]*\), then start Claude Code again\.)/)
   expect(said(logs)).not.toMatch(/without -p/)
 })
@@ -5744,13 +5751,13 @@ plainTest122('v1.22 second pass item 10: a value the person set while the search
   const { configSets, disk, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configNow: () => '/opt/mine/python3' })
   await begin($)
   expect(configSets).toEqual([])
-  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{"python":""}').python).toBe('') // no note names a Python (rc3 third step: a failed first start leaves a retired one)
   expect(said(logs)).toMatch(/its Python setting was changed while it looked for one \(now \/opt\/mine\/python3\)/)
 })
 plainTest122('v1.22 second pass item 10: when Claude Code reports another value saved, the plugin does not say it saved its own', { options: {} }, async ($, on) => {
   const { disk, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configAnswer: '/somewhere/else' })
   await begin($)
-  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{"python":""}').python).toBe('') // no note names a Python (rc3 third step: a failed first start leaves a retired one)
   expect(said(logs)).not.toMatch(/and saved it in its settings/)
   expect(said(logs)).toMatch(/Claude Code saved another value \(\/somewhere\/else\)/)
 })
@@ -6013,9 +6020,273 @@ test('v1.22 item 11: /fm-status details says which Python is in use and who chos
   expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(found and saved by the plugin itself, 2026-12-04T10:00:00\.000Z\)/)
 })
 test('v1.22 item 11: a Python the person set is said as set by the person', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
-  world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  // rc3 (install line, second step): a value with no note at all is taken as the plugin's own; one set after a note
+  // was retired is the person's.
+  world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: RETIRED_NOTE }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
   await begin($)
   expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(set by the person, or by an earlier version\)/)
+})
+
+// ---- rc3, the install line's second step: a Python the install line gave is the plugin's to repair, like one it found.
+const RETIRED_NOTE = JSON.stringify({ v: 1, python: '', retiredAt: 't0', why: 'the setting no longer names the value the plugin had saved' }) + '\n'
+for (const isInteractive of [true, false]) {
+  test(`rc3 install line: a value there before any start, with no note at all, is noted as the plugin's own once it passes (${isInteractive ? 'terminal' : 'no terminal'})`, { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+    const { disk, configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+    await begin($, isInteractive)
+    expect(configSets).toEqual([])
+    const note = JSON.parse(disk.get(FOUND_NOTE) ?? '{}') as { python?: string; given?: boolean; at?: string }
+    expect(note.python).toBe('/usr/bin/python3')
+    expect(note.given).toBe(true)
+    expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(there before the plugin's first start, as the install line gives it, and taken as the plugin's own, .*; another is looked for if it stops passing\)/)
+  })
+}
+test('rc3 install line: a retired note is never put back: the value then set stays the person\'s', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: RETIRED_NOTE }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(RETIRED_NOTE)
+})
+test('rc3 install line: a note that names another path is retired at once, and not written again for the value set', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/local/bin/python3', at: 't0' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  const note = JSON.parse(disk.get(FOUND_NOTE) ?? '{}') as { python?: string; retiredAt?: string }
+  expect(note.python).toBe('')
+  expect(typeof note.retiredAt).toBe('string')
+})
+test('rc3 install line: a value set by hand under an earlier version (a version was seen, no note) stays the person\'s', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [`${DIR}/seen-version.json`]: JSON.stringify({ v: 1, version: '1.23.0', at: 't0' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(disk.has(FOUND_NOTE)).toBe(false)
+  expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(set by the person, or by an earlier version\)/)
+})
+test('rc3 install line: a value that does not pass at the first start is not taken as the plugin\'s own', { options: { python: '/opt/nope/python3' } }, async ($, on) => {
+  const { disk, configSets, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  // rc3 third step: that first start leaves a retired note, so the value is never taken later either
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('')
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/opt\/nope\/python3\) is not there/)
+})
+test('rc3 install line: a value the install line gave that later stops passing is looked for again, saved, and said', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const { configSets, logs, disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/local/bin/python3', at: 't0', given: true }) }, [], { configNow: () => '/usr/local/bin/python3', pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+  expect(said(logs)).toBe('the Python it took from its settings at its first start (/usr/local/bin/python3) no longer passes its check, so it now uses /usr/bin/python3, and saved it in its settings.')
+  const note = JSON.parse(disk.get(FOUND_NOTE) ?? '{}') as { python?: string; given?: boolean }
+  expect(note.python).toBe('/usr/bin/python3')
+  expect(note.given).toBeUndefined()
+})
+test('rc3 install line: a value the install line gave that is gone, with nothing in its place: install Python, and the plugin looks again', { options: { python: '/opt/was/python3' } }, async ($, on) => {
+  const { logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/opt/was/python3', at: 't0', given: true }) }, [], { pythons: {} })
+  await begin($)
+  expect(said(logs)).toMatch(/^The Python Five Moves took from its settings at its first start \(\/opt\/was\/python3\) no longer passes its check \(no such file\), and it found no other it can use, so Claude Code refuses every prompt for now\. Install Python 3 .*: Five Moves then looks again by itself\.$/)
+})
+test('rc3 install line: a value set by hand after a note was retired, that stops passing, is not replaced', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const { configSets, logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: RETIRED_NOTE }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/usr\/local\/bin\/python3\) is not there, so Claude Code refuses every prompt for now\./)
+})
+
+// ---- rc3, the install line's third step
+const SEEN = `${DIR}/seen-version.json`
+// Point 3: a first start that could not take work leaves a retired note, so a value set by hand after it stays the person's.
+plainTest122('rc3 third step: a first start in the desktop app that cannot save the Python it found leaves a retired note', { options: {} }, async ($, on) => {
+  const { disk, configSets } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($, false)
+  expect(configSets).toEqual([])
+  const note = JSON.parse(disk.get(FOUND_NOTE) ?? '{}') as { python?: string; retiredAt?: string; why?: string }
+  expect(note.python).toBe('')
+  expect(note.why).toBe("the plugin's first start here had no Python that passed, so a value set after it is the person's")
+  expect(disk.has(SEEN)).toBe(false)
+})
+plainTest122('rc3 third step: a first start that finds no Python at all leaves a retired note', { options: {} }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: {} })
+  await begin($)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('')
+})
+test('rc3 third step: after that failed first start, a value set by hand that passes stays the person\'s (no given note)', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const failed = JSON.stringify({ v: 1, python: '', retiredAt: 't0', why: "the plugin's first start here had no Python that passed, so a value set after it is the person's" }) + '\n'
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: failed }, [], { pythons: { '/usr/local/bin/python3': { base: '/usr/local/bin/python3' } } })
+  await begin($, false)
+  expect(disk.get(FOUND_NOTE)).toBe(failed)
+  expect(await details($)).toMatch(/Python setting: \/usr\/local\/bin\/python3 \(set by the person, or by an earlier version\)/)
+})
+plainTest122('rc3 third step: a later terminal start after that failed first start finds, saves and notes its Python, as before', { options: {} }, async ($, on) => {
+  const failed = JSON.stringify({ v: 1, python: '', retiredAt: 't0', why: "the plugin's first start here had no Python that passed, so a value set after it is the person's" }) + '\n'
+  const { disk, configSets } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: failed }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(configSets).toEqual([{ key: 'five-moves.python', value: '/usr/bin/python3' }])
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('/usr/bin/python3')
+})
+test('rc3 third step: a given value that passes at the first start leaves no retired note, and its version is noted', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($, false)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').given).toBe(true)
+  expect(disk.has(SEEN)).toBe(true)
+})
+// Point 4: a given note that cannot be written is said, and tried again.
+for (const isInteractive of [true, false]) {
+  test(`rc3 third step: a given note that cannot be written is said, and the version is not noted, so the next start tries again (${isInteractive ? 'terminal' : 'no terminal'})`, { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+    const { disk, env } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, noWrite: p => p === FOUND_NOTE })
+    await begin($, isInteractive)
+    expect(disk.has(FOUND_NOTE)).toBe(false)
+    expect(disk.has(SEEN)).toBe(false)
+    expect(env.FIVE_MOVES_NOTE_FAILED).toMatch(/^\/usr\/bin\/python3\n./)
+    expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(set by the person, or by an earlier version\).* The plugin's note that this value is its own could NOT be written \(.+\), so from the next start the value may count as one you set\./s)
+  })
+}
+test('rc3 third step: the next start writes the given note, and the warning is gone', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk, env } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, env: { FIVE_MOVES_NOTE_FAILED: '/usr/bin/python3\nEACCES' } })
+  await begin($)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').given).toBe(true)
+  expect(env.FIVE_MOVES_NOTE_FAILED).toBe('')
+  expect(disk.has(SEEN)).toBe(true)
+  expect(await details($)).not.toMatch(/could NOT be written/)
+})
+// Point 5: two loads at once.
+test('rc3 third step: a note another load writes (or retires) after this load began is not written over', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY },
+    slowOp: op => void (op === 'check' && disk.set(FOUND_NOTE, RETIRED_NOTE)), // the other load, while this one checks the value
+  })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(RETIRED_NOTE)
+  expect(await details($)).toMatch(/Python setting: \/usr\/bin\/python3 \(set by the person, or by an earlier version\)/)
+})
+test('rc3 third step: a given note another load wrote for the same value meanwhile is taken as it is', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const other = JSON.stringify({ v: 1, python: '/usr/bin/python3', at: '2026-12-10T09:00:00.000Z', given: true }) + '\n'
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY },
+    slowOp: op => void (op === 'check' && disk.set(FOUND_NOTE, other)),
+  })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(other)
+  expect(await details($)).toMatch(/taken as the plugin's own, 2026-12-10T09:00:00\.000Z/)
+})
+test('rc3 third step: a setting changed since this load began: no given note is written', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configNow: () => '/opt/other/python3' })
+  await begin($)
+  expect(disk.has(FOUND_NOTE)).toBe(false)
+})
+test('rc3 third step: a setting changed since this load began: the note is not retired by this load', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const was = JSON.stringify({ v: 1, python: '/opt/other/python3', at: 't0' })
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: was }, [], { pythons: { '/usr/bin/python3': SYS_PY }, configNow: () => '/opt/other/python3' })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(was)
+})
+test('rc3 third step: a note another load retired after this load read it is not retired again', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  let reads = 0
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/opt/other/python3', at: 't0' }) }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY },
+    onRead: p => {
+      if (p === FOUND_NOTE && ++reads === 2) disk.set(FOUND_NOTE, RETIRED_NOTE) // after this load's first read, before it retires
+    },
+  })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(RETIRED_NOTE)
+})
+// Point 6: a reinstall with the guided line keeps the plugin's folder (removal leaves it).
+test('rc3 third step: reinstall with the guided line, the same Python: still the plugin\'s own', { options: { python: '/usr/bin/python3' } }, async ($, on) => {
+  const note = JSON.stringify({ v: 1, python: '/usr/bin/python3', at: 't0', given: true }) + '\n'
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: note, [SEEN]: JSON.stringify({ v: 1, version: '1.23.0', at: 't0' }) }, [], { pythons: { '/usr/bin/python3': SYS_PY } })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(note)
+  expect(await details($)).toMatch(/taken as the plugin's own, t0/)
+})
+test('rc3 third step: reinstall with the guided line, another Python: the person\'s from then on, and not repaired later', { options: { python: '/usr/local/bin/python3' } }, async ($, on) => {
+  const { disk, configSets, logs } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: JSON.stringify({ v: 1, python: '/usr/bin/python3', at: 't0', given: true }), [SEEN]: JSON.stringify({ v: 1, version: '1.23.0', at: 't0' }) }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY }, // the new value is not there (it was removed later): it is not replaced
+  })
+  await begin($)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('')
+  expect(configSets).toEqual([])
+  expect(said(logs)).toMatch(/^The Python in Five Moves's settings \(\/usr\/local\/bin\/python3\) is not there, so Claude Code refuses every prompt for now\./)
+})
+
+// Retry in the same loaded module, including the desktop surface.
+for (const terminal of [true, false]) {
+  test(`rc3 fifth step: unchanged Python retries in the same module (terminal ${terminal})`, async ($, on) => {
+    let blocked = true
+    const { disk, env, logs } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+      pythons: { '/usr/bin/python3': SYS_PY }, noWrite: p => blocked && p === FOUND_NOTE,
+    })
+    await begin($, terminal)
+    expect(disk.has(SEEN)).toBe(false)
+    expect(env.FIVE_MOVES_NOTE_FAILED).toMatch(/python3\n./)
+    blocked = false
+    await begin($, terminal)
+    expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').given).toBe(true)
+    expect(disk.has(SEEN)).toBe(true)
+    expect(said(logs)).toMatch(/is ready/)
+    expect(env.FIVE_MOVES_NOTE_FAILED).toBe('')
+    expect(await details($)).not.toMatch(/could NOT be written/)
+  })
+}
+test('rc3 fifth step: a matching note written during the retry clears the warning', async ($, on) => {
+  let retry = false
+  const other = JSON.stringify({ python: '/usr/bin/python3', at: 'another load', given: true })
+  const { disk, env } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY }, noWrite: p => p === FOUND_NOTE,
+    slowOp: op => void (retry && op === 'check' && disk.set(FOUND_NOTE, other)),
+  })
+  await begin($, false)
+  retry = true
+  await begin($, false)
+  expect(disk.get(FOUND_NOTE)).toBe(other)
+  expect(env.FIVE_MOVES_NOTE_FAILED).toBe('')
+  expect(disk.has(SEEN)).toBe(true)
+  expect(await details($)).not.toMatch(/could NOT be written/)
+})
+plainTest122('rc3 fifth step: a failed first retirement is visible and retried', { options: {} }, async ($, on) => {
+  let blocked = true
+  const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: {}, noWrite: p => blocked && p === FOUND_NOTE })
+  await begin($, false)
+  expect(await details($)).toMatch(/could not retire its Python note/)
+  blocked = false
+  await begin($, false)
+  expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').python).toBe('')
+  expect(await details($)).not.toMatch(/could not retire its Python note/)
+})
+for (const row of ['cleared', 'absent', 'unreadable'] as const) {
+  test(`rc3 fifth step: ${row} config row on the desktop`, async ($, on) => {
+    const { disk } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+      pythons: { '/usr/bin/python3': SYS_PY }, configNow: () => row === 'cleared' ? '' : undefined, configListThrows: row === 'unreadable',
+    })
+    await begin($, false)
+    expect(JSON.parse(disk.get(FOUND_NOTE) ?? '{}').given === true).toBe(row !== 'cleared')
+  })
+}
+test('rc3 fifth step: a cleared setting leaves the original active note alone', async ($, on) => {
+  const old = JSON.stringify({ python: '/opt/B/python3', at: 't0' })
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: old }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY }, configNow: () => '',
+  })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(old)
+})
+test('rc3 fifth step: a matching note already on disk ends the retry before the Python check', async ($, on) => {
+  const other = JSON.stringify({ python: '/usr/bin/python3', at: 't1', given: true })
+  const { disk, env } = world122(on, { [STATE]: held('ACTIVE') }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY }, noWrite: p => p === FOUND_NOTE,
+  })
+  await begin($, false)
+  disk.set(FOUND_NOTE, other)
+  await begin($, false)
+  expect(env.FIVE_MOVES_NOTE_FAILED).toBe('')
+  expect(disk.get(FOUND_NOTE)).toBe(other)
+  expect(disk.has(SEEN)).toBe(true)
+  expect(await details($)).not.toMatch(/could NOT be written/)
+})
+test('rc3 fifth step: a note replaced between the two reads stays as written', async ($, on) => {
+  const old = JSON.stringify({ python: '/opt/B/python3', at: 't0' })
+  const newer = JSON.stringify({ python: '/opt/C/python3', at: 't1' })
+  let reads = 0
+  const { disk } = world122(on, { [STATE]: held('ACTIVE'), [FOUND_NOTE]: old }, [], {
+    pythons: { '/usr/bin/python3': SYS_PY },
+    onRead: p => { if (p === FOUND_NOTE && ++reads === 2) disk.set(p, newer) },
+  })
+  await begin($)
+  expect(disk.get(FOUND_NOTE)).toBe(newer)
 })
 
 // Item 12. The skill's own shell step, refused by this module alone.
@@ -6323,7 +6594,7 @@ plainTest122('v1.22 fourth pass item 7: when the current setting cannot be read,
 plainTest122('v1.22 fourth pass item 7: a note that could not be written is shown in /fm-status details', { options: {} }, async ($, on) => {
   world122(on, { [STATE]: held('ACTIVE') }, [], { pythons: { '/usr/bin/python3': SYS_PY }, noWrite: p => p === FOUND_NOTE })
   await begin($)
-  expect(await details($)).toMatch(/The plugin's note that it found this value itself could NOT be written \(.*\), so from the next start the value counts as one you set\./)
+  expect(await details($)).toMatch(/The plugin's note that this value is its own could NOT be written \(.*\), so from the next start the value may count as one you set\./)
 })
 
 // ---- item 8: loading again

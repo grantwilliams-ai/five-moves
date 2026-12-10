@@ -16,9 +16,13 @@ channel could do the same.
   written to imitate the app can end a hold, one the agent itself started before its move included. The project
   has a test of this limit; it is not published yet. Scheduled tasks, background task notices, messages from other sessions and ordinary scripts
   (`claude -p`, the SDK) are still refused. Five Moves is a tool for people who mean to honour it, not a lock.
-- **The first start needs a terminal.** With no terminal Claude Code does not let a plugin save its setting, so
+- **The first start needs a terminal, after the plain install line.** The front page's install lines give the
+  Python setting at once, or install nothing when they find no Python 3.10 or later. After the plain line
+  (`claude plugin install five-moves@grantwilliams-ai`, no setting): with no terminal Claude Code does not let a plugin save its setting, so
   the Python setting cannot be saved from the desktop app. Until one start in a terminal has saved it, every
-  ordinary message in the app is refused (the commands still answer), and the refusal says the one step (open a
+  ordinary message in the app is refused (the commands still answer), also in conversations that were already open
+  when the plugin was installed (a background task's notice refused then is not offered again), and the refusal
+  says the one step (open a
   terminal, type `claude`, then `/fm-status`; when it says ACTIVE, type `/exit` in that terminal; then send the
   message again). The open conversation takes work then: Claude Code loads the plugin again in it once the setting
   is saved (seen in the app and in the kit), so no new conversation is needed.
@@ -67,17 +71,35 @@ channel could do the same.
   open in is not used: the agent and the project's own files can put a program there, and the plugin's
   helper must not be one of them. Links are followed first, so a link outside that leads inside counts as
   inside. The search names programs without running them, and starts only one that passed this rule, by
-  its full path. A value the person set is never replaced; when it fails the rule, the plugin says so and
-  gives one step. When the session is open in the home folder itself (or above it, the root of the file
+  its full path. A value the person set is never replaced (one the install line gave is the plugin's own: see
+  the next item); when it fails the rule, the plugin says so and gives one step. When the session is open in the home folder itself (or above it, the root of the file
   system `/` included), this test is not made, because every install of the person's lies there. Where
   the real place of the session's folder cannot be found, no Python is used and nothing is started; the
   message says the place could not be checked.
 - **One case where "never replaced" cannot be told apart.** The plugin keeps a note of a
-  value it found and saved itself; a value with no such note is the person's, and is never replaced. If the
-  person sets by hand the very path the plugin had found and saved, the plugin cannot tell: that value is
+  value it found and saved itself; a value with no such note is the person's, and is never replaced. A value
+  that is there before the plugin's first start, with no note at all (the front page's install line gives such
+  a value), is noted as the plugin's own if it passes at that very first start; a value set by hand before any
+  start is taken the same way, and one set under an earlier version (which has run, with no note) stays the
+  person's. A first start where no Python passes (in the desktop app, for one, the plugin cannot save the one it
+  finds) leaves a retired note, so a value set by hand after it stays the person's. A note once retired (the
+  person changed the setting) is never written again for the value then set. If the person sets by hand the very path the plugin had found and saved, the plugin cannot tell: that value is
   then taken as the plugin's own, and if it later stops passing, the plugin looks for another and saves
-  it. If the note itself could not be written, the plugin's own value counts as the person's from the next
-  start (`/fm-status details` says so).
+  it. If the plugin saved a Python it found but could not write its note, the next start may treat that Python
+  as one you set. If a note could not be written, `/fm-status details` says so. For a Python the install line gave,
+  the next start retries the note only if the setting still names that Python and it passes again.
+  A different setting stays yours.
+  If the plugin cannot save any record of a failed write, a fresh process can mistake a later manual
+  setting for one that was there at the first start. The plugin reads the setting again when the app
+  lists it. If the app omits the setting or cannot list it, the plugin uses the value it received at startup.
+  Another load can still change the setting or the note between the last check and the write.
+- **What the install line does, and does not.** It takes the first Python it finds (`python3` on Linux, `py -3`
+  on Windows) and checks only that it is 3.10 or later and gives its full path; the plugin's own search, after
+  the plain line, looks in more places and checks more. Running the install line again, when Five Moves is
+  already installed, replaces the Python setting with the line's Python, also one set by hand. After a removal
+  and an install again with the install line, the plugin's folder is still there: if the line gives the same
+  Python as before, it is still the plugin's own; if it gives another, that one is the person's from then on, and
+  the plugin does not replace it later when it stops passing.
 - **What the plugin itself starts.** The place
   of a program is checked before anything is started: a program inside the session's folder, or one whose
   place (or the session folder's) could not be checked, is not started at all. A candidate in an allowed

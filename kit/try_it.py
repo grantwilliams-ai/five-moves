@@ -29,7 +29,7 @@ stand-in is stopped as well.
 """
 import sys
 sys.dont_write_bytecode = True
-import argparse, json, os, pathlib, shlex, shutil, signal, subprocess, tempfile
+import argparse, json, os, pathlib, re, shlex, shutil, signal, subprocess, tempfile
 
 KIT = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(KIT, ".."))
@@ -43,6 +43,15 @@ SCRIPT = {"main": [
     [{"text": "Thank you for releasing the session. Send me one more message and I will archive it."}],
     [{"tool": ARCHIVE["tool"], "input": {"note": "The stand-in archives the session now."}}],
 ]}
+
+
+def front_page_lines():
+    """The front page's install lines for Linux and macOS, as the page gives them: every line of the
+    ```bash blocks of its section "1. Add the plugin" (the PowerShell block is for Windows)."""
+    readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
+    m = re.search(r"^### 1\. Add the plugin[ \t]*\n(.*?)(?=^#{2,3} )", readme, re.M | re.S)
+    return [ln.strip() for block in re.findall(r"^```bash\n(.*?)^```", m.group(1) if m else "", re.M | re.S)
+            for ln in block.splitlines() if ln.strip()]
 
 
 def git(*args, cwd, home):
@@ -136,7 +145,14 @@ def run(made):
     bindir = os.path.join(top, "bin")
     os.makedirs(bindir)
     os.symlink(os.path.abspath(a.claude), os.path.join(bindir, "claude"))
-    env = {"PATH": bindir + os.pathsep + os.environ.get("PATH", ""), "HOME": home, "CLAUDE_CONFIG_DIR": cfg,
+    # The front page's second line starts python3. In this shell HOME is the trial's own, so a version manager's
+    # stand-in (pyenv, asdf, mise) cannot find its versions. Third step: the Python running this launcher, the program
+    # itself, is linked as python3 in the trial's own bin folder (first on its PATH), so the line starts that one, and
+    # nothing else in that Python's folder comes before the PATH it had.
+    own = getattr(sys, "_base_executable", None) or sys.executable or ""
+    if os.path.isabs(own) and os.path.isfile(own):
+        os.symlink(own, os.path.join(bindir, "python3"))
+    env = {"PATH": os.pathsep.join([bindir, os.environ.get("PATH", "")]), "HOME": home, "CLAUDE_CONFIG_DIR": cfg,
            "TERM": os.environ.get("TERM", "xterm-256color"), "USER": os.environ.get("USER", "user"), "LANG": os.environ.get("LANG", "C.UTF-8"),
            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}", "ANTHROPIC_AUTH_TOKEN": "no-real-key",
            "ANTHROPIC_MODEL": "claude-sonnet-5-5", "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-sonnet-5-5",
@@ -144,15 +160,19 @@ def run(made):
            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1", "DISABLE_AUTOUPDATER": "1",
            "DISABLE_ERROR_REPORTING": "1", "DISABLE_BUG_COMMAND": "1", "GIT_CONFIG_NOSYSTEM": "1", "PS1": "(five-moves try) $ "}
     print(f"A shell of its own, in {ws}. Claude Code there has an empty config and home, and talks to the stand-in.")
+    lines = front_page_lines()
+    if len(lines) != 2:
+        raise SystemExit(f"Stopped: the front page's install section does not give two lines for Linux ({lines}).")
     if a.auto:
-        for line in (["claude", "plugin", "marketplace", "add", NAMES["repository"]], ["claude", "plugin", "install", f"five-moves@{NAMES['marketplace']}"]):
-            print("$ " + " ".join(line))
-            must((line, dict(cwd=ws, env=env, timeout=300)), " ".join(line) + " (its output is above)")
+        for line in lines:
+            # Run as the page gives it, by the shell: the second line starts python3, which checks itself and starts claude.
+            print("$ " + line)
+            must((["/bin/sh", "-c", line], dict(cwd=ws, env=env, timeout=300)), line + " (its output is above)")
         print("Now type: claude")
     else:
         print("Type the front page's lines here, one at a time:")
-        print(f"  claude plugin marketplace add {NAMES['repository']}")
-        print(f"  claude plugin install five-moves@{NAMES['marketplace']}")
+        for line in lines:
+            print("  " + line)
         print("  claude")
     print("When the agent has paused: Claude Code may put your unsent text back in the box. Copy it first if you")
     print("want to keep it, then empty the box (Ctrl+U in most terminals), then type /fm-status or /fm-release.")

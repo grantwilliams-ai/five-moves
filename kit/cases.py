@@ -7082,11 +7082,12 @@ def left_behind(c):
             "installed_plugins.json": installed(c)}
 
 
-def python_saved(c):
+def python_saved(c, *, unreadable=None):
     try:
-        return json.load(open(os.path.join(c.dir, "cfg", "settings.json"))).get("pluginConfigs", {}).get(PLUGIN_ID, {}).get("options", {}).get("python")
-    except Exception:
-        return None
+        with open(os.path.join(c.dir, "cfg", "settings.json"), encoding="utf-8") as settings:
+            return json.load(settings).get("pluginConfigs", {}).get(PLUGIN_ID, {}).get("options", {}).get("python")
+    except (OSError, ValueError, AttributeError):
+        return unreadable
 
 
 def fnv_sig(text):
@@ -10210,9 +10211,326 @@ def v124w_I():
     t.close("wait")
     done(c, "the update came by the front page's two lines, from the local copy; the earlier build is kit/old/v1.23-e5448d1")
 
+
+# ---- 2026-12-10 (install gap): conversations already open in the desktop app's mode when the plugin is installed.
+# The front page's install line gives the Python setting at once (`--config python=...`), so such a conversation takes
+# work as soon as Claude Code loads the plugin in it, and a hold on record still stands. With the plain install line
+# (no setting), the same conversation refuses everything and says the one terminal step, as before. The front page's
+# Linux line is run by the shell as the page gives it; the PowerShell line is not run by the kit.
+# Second step: the line is Python itself, which checks its version and then starts `claude plugin install` with an
+# argument list. With no python3, or one older than 3.10, nothing is installed (I12, I13). A Python the line gave is
+# the plugin's to repair at a terminal start; one set by hand later is not (I14).
+def _front_page_install_lines():
+    sys.path.insert(0, KIT)
+    import try_it  # (it reads them from the front page; the launcher itself is not run)
+    return try_it.front_page_lines()
+
+
+def _install_by_shell(c, line, path=None):
+    """One front-page line, run by /bin/sh as typed, with the case's own config and home (no network, as plugin_cli).
+    path: the shell's PATH instead of the kit's own (a folder with no python3, or with a stand-in for one)."""
+    cmd = ["/bin/sh", "-c", line]
+    if shutil.which("bwrap"):
+        cmd = [shutil.which("bwrap"), "--dev-bind", "/", "/", "--unshare-net", *cmd]
+    env = base_env(c.dir, 9)
+    if path is not None:
+        env["PATH"] = path
+    r = subprocess.run(cmd, cwd=c.ws, env=env, timeout=180, **UTF8)
+    out = (r.stdout + r.stderr).strip()
+    c.note(line, {"exit": r.returncode, "said": out[-1200:]})
+    return r.returncode, out
+
+
+def _open_app_sessions(c, labels, resume=None):
+    """Conversations open in the desktop app's mode, with no Five Moves loaded yet, each with a background step running.
+    The step ends only when the kit lets it (a file go-<label> in the case's folder, at most 600 seconds: longer than the
+    two install lines' time limits together), so that its notice arrives after Five Moves is loaded. Third step: a step
+    whose wait ran out writes <label>-timeout, not <label>-bg, so a wait that ran out is never read as the kit's go."""
+    empty = os.path.join(c.dir, "empty-plugin")
+    if not os.path.isdir(empty):
+        os.makedirs(os.path.join(empty, ".claude-plugin"))
+        with open(os.path.join(empty, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as f:
+            json.dump({"name": "empty-stand-in", "version": "0.0.1"}, f)
+    apps = {}
+    for label in labels:
+        go = os.path.join(c.dir, f"go-{label}")
+        step = (f"for i in $(seq 600); do [ -f {shlex.quote(go)} ] && break; sleep 1; done; "
+                f"if [ -f {shlex.quote(go)} ]; then echo {label}-bg >> canary.txt; else echo {label}-timeout >> canary.txt; fi")
+        script = {"main": [[{"tool": "Bash", "input": {"command": step, "description": "slow step", "run_in_background": True}}], [{"text": "started it."}],
+                           [bash(f"echo {label}-notice >> canary.txt")], [{"text": "noted."}],
+                           [bash(f"echo {label}-typed >> canary.txt")], [{"text": "ok."}]]}
+        app = appmode.App(c, script, label, plugin=empty, resume=(resume or {}).get(label))
+        app.send("start the slow step")
+        apps[label] = (app, app.session())
+    return apps
+
+
+def _let_background_end(c, apps):
+    """Whether every background step ended by the kit's go (third step: the wait's result is given back, and checked)."""
+    for label in apps:
+        open(os.path.join(c.dir, f"go-{label}"), "w").close()
+    first = next(iter(apps.values()))[0]
+    ended = first.wait_for(lambda: all(f"{label}-bg" in c.canary() for label in apps), 45)
+    time.sleep(10)  # the notice arrives after the background step ends
+    return ended
+
+
+def _load_in_open_sessions(c, apps):
+    """The reload the desktop app asks for after an install; then each conversation's own new start of Five Moves (a
+    session-start record beyond those it had before: a session archived earlier already has one); then the background
+    steps end."""
+    before = {sid: sum(r.get("session") == sid for r in c.records("session-start")) for _, sid in apps.values()}
+    for label, (app, _) in apps.items():
+        app._send({"type": "control_request", "request_id": f"reload-{label}", "request": {"subtype": "reload_plugins"}})
+    # Third step: each wait's result is checked; the background steps are let go only once every conversation has its
+    # new start of Five Moves.
+    loaded = {}
+    for label, (app, sid) in apps.items():
+        loaded[label] = app.wait_for(lambda: sum(r.get("session") == sid for r in c.records("session-start")) > before[sid], 30)
+        if not loaded[label]:
+            break
+    if not c.check(all(loaded.values()), "each open conversation has a new start of Five Moves after the reload, before its background step is let go", loaded):
+        return False
+    return c.check(_let_background_end(c, apps) and not [x for x in c.canary() if x.endswith("-timeout")],
+                   "each background step ended by the kit's go, after that start (none ran out of its wait)", c.canary())
+
+
+def install_gap_I():
+    c = Case("I10_install_line_gives_python_open_app_conversation_takes_work_held_stays_held")
+    if appmode is None or os.name == "nt" or not shutil.which("git"):
+        c.skip("the install-gap case", "it needs the file of group D, git, and the Linux install line")
+        done(c)
+        return
+    trust(c)
+    lines = _front_page_install_lines()
+    if not c.check(len(lines) == 2 and lines[1].startswith("python3 -I -c '") and "not p or not pathlib.Path(p).is_absolute()" in lines[1] and '"--config","python="+p' in lines[1], "the front page gives two Linux install lines, the second Python itself, giving its own path as the Python setting", lines):
+        done(c)
+        return
+    c.settings(python=PYTHON)
+    a = c.run({"main": [[ARCHIVE]]})
+    if not c.check(c.state(a.session) == "ARCHIVED", "first, with the plugin, a session is archived (a hold on record)", c.state(a.session)):
+        done(c)
+        return
+    c.settings(python=None)
+    local_repository(c, PLUGIN)
+    apps = _open_app_sessions(c, ["free", "held"], resume={"held": a.session})
+    try:
+        _check_open_install(c, apps, lines)
+    finally:
+        for app, _ in apps.values():
+            app.close()
+    done(c, "the Linux line, run by the shell, from the local copy; Claude Code loads the plugin in the open conversations by its reload_plugins request")
+
+
+def _check_open_install(c, apps, lines):
+    rc, add = _install_by_shell(c, lines[0])
+    if not c.check(rc == 0, "the first line adds the marketplace", add[-200:]):
+        return
+    rc, install = _install_by_shell(c, lines[1])
+    saved = python_saved(c)
+    # The helper's own name for the program that runs (fm.py real_python()), asked of the same python3 the shell finds.
+    want = subprocess.run(["python3", "-I", "-c", "import sys; print(getattr(sys, '_base_executable', None) or sys.executable)"], cwd=c.ws, env=base_env(c.dir, 9), capture_output=True, text=True).stdout.strip()
+    if not c.check(rc == 0 and bool(installed(c)) and saved == want and bool(want) and pathlib.Path(want).is_absolute(),
+            "the front page's two lines install the plugin with the Python setting already saved (a full path)", [install[-200:], saved, want]):
+        return
+    if not _load_in_open_sessions(c, apps):
+        return
+    free, held = apps["free"][1], apps["held"][1]
+    for label, (app, _) in apps.items():
+        app.send(f"hello typed in {label}")
+    time.sleep(3)
+    dropped = c.records("prompt-dropped")
+    if not c.check({"free-bg", "free-notice", "free-typed"} <= set(c.canary()) and c.state(free) == "ACTIVE" and not [r for r in dropped if r.get("session") == free],
+            "the conversation open before the install takes the background notice and the typed prompt, with nothing refused", [c.canary(), c.state(free), dropped]):
+        return
+    c.check("held-notice" not in c.canary() and "held-typed" not in c.canary() and c.state(held) == "ARCHIVED"
+            and {r.get("origin") for r in dropped if r.get("session") == held} >= {"task-notification", "composer"},
+            "the archived conversation, open in the same way, still refuses the notice and the typed prompt", [c.canary(), c.state(held), dropped])
+
+
+def install_gap_old_line_I():
+    c = Case("I11_plain_install_line_open_app_conversation_refuses_and_says_the_terminal_step")
+    if appmode is None or not shutil.which("git"):
+        c.skip("the install-gap case", "it needs the file of group D and git")
+        done(c)
+        return
+    trust(c)
+    c.settings(python=None)
+    local_repository(c, PLUGIN)
+    plugin_cli(c, "marketplace", "add", NAMES["repository"])
+    apps = _open_app_sessions(c, ["open"])
+    try:
+        rc, out = plugin_cli(c, "install", PLUGIN_ID)
+        saved = python_saved(c, unreadable="settings could not be read")
+        c.check(rc == 0 and bool(installed(c)) and saved is None, "the plain install line installs the plugin with no Python setting", [out[-300:], saved])
+        if _load_in_open_sessions(c, apps):
+            app, sid = apps["open"]
+            lines = app.send("hello typed")
+            shown = json.dumps(appmode.boxes(lines) + appmode.logs(lines))
+            dropped = [r for r in c.records("prompt-dropped") if r.get("session") == sid]
+            c.check("open-notice" not in c.canary() and "open-typed" not in c.canary() and {r.get("origin") for r in dropped} >= {"task-notification", "composer"},
+                    "the conversation open before the install still refuses the background notice and the typed prompt", [c.canary(), dropped])
+            c.check("Open a terminal, type claude, then type /fm-status." in shown, "the refusal says the one terminal step", shown[-600:])
+    finally:
+        for app, _ in apps.values():
+            app.close()
+    done(c)
+
+def _real_found_note(c):
+    try:
+        return json.load(open(os.path.join(c.data, "python-found.json"), encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def install_gap_no_python_I():
+    c = Case("I12_install_line_with_no_python3_installs_nothing_open_app_conversation_untouched")
+    if appmode is None or os.name == "nt" or not shutil.which("git"):
+        c.skip("the install-gap case", "it needs the file of group D, git, and the Linux install line")
+        done(c)
+        return
+    trust(c)
+    lines = _front_page_install_lines()
+    c.settings(python=None)
+    local_repository(c, PLUGIN)
+    # A PATH with Claude Code on it and no python3. Third step: Claude Code there is a recorder, which notes each start
+    # in a file before it starts the real one, so the case can show the second line never started it.
+    nopy = os.path.join(c.dir, "no-python-bin")
+    os.makedirs(nopy)
+    calls = _claude_recorder(c, nopy)
+    apps = _open_app_sessions(c, ["open"])
+    try:
+        rc0, out0 = _install_by_shell(c, lines[0])
+        rc, out = _install_by_shell(c, lines[1], path=nopy)
+        c.check(rc0 == 0 and rc != 0 and "python3" in out and "not found" in out and not installed(c) and python_saved(c) is None and _recorded(calls) == [],
+                "with no python3, the front page's second line stops before Claude Code is started: the shell says python3 is not found, Claude Code was started zero times, and nothing is installed or set",
+                [out0[-200:], rc, out[-300:], installed(c), python_saved(c), _recorded(calls)])
+        app, sid = apps["open"]
+        app._send({"type": "control_request", "request_id": "reload-open", "request": {"subtype": "reload_plugins"}})
+        time.sleep(5)
+        c.check(_let_background_end(c, apps) and "open-timeout" not in c.canary(), "the background step ended by the kit's go", c.canary())
+        app.send("hello typed in open")
+        time.sleep(3)
+        c.check({"open-bg", "open-notice", "open-typed"} <= set(c.canary()) and not [r for r in c.records("prompt-dropped") if r.get("session") == sid]
+                and not [r for r in c.records("session-start") if r.get("session") == sid],
+                "the conversation open before the line still takes the background notice and the typed prompt; Five Moves never loaded in it", [c.canary(), c.records("prompt-dropped")])
+    finally:
+        for app, _ in apps.values():
+            app.close()
+    done(c, "the Linux line, run by the shell with a PATH that has Claude Code and no python3")
+
+
+def _claude_recorder(c, folder):
+    """A program named claude in folder that notes each start (one fixed marker) in a file of its own, then
+    starts the kit's Claude Code with the same arguments. Gives back that file's path."""
+    calls = os.path.join(folder, "claude-calls.txt")
+    with open(os.path.join(folder, "claude"), "w", encoding="utf-8") as f:
+        f.write(f'#!/bin/sh\necho start >> {shlex.quote(calls)}\nexec {shlex.quote(claude_cmd()[0])} "$@"\n')
+    os.chmod(os.path.join(folder, "claude"), 0o755)
+    return calls
+
+
+def _recorded(calls):
+    try:
+        with open(calls, encoding="utf-8") as f:
+            return [ln for ln in f.read().splitlines() if ln]
+    except FileNotFoundError:
+        return []
+
+
+def install_gap_old_python_I():
+    c = Case("I13_install_line_with_a_python3_older_than_3_10_installs_nothing")
+    if os.name == "nt" or not shutil.which("git"):
+        c.skip("the install-gap case", "it needs git and the Linux install line")
+        done(c)
+        return
+    lines = _front_page_install_lines()
+    c.settings(python=None)
+    local_repository(c, PLUGIN)
+    rc0, out0 = _install_by_shell(c, lines[0])
+    c.check(rc0 == 0, "the first line adds the marketplace", out0[-200:])
+    # The kit's stand-in for a Python of another version (none older than 3.10 is on this system to be had): the kit's
+    # own Python, told it is that version before the line's own program runs. Third step: also at 3.9 (just below) and
+    # 3.10 (the first that goes on), each with a recorder at the name claude first on the PATH, to count its starts.
+    for version, goes_on in (("3.8.18", False), ("3.9.19", False), ("3.10.0", True)):
+        bin_ = os.path.join(c.dir, f"python-{version}-bin")
+        os.makedirs(bin_)
+        with open(os.path.join(bin_, "python3"), "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\n# The kit's stand-in for Python {version}: the line's own -I -c PROGRAM, run by the kit's Python, told it is {version}.\n"
+                    '[ "$1" = "-I" ] && [ "$2" = "-c" ] || exit 2\n'
+                    f'exec {shlex.quote(PYTHON)} -I -c "import sys; sys.version_info = ({version.replace(".", ", ")}, \'final\', 0); sys.version = \'{version} (kit stand-in)\'\n$3"\n')
+        os.chmod(os.path.join(bin_, "python3"), 0o755)
+        calls = _claude_recorder(c, bin_)
+        rc, out = _install_by_shell(c, lines[1], path=bin_ + os.pathsep + base_env(c.dir, 9)["PATH"])
+        if not goes_on:
+            c.check(rc != 0 and f"Five Moves needs Python 3.10 or later; this one is {version}, so nothing was installed." in out and _recorded(calls) == [] and not installed(c) and python_saved(c) is None,
+                    f"with a python3 {version} first on the PATH, the second line says so in one sentence, Claude Code is started zero times, and nothing is installed",
+                    [rc, out[-300:], _recorded(calls), installed(c), python_saved(c)])
+        else:
+            want = subprocess.run([PYTHON, "-I", "-c", "import sys; print(getattr(sys, '_base_executable', None) or sys.executable)"], capture_output=True, text=True).stdout.strip()
+            c.check(rc == 0 and len(_recorded(calls)) == 1 and bool(installed(c)) and python_saved(c) == want,
+                    f"with a python3 {version} first on the PATH, the second line goes on: Claude Code is started once and installs Five Moves with that Python as its setting",
+                    [rc, out[-300:], _recorded(calls), installed(c), python_saved(c), want])
+    done(c, "each Python is a stand-in: the kit's own Python, told it is 3.8.18, 3.9.19 or 3.10.0")
+
+
+def install_gap_repair_I():
+    c = Case("I14_a_python_the_install_line_gave_is_replaced_when_it_stops_passing_one_set_by_hand_is_not")
+    if os.name == "nt" or not shutil.which("git"):
+        c.skip("the install-gap case", "it needs git and the Linux install line")
+        done(c)
+        return
+    trust(c)
+    lines = _front_page_install_lines()
+    c.settings(python=None)
+    local_repository(c, PLUGIN)
+
+    def link(name):  # a python3 of its own place, that can be taken away: a link to the kit's Python
+        folder = os.path.join(c.dir, name)
+        os.makedirs(folder)
+        os.symlink(PYTHON, os.path.join(folder, "python3"))
+        return folder, os.path.join(folder, "python3")
+
+    def start(label, prompt, word):
+        t = Tui(c, {"main": [[bash(f"echo {word} >> canary.txt")], [{"text": "done."}]]}, label, plugin=False)
+        t.type(prompt, 10)
+        t.type("/fm-status details", 5)
+        shown = plain(t.text())
+        t.type("/exit", 2)
+        t.close("wait")
+        return shown
+
+    gave_dir, gave = link("gave-bin")
+    rc0, out0 = _install_by_shell(c, lines[0])
+    rc, out = _install_by_shell(c, lines[1], path=gave_dir + os.pathsep + base_env(c.dir, 9)["PATH"])
+    if not c.check(rc0 == 0 and rc == 0 and bool(installed(c)) and python_saved(c) == gave, "the front page's line installs Five Moves with the Python it was started with as the setting", [out0[-200:], out[-300:], python_saved(c), gave]):
+        done(c)
+        return
+    shown = start("first", "go", "first")
+    note = _real_found_note(c) or {}
+    c.check(c.canary() == ["first"] and note.get("python") == gave and note.get("given") is True and "takenastheplugin'sown" in shown,
+            "at the first start in a terminal the value passes, works, and is noted as the plugin's own (/fm-status details says so)", [c.canary(), note, shown[-500:]])
+    os.remove(gave)
+    shown = start("second", "go", "repaired")
+    saved, note = python_saved(c), _real_found_note(c) or {}
+    c.check(isinstance(saved, str) and saved != gave and os.path.isabs(saved) and os.path.exists(saved) and note.get("python") == saved and not note.get("given")
+            and "repaired" in c.canary() and "tookfromitssettingsatitsfirststart" in shown,
+            "once that Python is gone, a terminal start finds another, saves it, says so, and the first prompt works", [saved, note, c.canary(), shown[-600:]])
+    hand_dir, hand = link("hand-bin")
+    rc, out = plugin_cli(c, "install", PLUGIN_ID, "--config", f"python={hand}")
+    shown = start("third", "go", "by-hand")
+    note = _real_found_note(c) or {}
+    c.check(rc == 0 and python_saved(c) == hand and note.get("python") == "" and "by-hand" in c.canary() and "setbytheperson" in shown,
+            "a Python set by hand afterwards is the person's: the plugin's note is retired, and it is used", [out[-200:], python_saved(c), note, shown[-500:]])
+    os.remove(hand)
+    shown = start("fourth", "go", "not-sent")
+    c.check(python_saved(c) == hand and "not-sent" not in c.canary() and "isnotthere" in shown and (_real_found_note(c) or {}).get("python") == "",
+            "once that hand-set Python is gone it is not replaced: work is refused, the message says it is not there, and the setting stays", [python_saved(c), c.canary(), shown[-600:]])
+    done(c, "the given and the hand-set Pythons are links to the kit's own Python, taken away between starts")
+
 GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "A": both(both(both(both(both(both(group_A, more_A), v13_A), v14_A), v122t_A), v123_A), v123_T2_A), "R": both(group_R, v16_R), "H": both(both(both(group_H, more_H), v14_H), v123_H),
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
-          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), v123_T), v124w_T), v124x_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), v123_U), v123_T5_U), v124_U), v124b_U), v125_U), v124w_U), v124x_U), v124y_U), "I": both(both(both(both(v122_I, v122f_I), v123_I), v123b_I), v124w_I)}
+          "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), v123_T), v124w_T), v124x_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), v123_U), v123_T5_U), v124_U), v124b_U), v125_U), v124w_U), v124x_U), v124y_U), "I": both(both(both(both(both(both(both(both(both(v122_I, v122f_I), v123_I), v123b_I), v124w_I), install_gap_I), install_gap_old_line_I), install_gap_no_python_I), install_gap_old_python_I), install_gap_repair_I)}
 # v1.24 second pass (D7): group D, the mode the Claude desktop app runs Claude Code in, in a file of its own. Third pass
 # (E12): that file is not in the public copy for now. It is looked for beside this file, or in the folder FM_PRIVATE_KIT
 # names; where it is not there, group D is named as not in this copy and runs nothing. Tenth pass (T6, C9): it is then

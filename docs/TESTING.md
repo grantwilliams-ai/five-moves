@@ -10,12 +10,12 @@ your own Claude Code is read or changed.
 
 What was run on this build, v1.24, and what was not. Each part has its own entry further down.
 
-- **The whole test kit, on Linux:** a frozen copy of commit `71a7772`, on the project's own desktop computer, on Claude Code 2.1.341 and again on 2.1.340; then a frozen copy of commit `8b1137d` (the same build with one more fix and small changes to the pages) on 2.1.341 and again on 2.1.337: 263 cases each time, none failed ([the entry](#this-build-v124)).
+- **The whole test kit, on Linux:** a frozen copy of commit `71a7772`, on the project's own desktop computer, on Claude Code 2.1.341 and again on 2.1.340; then a frozen copy of commit `8b1137d` (the same build with one more fix and small changes to the pages) on 2.1.341 and again on 2.1.337: 263 cases each time, none failed. After the install line was changed, a frozen copy of commit `10c15f4` on 2.1.341 and again on 2.1.340: 268 cases each time, none failed ([the entry](#this-build-v124)).
 - **Parts of the kit, on Linux:** the earlier passes of this build ran chosen groups on Claude Code 2.1.337, 2.1.336 and 2.1.335 (the desktop app's own copy).
 - **A scripted stand-in, not a real model:** every case of the kit, the offline tests and the runner's dry run use a stand-in for the model on the same computer. Group D runs Claude Code the way the desktop app runs it; it does not run the app itself.
 - **A real model:** the supervised test with three Claude models (Opus 5.5, Sonnet 5.5 and Haiku 5.5; Linux, ten short sessions each) ran on v1.23, not on this build ([the runner](RUNNER.md)).
 - **By hand:** Grant Williams used v1.22 on his Linux and Windows 11 computers, and v1.23 on the Windows 11 computer, with a real model. His try of this build in the desktop app is on [the front page](../README.md#where-this-release-runs).
-- **Windows:** the whole kit ran on commit `71a7772` on the project's Windows 11 laptop, on Claude Code 2.1.337, once with Python 3.13 and once with Python 3.10: 246 cases, then the 18 of the desktop app's mode, none failed. Claude Code 2.1.341 has not been run on Windows.
+- **Windows:** the whole kit ran on commit `71a7772` on the project's Windows 11 laptop, on Claude Code 2.1.337, once with Python 3.13 and once with Python 3.10: 246 cases, then the 18 of the desktop app's mode, none failed. The same kit then ran there on commit `6d7c1cb` on Claude Code 2.1.341, again with both Pythons: 246 cases, then the 18 of the desktop app's mode, none failed. After the install line was changed, the kit ran there on commit `10c15f4` on Claude Code 2.1.341 with both Pythons: 251 cases, then the 18 of the desktop app's mode, none failed.
 - **Not tested:** Macs (only group R and the offline tests ran on one of GitHub's Macs, with v1.22), VS Code, Remote Control, auto permission mode with a real model, models of other labs, and a stranger installing it unaided.
 - **Known limits:** every one is in [LIMITS.md](LIMITS.md).
 
@@ -305,6 +305,17 @@ helper alone), 243 passed, 19 confirmed a known limit, 1 not run (U18, Windows o
 held, 5 more skipped on this system. On each: the offline tests 819 of 819, the reading suite 45 of 45, the scoring
 tests 48 of 48, and both validations passed. The runner's dry run did not start on 2.1.341: the runner accepts only
 the 2.1.336 file. Windows is not in this entry.
+
+**The install line changed (2026-12-10): the whole kit again on 2.1.341 and 2.1.340, and on Windows.** The project
+manager ran a frozen copy of commit `10c15f4` on Linux (the same computer), on Claude Code 2.1.341 and again on
+2.1.340, the same both times: 268 cases (195 in the real app, 17 in the desktop app's mode, 56 of the helper
+alone), 248 passed, 19 confirmed a known limit, 1 not run (U18, Windows only), 0 failed; 2059 of 2059 checks held,
+5 more skipped on this system. On each: the offline tests 858 of 858, the reading suite 46 of 46, the scoring tests
+48 of 48, and both validations passed. On the Windows 11 laptop, on Claude Code 2.1.341, with Python 3.13 and
+again with Python 3.10: 251 cases, 222 passed, 16 confirmed a known limit, 13 not run on Windows, 0 failed (1757
+and 1755 checks, all held); then the 18 cases of the desktop app's mode, 17 passed, 1 not run, 0 failed. The
+Windows install line was also typed there five ways, from
+PowerShell 5.1, and did what the front page says each time.
 
 **[WHOLE-KIT RESULTS GO HERE: the project manager's whole-kit runs of this build on 2.1.337, 2.1.336 and
 2.1.335. Until they are written in, this page does not say the whole kit ran on this build.]**
