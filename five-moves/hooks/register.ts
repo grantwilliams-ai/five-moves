@@ -246,12 +246,13 @@ type Move = 'pause' | 'archive'
 //   line         a hold line in a user row. The plugin writes that line when a helper agent
 //                moves; the same text pasted or printed into the conversation looks the same.
 //   note the plugin's own named row for the move, where Claude Code has them
-// rowMissing: a helper's move whose line could not be written into the main conversation yet.
+// rowMissing: a helper's durable conversation mark is missing. lineMissing tracks the readable row.
+// Older holds with only rowMissing retry both writes.
 // releasedIn: a release row for this hold stands in the conversation, with its file on record,
 // but the release was made in another session and this session was not born with it (see lineage).
 // movedAt: for a hold read back from the plugin's named row, the time of the move that row
 // stored (`at` is then when it was found).
-type Hold = { move: Move; at: string; toolUseId: string; agentId?: string; note?: string; inheritedFrom?: string; foundAs?: 'call' | 'helper-file' | 'line' | 'note'; isUnrecorded?: boolean; rowMissing?: boolean; releasedIn?: string; movedAt?: string }
+type Hold = { move: Move; at: string; toolUseId: string; agentId?: string; note?: string; inheritedFrom?: string; foundAs?: 'call' | 'helper-file' | 'line' | 'note'; isUnrecorded?: boolean; rowMissing?: boolean; lineMissing?: boolean; releasedIn?: string; movedAt?: string }
 type Released = { id: string; at: string; covers: string[] }
 // ended: every hold of this session that a release has ended, with the release that ended it,
 // newest last. One window can then see that a hold it remembers was released in another, also
@@ -263,11 +264,12 @@ type Ended = { hold: string; by: string }
 // born: set once, when Claude Code itself reported this session as a new copy (a fork) and the
 // plugin first saw it: the releases, made in other sessions, whose rows the copy came with.
 // Only those, and this session's own, ever end a hold here.
-type Born = { at: string; releases: string[] }
+type SideHold = Pick<Hold, 'move' | 'toolUseId' | 'agentId'>
+type Born = { at: string; releases: string[]; helperHolds?: SideHold[] }
 // copyOwed: the Archive calls whose copy no copy status on file shows as made, kept
 // through a release (the copy status is where a debt is kept, and it may be the very file that could
 // not be written). Carried by every later state until a release finds them in a checked copy.
-type SessionState = { v: 2; session: string; state: StateName; seq: number; updated: string; hold?: Hold; fault?: string; lastRelease?: Released; ended?: Ended[]; born?: Born; unready?: string; copyOwed?: string[] }
+type SessionState = { v: 2; session: string; state: StateName; seq: number; updated: string; hold?: Hold; fault?: string; lastRelease?: Released; ended?: Ended[]; born?: Born; unready?: string; copyOwed?: string[]; inheritedCopyOwed?: string[] }
 type SeenRelease = { id: string; session: string; covers: string[] }
 // borrowed: releases of other sessions that were accepted. elsewhere: releases of other
 // sessions, on record and covering a hold that stands here, that were NOT accepted.
@@ -567,14 +569,33 @@ export const STOP_NOTE = 'Note for the agent: Claude Code shows you this again w
 export const stopRecord = (text: string): string => `Five Moves stopped this turn. It said:\n${text}\n${STOP_NOTE}`
 // v1.24 ninth pass (M1). Where this module runs, the stop never reaches the model: Claude Code asks 'prompt.attachment'
 // for the kept stop (type hook_stopped_continuation, origin a hook of PostToolBatch) before its row is stored, and the
-// module leaves out every one that is Five Moves' own (its text after Claude Code's lead-in begins "Five Moves": this
-// module's stop and the helper's, of every kind, and the stops of earlier builds). Seen on 2.1.335, 2.1.337 and 2.1.340,
+// module recognizes the stop messages from its two gates after that lead-in. Seen on 2.1.335, 2.1.337 and 2.1.340,
 // in the desktop app's mode and in a terminal: the next request then has no stop in it. The stop's own words are
 // therefore Grant's approved ones again; stopRecord (L1's note) stays only as the helper's fallback where this module
 // does not run (fm.py).
 const STOP_LEAD = /^PostToolBatch hook stopped continuation: /
-export const isOwnStop = (e: { type?: unknown; text?: unknown; origin?: { kind?: unknown; event?: unknown } }): boolean =>
-  e.type === 'hook_stopped_continuation' && e.origin?.kind === 'hook' && e.origin.event === 'PostToolBatch' && typeof e.text === 'string' && e.text.replace(STOP_LEAD, '').startsWith('Five Moves')
+const STOP_FORMS = [
+  /^Five Moves: (?:paused|archived)(?: at \d\d:\d\d UTC on \d{1,2} [A-Z][a-z]{2})?; this session takes no more work\./,
+  /^Five Moves: this session is held \((?:PAUSED|ARCHIVED)\) because its conversation contains a Five Moves hold line\./,
+  /^Five Moves: this session is still (?:paused|archived), so it takes no prompts or tool calls\./,
+  /^Five Moves: this session needs attention: (?:its state is missing, damaged or uncertain|it has no saved state|the plugin could not make sure that its named rows are kept)/,
+  /^Five Moves: its guard failed, so the turn stops here\./,
+  /^Five Moves stopped this turn\. It said:\n/,
+  /^Five Moves needs one start in a terminal first:/,
+]
+const emittedStops = new Set<string>()
+function stopBatch(stopReason: string) {
+  emittedStops.delete(stopReason)
+  emittedStops.add(stopReason)
+  if (emittedStops.size > 32) emittedStops.delete(emittedStops.values().next().value!)
+  return { preventContinuation: true as const, stopReason }
+}
+export const isOwnStop = (e: { type?: unknown; text?: unknown; origin?: { kind?: unknown; event?: unknown } }): boolean => {
+  if (e.type !== 'hook_stopped_continuation' || e.origin?.kind !== 'hook' || e.origin.event !== 'PostToolBatch' || typeof e.text !== 'string') return false
+  const text = e.text.replace(STOP_LEAD, '')
+  return emittedStops.has(text) || STOP_FORMS.some(form => form.test(text)) || text === noProof() || text === notReady(leftOut) || text === here(BAD_ID_TEXT)
+    || text.startsWith('Five Moves: Pause and Archive are not both available to the agent in this launch (the plugin could not finish starting,')
+}
 
 // Claude Code puts the plugin's name ("five-moves:") before every line
 // the plugin logs and before the line under the prompt, so those lines do not say "Five Moves:"
@@ -2041,7 +2062,10 @@ async function record($: Engine, kind: string, session: string, data: Record<str
 }
 
 const okEnded = (x: unknown): x is Ended => isObj(x) && isStr(x.hold) && isStr(x.by)
+const okSideHold = (h: unknown): h is SideHold => isObj(h) && (h.move === 'pause' || h.move === 'archive')
+  && isStr(h.toolUseId) && (h.agentId === undefined || okId(h.agentId))
 const okBorn = (x: unknown): x is Born => isObj(x) && isStr(x.at) && Array.isArray(x.releases) && x.releases.every(isStr)
+  && (x.helperHolds === undefined || (Array.isArray(x.helperHolds) && x.helperHolds.every(okSideHold)))
 
 // What is wrong inside a state's own parts, or nothing. Every part the plugin later reads as a
 // list or an object is checked here, once, so that a file that is valid JSON with one field of
@@ -2056,7 +2080,7 @@ function badPart(s: Record<string, unknown>): string | undefined {
   if (r !== undefined && !(isObj(r) && isStr(r.id) && isStr(r.at) && Array.isArray(r.covers) && r.covers.every(isStr))) return 'its last release is not a release'
   if (s.ended !== undefined && !(Array.isArray(s.ended) && s.ended.every(okEnded))) return 'its list of ended holds is not a list of them'
   if (!optional(s.born, okBorn)) return 'its note of what it was copied with is not one'
-  if (!optional(s.copyOwed, x => Array.isArray(x) && x.every(isStr))) return 'its list of Archive copies owed is not a list of them'
+  if (![s.copyOwed, s.inheritedCopyOwed].every(ids => optional(ids, x => Array.isArray(x) && x.every(isStr)))) return 'its list of Archive copies owed is not a list of them'
   return undefined
 }
 
@@ -2088,7 +2112,7 @@ function salvage(text: string, session: string): { ended?: Ended[]; born?: Born 
     const s: unknown = JSON.parse(text)
     if (!isObj(s) || s.session !== session) return {}
     const ended = Array.isArray(s.ended) ? s.ended.filter(okEnded).map(x => ({ hold: x.hold, by: x.by })) : []
-    return { ...(ended.length ? { ended } : {}), ...(okBorn(s.born) ? { born: { at: s.born.at, releases: [...s.born.releases] } } : {}) }
+    return { ...(ended.length ? { ended } : {}), ...(okBorn(s.born) ? { born: s.born } : {}) }
   } catch {
     return {}
   }
@@ -2346,13 +2370,12 @@ async function endedOnFile($: Engine, session: string, s: SessionState | undefin
 // endedOnFile): one with no file is set aside and the change is decided again.
 // `since` is for a fault that has no hold to name: it is not raised over a release made after
 // the comparison that found it began (the release the state named then).
-async function raise($: Engine, session: string, target: SessionState, since?: { lastRelease: string | undefined }): Promise<Change> {
+export async function raise($: Engine, session: string, target: SessionState, since?: { lastRelease: string | undefined }): Promise<Change> {
   const id = heldAs(target)
   const setAside = new Set<string>()
-  let made: Change = { isSaved: false, isChanged: false, state: target, why: 'not tried' }
   for (let attempt = 0; attempt < 6; attempt += 1) {
     let named: string[] = []
-    made = await change($, session, cur => {
+    const made = await change($, session, cur => {
       named = []
       if (!cur) return target
       if (RANK[target.state] <= RANK[cur.state]) return undefined
@@ -2366,7 +2389,8 @@ async function raise($: Engine, session: string, target: SessionState, since?: {
       setAside.add(by)
     }
   }
-  return made
+  notRead.add(session)
+  return { isSaved: false, isChanged: false, state: target, why: 'the state kept naming other releases of this hold that could not be checked' }
 }
 
 function change($: Engine, session: string, decide: (cur: SessionState | undefined) => SessionState | undefined): Promise<Change> {
@@ -2379,7 +2403,9 @@ function change($: Engine, session: string, decide: (cur: SessionState | undefin
     const owed = next.copyOwed ?? cur?.copyOwed ?? []
     const out: SessionState = { ...next }
     delete out.copyOwed
-    return owed.length ? { ...out, copyOwed: owed } : out
+    const inherited = next.inheritedCopyOwed ?? cur?.inheritedCopyOwed
+    delete out.inheritedCopyOwed
+    return owed.length ? { ...out, copyOwed: owed, ...(inherited ? { inheritedCopyOwed: inherited.filter(id => owed.includes(id)) } : {}) } : out
   }
   const run = before.then(() => changeLocked($, session, carried))
   queue.set(session, run.catch(() => undefined))
@@ -2398,7 +2424,7 @@ function change($: Engine, session: string, decide: (cur: SessionState | undefin
 //     A release row is a text block that is the plugin's own release line and nothing else; the
 //     same mark quoted inside other text is not one. Its file must be a release on record: the
 //     current format, that id, made in the message box, and a list of the holds it ended.
-//   - WHOSE release. The file must be this session's own, or one `accept` allows. Claude Code
+//   - WHOSE release. The file must be this session's own, or one the session inherited. Claude Code
 //     gives a plugin no way to learn which session a copy (fork) was made from, so "its
 //     parent's release" cannot be checked as such. What can be: Claude Code itself reports a
 //     new copy as one (SessionStart, source "fork") before anything else runs. The release
@@ -2552,7 +2578,7 @@ async function marks($: Engine, name: 'five-moves.hold' | 'five-moves.release'):
   return rows.filter(r => isObj(r) && r.name === name).map(r => ({ data: (r as { data?: unknown }).data, uuid: typeof (r as { uuid?: unknown }).uuid === 'string' ? (r as { uuid: string }).uuid : undefined }))
 }
 
-async function lineage($: Engine, session: string, accept: (rel: SeenRelease) => boolean): Promise<Lineage> {
+async function lineage($: Engine, session: string, birth?: Born | 'fork'): Promise<Lineage> {
   const rows = await $.session.messages({ as: 'api' })
   const where = await dir($)
   // (Fourth pass F14: only the blocks that have text are joined, as the two Python readers join them; a picture
@@ -2605,14 +2631,14 @@ async function lineage($: Engine, session: string, accept: (rel: SeenRelease) =>
     }
   }
   // One release row, by the id it names: it ends the holds its file covers, if it has a file on
-  // record and is this session's own or one `accept` allows.
+  // record and is this session's own or one the session inherited.
   const release = async (id: string | undefined): Promise<void> => {
     if (!id || releases.some(r => r.id === id)) return
     const rel = await releaseOnFile($, id)
     if (!rel) return // no such release on record: every hold stands
     const covers = (x: string) => rel.covers.includes(x)
     if (rel.session !== session) {
-      if (!accept(rel)) {
+      if (birth !== 'fork' && !birth?.releases.includes(rel.id)) {
         // Another session's release, and not one this session was copied with: it ends
         // nothing here. Remembered, so that the hold can say where it was released.
         if ((open.some(h => covers(h.toolUseId)) || unclear.some(covers)) && !elsewhere.some(r => r.id === rel.id)) elsewhere.push(rel)
@@ -2631,6 +2657,10 @@ async function lineage($: Engine, session: string, accept: (rel: SeenRelease) =>
   if (typeof named !== 'string') throw new Error(`the plugin ${CHECK_FAILS}: ${named.unsure}`)
   const hasNamed = named !== 'no'
   const holdRows = hasNamed ? await marks($, 'five-moves.hold') : []
+  // A fork keeps the side-file moves it saw, even if the shared files are later overwritten.
+  if (birth && birth !== 'fork') {
+    for (const h of birth.helperHolds ?? []) raise(h.move, h.toolUseId, 'helper-file', h.agentId)
+  }
   for (const [i, { data: d, uuid }] of holdRows.entries()) {
     // A row under the plugin's hold name that cannot be understood is not a hold
     // that is not there (v1.16 passed it over). Something moved, unknown what: the session
@@ -2660,7 +2690,9 @@ async function lineage($: Engine, session: string, accept: (rel: SeenRelease) =>
         const side = `${where}/helper-holds/${agentId}.json`
         if (!(await $.fs.exists(side))) continue // this helper left no side file; its row, if it moved, is read below
         try {
-          const made = JSON.parse(await $.fs.read(side)) as { move?: string; toolUseId?: string; madeBy?: unknown }
+          const made = JSON.parse(await $.fs.read(side)) as { session?: unknown; move?: string; toolUseId?: string; madeBy?: unknown }
+          // Older files name no writer and may be the only evidence of a hold.
+          if (birth !== 'fork' && okId(made.session) && made.session !== session) continue
           if (typeof made.toolUseId !== 'string') throw new Error('no tool call id')
           // Fourth pass F9: the author is the helper the file names as the one that moved (a helper of a helper writes
           // its own id into its ancestors' files too); a file that names none gives no author.
@@ -2712,12 +2744,15 @@ async function firstSeen($: Engine, session: string, now: string): Promise<Sessi
     // A session Claude Code has just reported as a new copy: the release rows it holds now
     // came with it (see lineage). Any other session with no state: its own releases only.
     const isCopy = copiedNow.has(session)
-    const lin = await lineage($, session, () => isCopy)
+    const lin = await lineage($, session, isCopy ? 'fork' : undefined)
     if (lin.hold) want = { v: V, session, state: stateOf(lin.hold.move), seq: 0, updated: now, hold: lin.hold }
     else if (lin.unclear.length) want = faulty(session, now, NO_OUTCOME)
     else if (lin.isTruncated) want = faulty(session, now, TOO_LONG)
     else want = { v: V, session, state: 'ACTIVE', seq: 0, updated: now }
-    if (isCopy) want.born = { at: now, releases: lin.borrowed }
+    if (isCopy) {
+      const helperHolds = lin.open.filter(h => h.foundAs === 'helper-file').map(({ move, toolUseId, agentId }) => ({ move, toolUseId, agentId }))
+      want.born = { at: now, releases: lin.borrowed, ...(helperHolds.length ? { helperHolds } : {}) }
+    }
   } catch (err) {
     notRead.add(session)
     want = faulty(session, now, `conversation unreadable: ${short(err)}`)
@@ -2769,7 +2804,7 @@ async function compare($: Engine, session: string, s: SessionState, now: string)
   let unreadable = ''
   for (let attempt = 0; attempt < 2 && !lin; attempt += 1) {
     try {
-      lin = await lineage($, session, bornWith(s))
+      lin = await lineage($, session, s.born)
     } catch (err) {
       unreadable = short(err)
     }
@@ -2826,10 +2861,6 @@ async function compare($: Engine, session: string, s: SessionState, now: string)
   }
   return made.state
 }
-
-// Which releases of other sessions count for a session with this state: the ones it was copied
-// with, by its own note of them.
-const bornWith = (s: SessionState | undefined) => (rel: SeenRelease) => s?.born?.releases.includes(rel.id) === true
 
 // The one place a session's state is read. It never answers ACTIVE on a doubt.
 // A hold, or a saved fault, this program has seen does not go away because the file changed:
@@ -3728,7 +3759,7 @@ const countOf = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) &&
 const listPlace = (folder: string) => `/${CMD_OPEN} writes the list as the file ${LIST_FILE} in ${shownPlace(folder)}.`
 async function savedList($: Engine, details: boolean): Promise<string[]> {
   if (!runPython) return []
-  let r: { ok?: boolean; path?: string; count?: number; unread?: number; why?: string }
+  let r: { ok?: boolean; path?: string; count?: number; confirmed?: number; owed?: number; unconfirmed?: number; unread?: number; why?: string }
   try {
     r = await helper($, 'index', { root: await configDir($) }, LIST_MS)
   } catch (err) {
@@ -3739,7 +3770,9 @@ async function savedList($: Engine, details: boolean): Promise<string[]> {
   if (!r.count) return u ? [`Saved conversations: ${unreadSaved(u)}.`] : []
   const n = r.count === 1 ? 'one' : String(r.count)
   return [
-    `Saved conversations: ${n} on this computer${u ? `, and ${unreadSaved(u)}` : ''}.${canOpen() ? ` Type /${CMD_OPEN} to see them in your browser.` : ''}`,
+    countOf(r.owed) || countOf(r.unconfirmed)
+      ? `Conversation snapshots: ${n} on this computer. Archive receipts confirmed: ${countOf(r.confirmed)}. Still owed: ${countOf(r.owed)}. Not confirmed: ${countOf(r.unconfirmed)}.${u ? ` ${unreadSaved(u)}.` : ''}${canOpen() ? ` Type /${CMD_OPEN} to see the snapshots in your browser.` : ''}`
+      : `Saved conversations: ${n} on this computer${u ? `, and ${unreadSaved(u)}` : ''}.${canOpen() ? ` Type /${CMD_OPEN} to see them in your browser.` : ''}`,
     ...(details && canOpen() ? [listPlace(await dir($))] : []),
   ]
 }
@@ -3880,9 +3913,11 @@ async function stopTurn($: Engine): Promise<string> {
 // A helper agent made a move. Its own call sits in its own conversation, which a copy of the
 // session does not carry. So the move is written into the main conversation, as a row, and (a
 // second place) into a side file under the helper's id and the ids of the helpers above it.
-async function noteHelperHold($: Engine, agentId: string, move: Move, toolUseId: string, at: string, note?: string): Promise<{ inConversation: boolean; inSideFile: boolean; why?: string }> {
+async function noteHelperHold($: Engine, session: string, agentId: string, move: Move, toolUseId: string, at: string, note?: string): Promise<{ inConversation: boolean; isLine: boolean; inSideFile: boolean; rootSideFile: boolean; partialSideFiles: boolean; why?: string }> {
   let inConversation = false
-  let inSideFile = false
+  let written = 0
+  let rootSideFile = false
+  let partialSideFiles = false
   let why: string | undefined
   const text = helperLine(move, toolUseId, at, note)
   // The named row first (stored at once where Claude Code has named rows), then the
@@ -3894,16 +3929,16 @@ async function noteHelperHold($: Engine, agentId: string, move: Move, toolUseId:
   // named rows, where a line is all there is. Where named rows exist, an accepted line is only
   // handed over: it waits for the next request to the model and can be lost before then.
   let isLine = false
-  for (let attempt = 0; attempt < 2 && !(inConversation && attempt > 0); attempt += 1) {
+  for (let attempt = 0; attempt < (isNamed ? 1 : 2); attempt += 1) {
     try {
       const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
-      if ('deny' in row && row.deny) why = isNamed ? why : `refused: ${short(row.deny)}`
+      if ('deny' in row && row.deny) why = `refused: ${short(row.deny)}`
       else {
         isLine = true
         break
       }
     } catch (err) {
-      why = isNamed ? why : short(err)
+      why = short(err)
     }
   }
   if (isLine && !isNamed) {
@@ -3914,13 +3949,22 @@ async function noteHelperHold($: Engine, agentId: string, move: Move, toolUseId:
     const all = await $.agent.list().catch(() => [])
     const chain: string[] = []
     for (let id: string | undefined = agentId; id && okId(id) && !chain.includes(id) && chain.length < 16; id = all.find(a => a.id === id)?.parentId) chain.push(id)
-    const body = JSON.stringify({ v: V, move, toolUseId, madeBy: agentId, at }, null, 1) + '\n'
-    for (const id of chain) await $.fs.write(`${await dir($)}/helper-holds/${id}.json`, body)
-    inSideFile = chain.length > 0
+    const body = JSON.stringify({ v: V, session, move, toolUseId, madeBy: agentId, at }, null, 1) + '\n'
+    const folder = `${await dir($)}/helper-holds`
+    for (const id of chain) {
+      try {
+        await $.fs.write(`${folder}/${id}.json`, body)
+        written += 1
+        if (id === chain.at(-1) && !all.find(a => a.id === id)?.parentId) rootSideFile = true
+      } catch (err) {
+        why = why ?? short(err)
+      }
+    }
+    partialSideFiles = written > 0 && (written < chain.length || !rootSideFile)
   } catch (err) {
     why = why ?? short(err)
   }
-  return { inConversation, inSideFile, why }
+  return { inConversation, isLine, inSideFile: written > 0, rootSideFile, partialSideFiles, why }
 }
 
 // A Claude Code without named rows (tried, see tryNamed): there a line is the whole mark.
@@ -3938,9 +3982,10 @@ const lineIsAll = async ($: Engine): Promise<boolean> => {
 // Fourth pass F11: quoted as a JSON string (a quotation mark in the note cannot end it early), cut on a whole character
 // (300 characters, not UTF-16 units), and "shortened here" promises no place where the whole note is.
 const NOTE_IN_LINE = 300
+const NOTE_SUFFIX = '... (shortened here)'
 export function noteInLine(note: string): string {
   const flat = Array.from(note.replace(BREAKS, ' ').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim().replace(/\[/g, '(').replace(/\]/g, ')'))
-  return (JSON.stringify(flat.length > NOTE_IN_LINE ? `${flat.slice(0, NOTE_IN_LINE).join('')}... (shortened here)` : flat.join('')))
+  return JSON.stringify(flat.length > NOTE_IN_LINE ? flat.slice(0, NOTE_IN_LINE - NOTE_SUFFIX.length).join('') + NOTE_SUFFIX : flat.join(''))
 }
 // v1.23 A1. A note per helper whose move a release ended, in helper-released/<its id>.json, handed to that
 // helper's own conversation at the start of its next run: Claude Code takes a row for a subagent only while its loop
@@ -3980,7 +4025,8 @@ async function tellReleased($: Engine, agentId: string): Promise<void> {
     return
   }
   if (!isObj(j) || j.session !== session || !isStr(j.at) || (j.move !== 'pause' && j.move !== 'archive')) return
-  const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: releaseNoteForHelper(j.move, j.at, isStr(j.copy) ? j.copy : '', j.now === 'PAUSED' || j.now === 'ARCHIVED' || j.now === 'FAULT' ? j.now : undefined) }] }, agentId })
+  // turn.start delivers only after observing ACTIVE. j.now described the earlier release.
+  const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: releaseNoteForHelper(j.move, j.at, isStr(j.copy) ? j.copy : '') }] }, agentId })
   if ('deny' in row && row.deny) return
   await $.fs.remove(path).catch(() => undefined)
   await record($, 'helper-told-of-release', session, { agentId, release: j.release })
@@ -3988,27 +4034,36 @@ async function tellReleased($: Engine, agentId: string): Promise<void> {
 const helperLine = (move: Move, toolUseId: string, at: string, note?: string) =>
   `Five Moves: a helper agent chose ${move === 'archive' ? 'Archive' : 'Pause'} at ${at}. The whole session is held.${note ? ` Its note: ${noteInLine(note)}` : ''} [five-moves hold ${move} ${toolUseId}]`
 
-// A helper's move whose line could not be written into the main conversation: the state says
-// so (rowMissing), and the line is tried again here, at most every three seconds, until it is in.
+// Retry missing writes at most every three seconds. With old rowMissing states, retry both.
 async function retryHelperRow($: Engine, s: SessionState): Promise<void> {
   const h = s.hold
-  if (!h || !h.rowMissing || s.state === 'ACTIVE') return
+  if (!h || (!h.rowMissing && !h.lineMissing) || s.state === 'ACTIVE') return
   const clock = await $.clock.now()
   if (clock - (rowTried.get(s.session) ?? 0) < 3000) return
   rowTried.set(s.session, clock)
-  let isIn = await markHold($, { move: h.move, toolUseId: h.toolUseId, at: h.at, madeBy: h.agentId })
-  try {
-    const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: helperLine(h.move, h.toolUseId, h.at, h.note) }] } })
-    if (!('deny' in row && row.deny) && (await lineIsAll($))) isIn = true
-  } catch {
-    // the named row, if it is in, is the mark
+  let isIn = !h.rowMissing || await markHold($, { move: h.move, toolUseId: h.toolUseId, at: h.at, madeBy: h.agentId })
+  const needsLine = h.lineMissing ?? h.rowMissing
+  let isLine = !needsLine
+  if (needsLine) {
+    try {
+      const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: helperLine(h.move, h.toolUseId, h.at, h.note) }] } })
+      isLine = !('deny' in row && row.deny)
+    } catch {
+      // Keep the refused line pending.
+    }
   }
-  if (!isIn) return
-  // The line is in. A hold that is only in this program's memory is corrected there.
-  const unsaved = mem.get(s.session)
-  if (unsaved?.hold?.toolUseId === h.toolUseId) mem.set(s.session, { ...unsaved, hold: { ...unsaved.hold, rowMissing: undefined } })
-  await change($, s.session, cur => (cur?.hold?.toolUseId === h.toolUseId && cur.hold.rowMissing ? { ...cur, hold: { ...cur.hold, rowMissing: undefined } } : undefined))
-  await record($, 'helper-line-written', s.session, { toolUseId: h.toolUseId, when: 'a later try' })
+  if (!isIn && isLine) isIn = await lineIsAll($)
+  if (!(h.rowMissing && isIn) && !(needsLine && isLine)) return
+  const updated = (cur: SessionState | undefined) => {
+    if (cur?.hold?.toolUseId !== h.toolUseId || (!cur.hold.rowMissing && !cur.hold.lineMissing)) return undefined
+    const rowMissing = cur.hold.rowMissing && !isIn
+    const lineMissing = (cur.hold.lineMissing ?? cur.hold.rowMissing) && !isLine
+    return { ...cur, hold: { ...cur.hold, rowMissing: rowMissing || undefined, lineMissing: rowMissing ? !!lineMissing : lineMissing || undefined } }
+  }
+  const unsaved = updated(mem.get(s.session))
+  if (unsaved) mem.set(s.session, unsaved)
+  await change($, s.session, updated)
+  if (isIn && isLine) await record($, 'helper-line-written', s.session, { toolUseId: h.toolUseId, when: 'a later try' })
 }
 
 // Every part the copy code reads is looked at here. v1.16 took a list for a list
@@ -4129,7 +4184,7 @@ async function isReopened($: Engine, session: string): Promise<boolean> {
 // order, going on where the last search for this session stopped (kept in find-scan.json), round and round, so
 // that every status file gets its turn; before each search began at the front of the listing,
 // and a copy beyond the first 300 was never found.
-async function findElsewhere($: Engine, session: string, archive: string, now: string): Promise<Elsewhere | undefined> {
+async function findElsewhere($: Engine, session: string, archives: Set<string>, now: string): Promise<Elsewhere | undefined> {
   const where = await dir($)
   const started = await $.clock.now()
   const names = (await $.fs.list(`${where}/copies`))
@@ -4157,9 +4212,12 @@ async function findElsewhere($: Engine, session: string, archive: string, now: s
     try {
       const st = await copyStatus($, other)
       const g = st?.good
-      if (!g || !g.holds.includes(archive)) continue
-      const kept = await helper<{ ok: boolean; intact?: boolean; holds?: string[] }>($, 'kept', { session: other, dest: g.dest, destRoot: `${where}/archives/${other}`, digest: g.digest, wanted: [archive] }, 5000)
-      if (kept.ok && kept.intact === true && kept.holds?.includes(archive)) {
+      if (!g) continue
+      const wanted = g.holds.filter(id => archives.has(id))
+      if (!wanted.length) continue
+      const kept = await helper<{ ok: boolean; intact?: boolean; holds?: string[] }>($, 'kept', { session: other, dest: g.dest, destRoot: `${where}/archives/${other}`, digest: g.digest, wanted }, 5000)
+      const archive = wanted.find(id => kept.holds?.includes(id))
+      if (kept.ok && kept.intact === true && archive) {
         hit = { archive, session: other, dest: g.dest, digest: g.digest, checkedAt: g.checkedAt, seenAt: now }
         break
       }
@@ -4216,6 +4274,8 @@ async function stillElsewhere($: Engine, x: Elsewhere, now: string, timeoutMs = 
 const samePath = (a: string, b: string, win: boolean) => a === b || (win && a.replace(/\\/g, '/') === b.replace(/\\/g, '/'))
 const sameCopy = (a: Elsewhere, b: Elsewhere, osSaysWindows: boolean) => a.archive === b.archive && a.session === b.session && samePath(a.dest, b.dest, osSaysWindows)
 
+const receiptOnFile = (st: CopyStatus | undefined, id: string) => st?.good?.holds.includes(id) || st?.elsewhere?.some(x => x.archive === id)
+
 const NOT_MADE_HERE =
   "this session did not make the Archive it is held by: the hold came with its conversation, and the Archive's own call and receipt are not in this session's files. No checked copy that holds them was found under another session in this plugin's folder"
 const LATER_RUN_WAITS = [60, 300, 1800, 10800, 86400] // seconds later runs leave a copy alone after 3, 4, 5... of their own tries in a row did not end the debt
@@ -4251,12 +4311,13 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     prev = undefined
   }
   const held = archive ? undefined : await archiveHold($, session)
-  const stillOwed = (mem.get(session) ?? (await readDisk($, session, now).catch(() => undefined)))?.copyOwed ?? []
+  const state = mem.get(session) ?? (await readDisk($, session, now).catch(() => undefined))
+  const stillOwed = state?.copyOwed ?? []
   // A session that is no longer archived (the person released it, here or in another
   // window) and whose copy is saved is not followed any more: nothing is copied again, at close or
   // anywhere. Up to v1.20 another window that still had the session in its watch went on copying
   // the conversation after the release. A copy still owed stays owed and is still tried.
-  if (!archive && !held && prev && prev.status === 'saved' && !prev.stale && !prev.unwritten && !stillOwed.some(x => !(prev?.good?.holds ?? []).includes(x)) && ((await isReopened($, session)) || (await releasedOnRecord($, session, [...(prev.good?.holds ?? []), ...(prev.elsewhere ?? []).map(x => x.archive)], hurry ? Math.floor(timeoutMs / 2) : 2000)))) {
+  if (!archive && !held && prev && prev.status === 'saved' && !prev.stale && !prev.unwritten && !stillOwed.some(x => !receiptOnFile(prev, x)) && ((await isReopened($, session)) || (await releasedOnRecord($, session, [...(prev.good?.holds ?? []), ...(prev.elsewhere ?? []).map(x => x.archive)], hurry ? Math.floor(timeoutMs / 2) : 2000)))) {
     watched.delete(session)
     copyOpen.delete(session)
     copyKnown.set(session, prev)
@@ -4340,11 +4401,17 @@ async function keepCopy($: Engine, session: string, label: string, timeoutMs: nu
     }
   if (gone.length) elsewhereTried.delete(session)
   let found: Elsewhere | undefined
-  if (!hurry && result.ok && inForce && isCarried && !result.holds.includes(inForce) && !reread.some(x => x.archive === inForce) && clock - (elsewhereTried.get(session) ?? 0) >= 60000) {
+  // Releases before inheritedCopyOwed existed kept only the IDs. For those debts the same
+  // bounded search may establish provenance by reading a matching call and receipt.
+  const inherited = state?.inheritedCopyOwed ?? [...stillOwed, ...(prev?.dropped ?? []).map(x => x.archive),
+    ...(prev?.owed ?? []).filter(o => o.why.startsWith(NOT_MADE_HERE)).map(o => o.archive)]
+  const missing = new Set([...inherited, ...(inForce && isCarried ? [inForce] : [])].filter(id =>
+    result.ok && !result.holds.includes(id) && !reread.some(x => x.archive === id)))
+  if (!hurry && missing.size && clock - (elsewhereTried.get(session) ?? 0) >= 60000) {
     // Marked as tried once the look is over, not when it starts. A try
     // of the same session running at the same time (the start's upkeep beside a status command)
     // then looks too, instead of answering "not found" from a look that has not finished.
-    found = await findElsewhere($, session, inForce, now).catch(() => undefined)
+    found = await findElsewhere($, session, missing, now).catch(() => undefined)
     elsewhereTried.set(session, clock)
   }
   // The status write this try began from. A copy put on file by a later write than that one
@@ -4670,7 +4737,7 @@ async function finishCopies($: Engine): Promise<void> {
       await pageIfDue(session, st)
       let isDue = st.status === 'owed'
       // An Archive the state still owes a copy (kept through a release) is due too.
-      if (!isDue) isDue = ((await readDisk($, session, iso(started)).catch(() => undefined))?.copyOwed ?? []).some(x => !(st.good?.holds ?? []).includes(x))
+      if (!isDue) isDue = ((await readDisk($, session, iso(started)).catch(() => undefined))?.copyOwed ?? []).some(x => !receiptOnFile(st, x))
       if (!isDue) {
         const inForce = await archiveInForce($, session)
         if (inForce !== undefined) {
@@ -4756,7 +4823,7 @@ async function answerStatus($: Engine, raw: string): Promise<Said> {
     const known = await copyStatus($, s.session).catch(() => undefined)
     let elsewhereNow = known?.elsewhere // what the check made here wrote, once it is made
     const owedOnFile = known !== undefined && (known.status === 'owed' || known.owed.length > 0)
-    if (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || copyOpen.has(s.session) || owedOnFile || (s.copyOwed ?? []).some(x => !(known?.good?.holds ?? []).includes(x))) {
+    if (s.state === 'ARCHIVED' || s.hold?.move === 'archive' || copyOpen.has(s.session) || owedOnFile || (s.copyOwed ?? []).some(x => !receiptOnFile(known, x))) {
       // The person asked: compare the last checked copy with the conversation now, and copy if
       // it differs. What is owed is worked out from the Archive in force, not only from the file.
       // (a copy check that fails does not take the session's state out of the answer.)
@@ -4840,7 +4907,7 @@ async function answerStatus($: Engine, raw: string): Promise<Said> {
     lines.push(...(await savedList($, details)))
     const trouble = [
       unsaved ? 'This state could NOT be saved to disk; it is in force in this running program.' : '',
-      s.hold?.rowMissing ? "This helper's move is NOT written into the main conversation: a copy (fork) of this session is held only while the plugin's side file for it exists, if that could be written. The plugin keeps trying to write the move into the conversation." : '',
+      s.hold?.rowMissing ? "This helper's move is NOT written into the main conversation: a copy (fork) of this session is held only while the plugin's side file for it exists, if that could be written. The plugin keeps trying to write the move into the conversation." : s.hold?.lineMissing ? "The helper's readable line is still waiting. The plugin will try the line again." : '',
       s.hold?.isUnrecorded ? 'The record of this move could NOT be written when it was made.' : '',
       canRecord ? '' : 'The record can NOT be written right now.',
       misses.count ? `Record: ${misses.count} event(s) could NOT be written in this run (last: ${misses.last}).` : '',
@@ -4962,7 +5029,7 @@ async function answerReport($: Engine, raw: string): Promise<Said> {
     }
     const isArchive = s.state === 'ARCHIVED' || s.hold?.move === 'archive'
     const kind: CopyKind = unreadableCopy ? 'unreadable' : known ? copyKind(known, isArchive ? archiveId(s) : undefined) : 'none'
-    const owedIds = new Set([...(known?.owed ?? []).map(o => o.archive), ...(s.copyOwed ?? []).filter(x => !(known?.good?.holds ?? []).includes(x))])
+    const owedIds = new Set([...(known?.owed ?? []).map(o => o.archive), ...(s.copyOwed ?? []).filter(x => !receiptOnFile(known, x))])
     const win = await onWindows($).catch(() => isWin === true)
     const named = keptBy.get(s.session) ?? (checkFailed.has(s.session) ? 'unsure' : undefined)
     const setup = noProof()
@@ -5030,7 +5097,7 @@ async function answerReport($: Engine, raw: string): Promise<Said> {
       copyBytes: known?.good?.bytes,
       copyOwed: owedIds.size,
       trouble: [
-        s.hold?.rowMissing ? "a helper's move is not yet written into the main conversation" : '',
+        s.hold?.rowMissing ? "a helper's move is not yet written into the main conversation" : s.hold?.lineMissing ? "a helper's readable line is still waiting" : '',
         s.hold?.isUnrecorded ? 'the record of the move could not be written when it was made' : '',
         ownNotClosed ? "the plugin's own folder could not be closed to other users" : '',
         lineHold ? 'held by a hold line, with no move of the agent on file' : '',
@@ -5114,7 +5181,7 @@ async function answerOpen($: Engine, raw: string, origin: string): Promise<Said>
   const inPage = typeof r.included === 'number' && Number.isInteger(r.included) && r.included >= 0 && r.included < (r.count ?? 0) ? `; ${r.included === 0 ? 'none' : r.included} of them can be read in the page itself` : ''
   const u = countOf(r.unread)
   const left = u ? ` ${u === 1 ? 'One more conversation' : `${u} more conversations`} could NOT be read (the plugin could not list ${u === 1 ? 'its folder' : 'their folders'}), so ${u === 1 ? 'it is' : 'they are'} not in the list.` : ''
-  if (r.state === 'opening') return said(`Asked your computer to open the list of saved conversations (${n} on this computer${inPage}).${left} If no window comes up, open the file ${file} in your browser.`)
+  if (r.state === 'opening') return said(`Asked your computer to open the list of conversation snapshots (${n} on this computer${inPage}).${left} If no window comes up, open the file ${file} in your browser.`)
   if (r.state === 'nothing' && u) return said(`Nothing was opened: ${unreadSaved(u)}, and no other saved conversation was found. ${theList}`)
   if (r.state === 'nothing') return said(`No conversation is saved yet, so nothing was opened. Saved ones will be listed in the file ${file}.`)
   if (r.state === 'none') return said(`Nothing was opened: this computer has no program to open a page in a browser (${r.why ?? 'none found'}). Open the file ${file} in a browser.`)
@@ -5172,7 +5239,7 @@ async function answerRelease($: Engine, raw: string, origin: string): Promise<Sa
   // A hold this program could not save stands over whatever was on disk beneath it when the
   // person was answered: an older, weaker state. The release ends that too.
   const below = mem.get(s.session) === s ? under.get(s.session) : undefined
-  const lin = await lineage($, s.session, bornWith(s.born ? s : below)).catch(() => undefined)
+  const lin = await lineage($, s.session, s.born ?? below?.born).catch(() => undefined)
   const covers = [...new Set([heldAs(s), heldAs(below), ...(lin?.open.map(h => h.toolUseId) ?? []), ...(lin?.unclear ?? [])].filter((x): x is string => typeof x === 'string' && x !== ''))]
   const released: Released = { id, at: iso(now), covers }
   const path = `${await dir($)}/releases/${id}.json`
@@ -5273,7 +5340,15 @@ async function answerRelease($: Engine, raw: string, origin: string): Promise<Sa
     // whose release row is no longer in the conversation either, stands again until it is
     // released again.
     const ended = [...(cur?.ended ?? []), ...covers.map(hold => ({ hold, by: id }))].slice(-ENDED_KEPT)
-    return { v: V, session: s.session, state: 'ACTIVE', seq: 0, updated: iso(now), lastRelease: released, ended, copyOwed: owedIds(cur) }
+    const copyOwed = owedIds(cur)
+    const previouslyInherited = new Set([...(cur?.inheritedCopyOwed ?? cur?.copyOwed ?? []), ...(s.inheritedCopyOwed ?? s.copyOwed ?? [])])
+    for (const source of [onDisk, memo]) {
+      if (typeof source !== 'object') continue
+      for (const o of source.owed) if (o.why.startsWith(NOT_MADE_HERE)) previouslyInherited.add(o.archive)
+      for (const lost of source.dropped ?? []) previouslyInherited.add(lost.archive)
+    }
+    const inheritedCopyOwed = copyOwed.filter(id => s.hold?.toolUseId === id ? s.hold.inheritedFrom !== undefined : previouslyInherited.has(id))
+    return { v: V, session: s.session, state: 'ACTIVE', seq: 0, updated: iso(now), lastRelease: released, ended, copyOwed, inheritedCopyOwed }
   }
   // The first of these ids with its own valid file for this session that covers this hold; the others are set aside.
   const validFor = async (ids: string[]): Promise<string | undefined> => {
@@ -5384,7 +5459,6 @@ async function answerRelease($: Engine, raw: string, origin: string): Promise<Sa
   if (coveredHere(mem.get(s.session))) mem.delete(s.session)
   if (coveredHere(under.get(s.session))) under.delete(s.session)
   if (coveredHere(seen.get(s.session))) seen.delete(s.session)
-  showHold($, mem.get(s.session) ?? made.state) // The line on screen goes (or shows the newer hold)
   // A release made while the conversation could not be read ended
   // only what the state named. The session's first look is owed again: before it takes any
   // work the conversation is read and compared with the state this release wrote. If it
@@ -5392,15 +5466,26 @@ async function answerRelease($: Engine, raw: string, origin: string): Promise<Sa
   // that this release did not cover stands again. v1.16 left the look marked as done, so
   // such a hold was not read again in that run of the program.
   if (!lin) compared.delete(s.session)
-  // The Archive copy stops following a session the person has reopened. A copy still owed stays owed. (J1: not when a
-  // newer move holds it again: that hold keeps its watch.)
-  if (!heldAgain) watched.delete(s.session)
   // Noted with the session, now that the release's state is saved: another window's watch reads it.
   await noteReleased($, s.session, covers)
   // A copy still owed with no readable copy status on disk (it could not be written at the move, or it is
   // damaged) is tried and written down now, so that later runs of the plugin, which go by those files, find the debt too.
   let copyNow: CopyStatus | undefined | 'unreadable' = onDisk
   if (typeof onDisk !== 'object' && (made.state.copyOwed ?? []).length) copyNow = (await keepCopy($, s.session, 'at-release', 8000).catch(() => undefined)) ?? onDisk
+  // A later hold can arrive even when the release write answered successfully.
+  // Use the same observation for the screen, close-time watch, helper note and release text.
+  const latest = await readDisk($, s.session, iso(now)).catch(() => undefined)
+  const unsaved = mem.get(s.session)
+  if (unsaved && !coveredHere(unsaved)) heldAgain = unsaved
+  else if (latest && latest.state !== 'ACTIVE') heldAgain = latest
+  else {
+    const remembered = seen.get(s.session)
+    if (remembered && !coveredHere(remembered)) heldAgain = remembered
+    if (latest && heldAgain && await endedOnFile($, s.session, latest, heldAs(heldAgain))) heldAgain = undefined
+  }
+  showHold($, heldAgain ?? latest ?? made.state)
+  if (heldAgain?.state === 'ARCHIVED') watched.add(s.session)
+  else watched.delete(s.session)
   // v1.24 (W1): after an Archive, the agent is told the copy's status as it is at this release.
   const copySaid = s.state === 'ARCHIVED' ? copyAtRelease(copyNow, archiveId(s)) : ''
   // v1.23 A1 (Kimi 2): a helper whose own move this release ended is told so when it next runs (its own
@@ -5764,11 +5849,13 @@ export const register: Register = (on, options) => {
       // first; the named row is what still tells of the move when the call is older than the
       // 4,096 entries the plugin can read. Where it cannot be written, nothing else changes.
       const isNamedIn = e.agentId ? undefined : await markHold($, { move, toolUseId: e.tool_use_id, at })
-      const byHelper = e.agentId ? await noteHelperHold($, e.agentId, move, e.tool_use_id, at, note) : undefined
+      const byHelper = e.agentId ? await noteHelperHold($, s.session, e.agentId, move, e.tool_use_id, at, note) : undefined
       const isRowMissing = byHelper !== undefined && !byHelper.inConversation
+      const isLineMissing = byHelper !== undefined && !byHelper.isLine
+      const pending = { rowMissing: isRowMissing || undefined, lineMissing: isRowMissing ? isLineMissing : isLineMissing || undefined }
       // Not saved and not in the conversation either: the hold in this program's memory says so
       // too, so that the line is tried again.
-      if (!made.isSaved && isRowMissing) mem.set(s.session, { ...wanted, hold: { ...hold, rowMissing: true } })
+      if (!made.isSaved && (isRowMissing || isLineMissing)) mem.set(s.session, { ...wanted, hold: { ...hold, ...pending } })
       let copy: CopyStatus | undefined
       let copyFailed: string | undefined
       if (move === 'archive') {
@@ -5791,16 +5878,19 @@ export const register: Register = (on, options) => {
         isSaved: made.isSaved,
         notSavedBecause: made.why,
         inConversation: byHelper?.inConversation,
+        readableLine: byHelper?.isLine,
         inSideFile: byHelper?.inSideFile,
+        rootSideFile: byHelper?.rootSideFile,
+        partialSideFiles: byHelper?.partialSideFiles,
         copy: copy && { status: copy.status, why: copy.lastTryFailed, dest: copy.good?.dest, bytes: copy.good?.bytes, holdsThisArchive: copy.good?.holds.includes(e.tool_use_id) ?? false },
       })
       // A move that is in force but has no record file: say so in the state too, so that
       // /fm-status still shows it after a restart.
       // The same for a helper's move whose line is not in the main conversation: the hold is
       // marked as the weaker kind, and the line is tried again later.
-      if ((!isRecorded || isRowMissing) && made.isSaved) {
+      if ((!isRecorded || isRowMissing || isLineMissing) && made.isSaved) {
         await change($, s.session, cur =>
-          cur?.hold?.toolUseId === hold.toolUseId ? { ...cur, hold: { ...cur.hold, isUnrecorded: !isRecorded || undefined, rowMissing: isRowMissing || undefined } } : undefined,
+          cur?.hold?.toolUseId === hold.toolUseId ? { ...cur, hold: { ...cur.hold, isUnrecorded: !isRecorded || undefined, ...pending } } : undefined,
         )
       }
       const holdLine = made.isSaved
@@ -5816,19 +5906,25 @@ export const register: Register = (on, options) => {
               ? 'After a restart the plugin finds it again in this conversation.'
               : !byHelper
                 ? 'Keep this window open until Claude Code has written the move into the conversation: after a restart the plugin finds it again there, and not before.'
-              : byHelper.inSideFile
+              : byHelper.rootSideFile
                 ? 'After a restart the plugin finds it again only through its side file.'
-                : 'After a restart the plugin does NOT find it again: it is neither on disk nor in the main conversation.'
+                : byHelper.partialSideFiles
+                  ? 'After a restart the main conversation has no side file to recover the hold from.'
+                  : 'After a restart the plugin does NOT find it again: it is neither on disk nor in the main conversation.'
           }`
+      const partial = byHelper?.partialSideFiles
+        ? `Only some helper side files were written. The file the main conversation reads ${byHelper.rootSideFile ? 'received this move' : 'did not receive this move'}.`
+        : ''
+      const readableTrouble = byHelper?.inConversation && isLineMissing ? `Claude Code refused the helper's readable line (${byHelper.why ?? 'unknown'}). The plugin will try the line again.` : ''
       const helperLine = !byHelper
         ? ''
         : byHelper.inConversation
-          ? ' It is written into the main conversation, so a copy of the session carries it.'
+          ? [' It is written into the main conversation, so a copy of the session carries it.', readableTrouble, partial].filter(Boolean).join(' ')
           : ` It could NOT be written into the main conversation (${byHelper.why ?? 'unknown'}). ${
-              byHelper.inSideFile
+              partial || (byHelper.rootSideFile
                 ? 'It is in a side file instead: a copy (fork) of this session is held only while that file exists.'
-                : 'It is in no side file either: a copy (fork) of this session is NOT held.'
-            } The plugin tries the line again when this turn ends and when the session is next opened.`
+                : 'It is in no side file either: a copy (fork) of this session is NOT held.')
+            } The plugin tries the ${byHelper.isLine ? 'named mark' : 'line'} again when this turn ends and when the session is next opened.`
       const recordLine = isRecorded ? '' : ` The record of this move could NOT be written (${misses.last}).`
       const thisArchive = move === 'archive' ? e.tool_use_id : undefined
       const more = canStatus() ? ` /${CMD_STATUS} shows more.` : ''
@@ -5840,7 +5936,7 @@ export const register: Register = (on, options) => {
       const who = e.agentId ? 'A helper agent' : 'The agent'
       const trouble = [
         made.isSaved ? '' : `The hold is in force but could NOT be saved to disk (${made.why ?? 'unknown'}).`,
-        isRowMissing ? "The helper's move could NOT be written into the main conversation." : '',
+        isRowMissing ? "The helper's move could NOT be written into the main conversation." : readableTrouble,
         isRecorded ? '' : 'Its record could NOT be written.',
       ].filter(Boolean)
       const copyNow =
@@ -5904,8 +6000,8 @@ export const register: Register = (on, options) => {
     if (s.state === 'ACTIVE') return next(e)
     await retryHelperRow($, s).catch(() => undefined)
     shownFull(s)
-    return { preventContinuation: true as const, stopReason: refusal(s) }
-  }).catch(($, e, next) => (next.called ? next(e) : { preventContinuation: true as const, stopReason: 'Five Moves: its guard failed, so the turn stops here. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).' }))
+    return stopBatch(refusal(s))
+  }).catch(($, e, next) => (next.called ? next(e) : stopBatch('Five Moves: its guard failed, so the turn stops here. Repair or remove the plugin (to turn it off: claude plugin disable five-moves@grantwilliams-ai).')))
 
   on('agent.spawn', async ($, e, next) => {
     const s = await load($)

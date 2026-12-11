@@ -6,7 +6,7 @@ and nothing of the person's own environment. No model and no network are involve
     python -X utf8 offline.py            both, into the results folder
     python -X utf8 offline.py test       the offline tests only (the main part's, the reading
                                          page's: kit/reading/test_reading.py, with this Python, the
-                                         supervised runner's scoring: realmodel/test_scoring.py, and
+                                         install line and Python note, the supervised runner's scoring, and
                                          kit/agree.py: that the pages and files agree)
     python -X utf8 offline.py validate   the validation only: of the plugin's folder, and of the
                                          marketplace (the repository's root, which lists the plugin)
@@ -94,17 +94,19 @@ def run_reading():
     return p.returncode == 0
 
 
-def run_scoring():
-    """The supervised runner's own offline tests (realmodel/test_scoring.py, Python alone, made-up files only),
-    into scoring_tests.txt. Started in realmodel/ so that it finds the runner beside it."""
-    name = "scoring_tests.txt"
-    folder = os.path.abspath(os.path.join(KIT, "..", "realmodel"))
+def run_suite(label, name, source, command):
+    """Keep the suite's output and exit alongside the other offline results."""
+    folder = os.path.dirname(os.path.join(MARKETPLACE, source))
     os.makedirs(RESULTS, exist_ok=True)
     note_kit_file(name)
     started = time.strftime("%Y-%m-%d %H:%M:%S %Z")
     with open(os.path.join(RESULTS, name), "wb") as f:
-        p = subprocess.run([sys.executable, "-B", "-X", "utf8", os.path.join(folder, "test_scoring.py")], cwd=folder,
-                           stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300)
+        try:
+            p = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=300)
+            code = p.returncode
+        except (OSError, subprocess.TimeoutExpired) as err:
+            f.write((str(err) + "\n").encode("utf-8"))
+            code = 1
     with open(os.path.join(RESULTS, name), encoding="utf-8", errors="replace") as f:
         tail = [line for line in f.read().splitlines() if line.strip()][-3:]
     note_path = os.path.join(RESULTS, "_offline.json")
@@ -112,14 +114,16 @@ def run_scoring():
         note = json.load(open(note_path, encoding="utf-8"))
     except Exception:
         note = {}
-    note[name] = {"made_by": "realmodel/test_scoring.py", "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": p.returncode, "python": sys.version.split()[0]}
+    note[name] = {"made_by": source, "started": started, "finished": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "exit_code": code}
+    if command[0] == sys.executable:
+        note[name]["python"] = sys.version.split()[0]
     with open(note_path, "w", encoding="utf-8") as f:
         json.dump(note, f, indent=1)
-    print(f"the runner's scoring tests: started {started}, exit code {p.returncode}; whole output in {os.path.join(RESULTS, name)}")
+    print(f"{label}: started {started}, exit code {code}; whole output in {os.path.join(RESULTS, name)}")
     for line in tail:
         print("    " + line)
     sys.stdout.flush()
-    return p.returncode == 0
+    return code == 0
 
 
 def run_agree():
@@ -162,7 +166,19 @@ if __name__ == "__main__":
     if "test" in which:
         ok = run("test", "offline_tests.txt") and ok
         ok = run_reading() and ok
-        ok = run_scoring() and ok
+        ok = run_suite("the install line", "install_line_tests.txt", "kit/test_install_line.py",
+                       [sys.executable, "-I", "-B", "-X", "utf8", "test_install_line.py", "-v"]) and ok
+        ok = run_suite("the kit scratch folder", "scratch_tests.txt", "kit/test_scratch.py",
+                       [sys.executable, "-I", "-B", "test_scratch.py", "-v"]) and ok
+        if shutil.which("node"):
+            ok = run_suite("the Python note", "python_note_tests.txt", "kit/test_python_note.mjs",
+                           ["node", "--experimental-transform-types", "test_python_note.mjs"]) and ok
+        else:
+            # This suite is run by the node program. Without it nothing of the suite is run, and that is said: neither passed nor failed.
+            print("the Python note: NOT RUN on this system (it needs the node program, which was not found); neither passed nor failed")
+            sys.stdout.flush()
+        ok = run_suite("the runner's scoring tests", "scoring_tests.txt", "realmodel/test_scoring.py",
+                       [sys.executable, "-B", "-X", "utf8", "test_scoring.py"]) and ok
         ok = run_agree() and ok
     if "validate" in which:
         # The plugin's folder and the marketplace, each validated (before

@@ -202,7 +202,7 @@ A held session is still held when you open it again after the update. One `/fm-r
 
 ## Removing it
 
-Removing the plugin keeps its data folder, including your saved copies. If you want the list of saved conversations up to date, type `/fm-open` once first. Then type `/exit` and run these two lines in your terminal. They remove the plugin and its marketplace, and that is all you need to do:
+Removing the plugin keeps its data folder, including your saved copies. For each Archive you want to keep, type `/fm-status` in that conversation until it confirms the Archive and names the saved folder. Then type `/fm-open` to update the list. Then type `/exit` and run these two lines in your terminal. They remove the plugin and its marketplace, and that is all you need to do:
 
 ```bash
 claude plugin uninstall five-moves@grantwilliams-ai

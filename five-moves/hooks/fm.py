@@ -505,17 +505,19 @@ def copy_kind(base, session_id, in_force=None):
         return "unreadable"
 
 
+def archive_id_of_state(data):
+    """The Archive in force in a validated state, or "" if ARCHIVED without a usable call."""
+    if data.get("state") == "ARCHIVED":
+        hold = data.get("hold") or {}
+        return hold.get("toolUseId", "") if hold.get("move") == "archive" else ""
+    return None
+
+
 def archive_in_force(base, session_id):
-    """The Archive call id a valid ARCHIVED state names; "" for a valid ARCHIVED state with no usable
-    Archive call; None otherwise."""
     try:
-        text = _read_small(os.path.join(base, "sessions", session_id + ".json"), MOD_READ_LIMIT)
-        data = json.loads(text, parse_constant=_no_constant) if text is not None else None
-        if _valid_state(data, session_id) and data.get("state") == "ARCHIVED":
-            hold = data.get("hold")
-            if isinstance(hold, dict) and hold.get("move") == "archive" and isinstance(hold.get("toolUseId"), str) and hold["toolUseId"]:
-                return hold["toolUseId"]
-            return ""
+        data = read_state_json(base, session_id)
+        if _valid_state(data, session_id):
+            return archive_id_of_state(data)
     except Exception:
         pass
     return None
@@ -821,7 +823,11 @@ def bad_part(data):
     born = data.get("born")
     if "born" in data and not (isinstance(born, dict) and isinstance(born.get("at"), str) and _strs(born.get("releases"))):
         return True
-    if "copyOwed" in data and not _strs(data.get("copyOwed")):
+    if born and "helperHolds" in born and not (isinstance(born["helperHolds"], list) and all(
+            isinstance(h, dict) and h.get("move") in ("pause", "archive") and isinstance(h.get("toolUseId"), str)
+            and ("agentId" not in h or (isinstance(h["agentId"], str) and SESSION_ID.fullmatch(h["agentId"]))) for h in born["helperHolds"])):
+        return True
+    if any(key in data and not _strs(data[key]) for key in ("copyOwed", "inheritedCopyOwed")):
         return True
     return False
 
@@ -1128,32 +1134,37 @@ class Locked:
         make_private(os.path.dirname(self.path))
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
         deadline = time.monotonic() + self.wait
-        while True:
-            try:
-                if IS_WINDOWS:
-                    import msvcrt
-                    # Windows locks a byte range: make sure the byte is there. Inside the loop:
-                    # when two first users arrive at once, the one that finds the byte locked
-                    # (its write is refused) waits and tries again like any other.
-                    if os.fstat(self.fd).st_size == 0:
+        try:
+            while True:
+                try:
+                    if IS_WINDOWS:
+                        import msvcrt
+                        if os.fstat(self.fd).st_size == 0:
+                            os.lseek(self.fd, 0, os.SEEK_SET)
+                            os.write(self.fd, b"L")
                         os.lseek(self.fd, 0, os.SEEK_SET)
-                        os.write(self.fd, b"L")
-                    os.lseek(self.fd, 0, os.SEEK_SET)
-                    msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                if time.monotonic() >= deadline:
-                    os.close(self.fd)
-                    self.fd = None
-                    raise Busy()
-                time.sleep(0.03)
-            except BaseException:
-                os.close(self.fd)
-                self.fd = None
-                raise
+                        msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return self
+                except OSError as err:
+                    if IS_WINDOWS:
+                        # The CRT reports a byte-range conflict as EACCES. It can occur
+                        # on the first write too, once another writer has set and locked the byte.
+                        winerror = getattr(err, "winerror", None)
+                        busy = winerror == 33 or (winerror is None and err.errno == errno.EACCES and os.fstat(self.fd).st_size > 0)
+                    else:
+                        busy = err.errno in (errno.EAGAIN, errno.EWOULDBLOCK)
+                    if not busy:
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise Busy() from err
+                    time.sleep(0.03)
+        except BaseException:
+            os.close(self.fd)
+            self.fd = None
+            raise
 
     def __exit__(self, *_):
         try:
@@ -2641,6 +2652,10 @@ def shown_path(path):
     return path.replace("/", "\\") if IS_WINDOWS else path
 
 
+class SourceChanged(Exception):
+    """Retry once the changing snapshot has been removed."""
+
+
 class LeftBehind(OSError):
     """A copy that failed on an error of the system, and whose unfinished folder could not be
     removed again. The text says both (it used to be the system's error alone)."""
@@ -2672,63 +2687,60 @@ def build(root, dest_root, session, name, files, want, src, wanted):
         tmp = root.sub(tmp_name, fresh=True)  # a new folder every time: an older copy is never written over
     except Taken:
         raise Refused(NAME_TAKEN % tmp_name)  # not this call's folder: left alone
-    now_name, settled, trouble = tmp_name, False, None
-
-    def take_back():
-        nonlocal settled
-        settled = True
-        return withdraw(root, tmp, tmp_name, now_name)
-
+    now_name, trouble = tmp_name, None
     try:
+        rels = copy_once(files, tmp)
+        copied = [(rel, (lambda r=rel: read_in(tmp, r))) for rel in rels]
+        if digest(copied) != want or digest(conversation_files(src)) != want:
+            raise SourceChanged("the conversation changed while it was being copied")
+        holds = archives_held(copied, wanted)
+        only_these(tmp, rels)
+        trouble = dest_trouble(root, dest_root, session)
+        if trouble:
+            raise NotPlain(tmp_name)
+        tmp.rename_self(root, tmp_name, name)  # compared and read: only now does it get a finished copy's name
+        now_name = name
+        if not root.holds(name, tmp):
+            raise Moved(name)
+        only_these(tmp, rels)
+        copy_sig = signature_in(tmp, rels)
+        trouble = dest_trouble(root, dest_root, session)
+        if trouble:
+            raise NotPlain(name)
+        return copy_sig, holds
+    except (NotPlain, Moved) as err:
         try:
-            rels = copy_once(files, tmp)
-            copied = [(rel, (lambda r=rel: read_in(tmp, r))) for rel in rels]
-            if digest(copied) != want or digest(conversation_files(src)) != want:
-                what = take_back()  # not what the original is now: this try goes, and another is made
-                if not_under_its_name(tmp_name, what):
-                    raise not_under_its_name(tmp_name, what)
-                return None
-            holds = archives_held(copied, wanted)
-            only_these(tmp, rels)
-            trouble = dest_trouble(root, dest_root, session)
-            if trouble:
-                raise NotPlain(tmp_name)
-            tmp.rename_self(root, tmp_name, name)  # compared and read: only now does it get a finished copy's name
-            now_name = name
-            if not root.holds(name, tmp):
-                raise Moved(name)
-            only_these(tmp, rels)
-            copy_sig = signature_in(tmp, rels)
-            trouble = dest_trouble(root, dest_root, session)
-            if trouble:
-                raise NotPlain(name)
-            settled = True
-            return copy_sig, holds
-        except (NotPlain, Moved) as err:
-            try:
-                turned = not tmp.plain()  # (asked before it is removed)
-            except OSError:
-                turned = False
-            what = take_back()
-            if turned:
-                raise Refused(TURNED_JUNCTION % (tmp_name, what))
-            if trouble:
-                raise Refused(DEST_CHANGED % (trouble, what))
-            if not_under_its_name(tmp_name, what):
-                raise not_under_its_name(tmp_name, what)
-            if isinstance(err, Moved):
-                raise Refused(FOLDER_MOVED % (tmp_name, what))
-            raise Refused(INSIDE_CHANGED % (str(err)[:120], what))
-        except OSError as err:
-            what = take_back()
-            if not_under_its_name(tmp_name, what):
-                raise not_under_its_name(tmp_name, what)
-            if what != TAKEN_AWAY:
-                raise LeftBehind(COPY_FAILED_LEFT % (str(err)[:200], what))
-            raise
-    finally:
-        if not settled:
+            turned = not tmp.plain()  # (asked before it is removed)
+        except OSError:
+            turned = False
+        what = withdraw(root, tmp, tmp_name, now_name)
+        if turned:
+            raise Refused(TURNED_JUNCTION % (tmp_name, what))
+        if trouble:
+            raise Refused(DEST_CHANGED % (trouble, what))
+        if not_under_its_name(tmp_name, what):
+            raise not_under_its_name(tmp_name, what)
+        if isinstance(err, Moved):
+            raise Refused(FOLDER_MOVED % (tmp_name, what))
+        raise Refused(INSIDE_CHANGED % (str(err)[:120], what))
+    except Exception as err:
+        what = withdraw(root, tmp, tmp_name, now_name)
+        moved = not_under_its_name(tmp_name, what)
+        reason = LINK_FOUND % str(err)[:120] if isinstance(err, Untrusted) else str(err)[:200]
+        if moved:
+            raise Refused(f"{reason}. {moved}") from err
+        if what != TAKEN_AWAY:
+            raise LeftBehind(COPY_FAILED_LEFT % (reason, what)) from err
+        if isinstance(err, SourceChanged):
+            return None
+        raise
+    except BaseException:
+        try:
             withdraw(root, tmp, tmp_name, now_name)
+        except Exception:
+            pass
+        raise
+    finally:
         tmp.close()
 
 
@@ -3313,7 +3325,7 @@ def op_page(a):
     # Left-over parts of a page maker that was stopped: removed once they are old.
     try:
         for name in os.listdir(dest):
-            if name.startswith(PAGE_PART):
+            if re.fullmatch(re.escape(PAGE_PART) + r"[0-9a-f]{8}", name):
                 p = os.path.join(dest, name)
                 if plain_file(p) and time.time() - os.lstat(p).st_mtime > PAGE_MAKING_OLD:
                     os.remove(p)
@@ -3552,9 +3564,35 @@ def _copy_time(name):
         return None
 
 
+def archive_receipt(root, session_id, folders):
+    """What the copy record establishes for this conversation, across its listed snapshots."""
+    base = os.path.join(root, "five-moves")
+    try:
+        state = read_state_json(base, session_id)
+    except (OSError, ValueError, RecursionError):
+        return "unconfirmed"
+    if not _valid_state(state, session_id) or state.get("state") not in ("ACTIVE", "PAUSED", "ARCHIVED", "FAULT"):
+        return "unconfirmed"
+    st = copy_status(base, session_id)
+    if not isinstance(st, dict):
+        return "owed" if state.get("copyOwed") else "unconfirmed"
+    kind = copy_kind_of(st, archive_id_of_state(state))
+    if kind in ("owed", "pending") or st["owed"]:
+        return "owed"
+    good = st.get("good")
+    receipts = {x["archive"] for x in st.get("elsewhere", [])}
+    if good:
+        receipts.update(good["holds"])
+    if any(owed not in receipts for owed in state.get("copyOwed", [])):
+        return "owed"
+    if kind == "saved" and good and receipts and os.path.normpath(good["dest"]) in folders:
+        return "confirmed"
+    return "unconfirmed"
+
+
 def index_entries(root, unread=None):
     """Every finished copy under the plugin's archives folder, grouped by session: [(newest time, session,
-    [(time, copy folder name, folder, page state, recorded digest, reason), ...newest first], first words),
+    [(time, copy folder name, folder, page state, recorded digest, reason), ...newest first], first words, receipt),
     ...newest first]. Only the newest copy of each conversation is read for its first words, and no page is read
     here (library_page_state). A folder the copier would not use (a link, a session folder that leads elsewhere)
     is passed over. A session folder that could not be listed is no empty one (sixth pass H5): its name is added to
@@ -3596,12 +3634,13 @@ def index_entries(root, unread=None):
                 state, reason = library_page_state(dest, entry, problem)
                 sha = entry.get("sha") if isinstance(entry, dict) and isinstance(entry.get("sha"), str) else ""
                 listed.append((at, name, dest, state, sha, reason))
-            groups.append((copies[0][0], session_id, listed, words))
+            receipt = archive_receipt(root, session_id, {os.path.normpath(dest) for _, _, dest in copies})
+            groups.append((copies[0][0], session_id, listed, words, receipt))
     groups.sort(key=lambda g: (g[0], g[1]), reverse=True)
     return groups
 
 
-def count_saved(root, unread=None):
+def count_saved(root, unread=None, by_receipt=None):
     """How many conversations have a finished copy (what /fm-status says), without reading any of them. A session
     folder that could not be listed is not counted as empty: its name is added to unread, when given (sixth pass H5)."""
     home = os.path.join(root, "five-moves", "archives")
@@ -3620,9 +3659,14 @@ def count_saved(root, unread=None):
             if unread is not None:
                 unread.append(session_id)
             continue
-        if any(_copy_time(x) is not None and not is_link(os.path.join(folder, x)) and os.path.isdir(os.path.join(folder, x))
-               and plain_file(os.path.join(folder, x, session_id + ".jsonl")) for x in names):
+        folders = {os.path.normpath(os.path.join(folder, x)) for x in names if _copy_time(x) is not None
+                   and not is_link(os.path.join(folder, x)) and os.path.isdir(os.path.join(folder, x))
+                   and plain_file(os.path.join(folder, x, session_id + ".jsonl"))}
+        if folders:
             n += 1
+            if by_receipt is not None:
+                receipt = archive_receipt(root, session_id, folders)
+                by_receipt[receipt] = by_receipt.get(receipt, 0) + 1
     return n
 
 
@@ -3665,8 +3709,8 @@ def _write_index_locked(root, path, unread=None):
         reading = _reading_module()
         groups = index_entries(root, unread)
         conversations = [reading.LibraryConversation(session_id, words, [reading.LibraryCopy(at, dest, state, sha, reason)
-                                                                          for at, _, dest, state, sha, reason in copies])
-                         for _, session_id, copies, words in groups]
+                                                                          for at, _, dest, state, sha, reason in copies], receipt)
+                         for _, session_id, copies, words, receipt in groups]
     except ListRefused as e:
         return path, 0, 0, str(e)
     except Exception:  # any odd thing on disk leaves the old page in place, never stops the command
@@ -3717,7 +3761,9 @@ def op_index(a):
     unread = []
     if a.get("write") is not True:
         try:
-            return {"ok": True, "path": path, "count": count_saved(root, unread), "unread": len(unread)}
+            by_receipt = {}
+            count = count_saved(os.path.abspath(root), unread, by_receipt)
+            return {"ok": True, "path": path, "count": count, "unread": len(unread), **by_receipt}
         except ListRefused as e:
             return {"ok": False, "path": path, "count": 0, "why": str(e)}
         except OSError:

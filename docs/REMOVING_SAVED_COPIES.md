@@ -2,7 +2,7 @@
 
 Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
 
-Removing the plugin keeps its data folder, including your saved copies. If your folder is not the default, type
+Removing the plugin keeps its data folder, including your saved copies. For each Archive you want to keep, type `/fm-status` in that conversation until it confirms the Archive and names the saved folder. Then type `/fm-open` to update the list. If your folder is not the default, type
 `/fm-status details` before you remove the plugin, while it still answers: it names the folder. The two lines that remove the
 plugin and its marketplace are on the front page, under [Removing it](../README.md#removing-it). This page is
 only for what stays afterwards, if you want to move those copies, or delete the plugin's folder yourself.
@@ -34,7 +34,21 @@ src="$HOME/.claude/five-moves"; dest="$HOME/five-moves-kept"; mkdir "$dest" && m
 In PowerShell:
 
 ```powershell
-$src = "$env:USERPROFILE\.claude\five-moves"; $dest = "$env:USERPROFILE\five-moves-kept"; try { New-Item -ItemType Directory $dest -ErrorAction Stop | Out-Null; Move-Item "$src\archives" "$dest\" -ErrorAction Stop; if (Test-Path "$src\saved-conversations.html") { Move-Item "$src\saved-conversations.html" "$dest\" -ErrorAction Stop }; "Moved. Look in $dest before deleting anything." } catch { "Stopped: $_" }
+$src = "$env:USERPROFILE\.claude\five-moves"
+$dest = "$env:USERPROFILE\five-moves-kept"
+try {
+    "Moving $src\archives to $dest\archives"
+    Push-Location -LiteralPath (Split-Path -LiteralPath $dest) -ErrorAction Stop
+    try {
+        New-Item -ItemType Directory -Path . -Name (Split-Path -Leaf $dest) -ErrorAction Stop | Out-Null
+    } finally { Pop-Location }
+    Move-Item -LiteralPath "$src\archives" -Destination "$dest\archives" -ErrorAction Stop
+    if (Test-Path -LiteralPath "$src\saved-conversations.html" -ErrorAction Stop) {
+        "Moving $src\saved-conversations.html to $dest\saved-conversations.html"
+        Move-Item -LiteralPath "$src\saved-conversations.html" -Destination "$dest\saved-conversations.html" -ErrorAction Stop
+    }
+    "Moved. Look in $dest before deleting anything."
+} catch { "Stopped: $_" }
 ```
 
 Open `five-moves-kept` and check that your copies are there. Only then, if you want, delete the plugin's
@@ -47,7 +61,9 @@ rm -rf "$HOME/.claude/five-moves"
 In PowerShell:
 
 ```powershell
-Remove-Item -Recurse -Force "$env:USERPROFILE\.claude\five-moves"
+$src = "$env:USERPROFILE\.claude\five-moves"
+"Deleting $src"
+Remove-Item -LiteralPath $src -Recurse -Force
 ```
 
 ## Installing again

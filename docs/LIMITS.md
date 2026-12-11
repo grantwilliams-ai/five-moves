@@ -14,7 +14,7 @@ channel could do the same.
   that mark itself. In the mode the Claude desktop app uses there is no terminal: the program that feeds Claude Code
   its messages (the app) declares which of them are the person's, and Claude Code passes that on. So a program
   written to imitate the app can end a hold, one the agent itself started before its move included. The project
-  has a test of this limit; it is not published yet. Scheduled tasks, background task notices, messages from other sessions and ordinary scripts
+  has a test of this limit (group D of the kit). Scheduled tasks, background task notices, messages from other sessions and ordinary scripts
   (`claude -p`, the SDK) are still refused. Five Moves is a tool for people who mean to honour it, not a lock.
 - **The first start needs a terminal, after the plain install line.** The front page's install lines give the
   Python setting at once, or install nothing when they find no Python 3.10 or later. After the plain line

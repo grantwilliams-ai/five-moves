@@ -122,12 +122,11 @@ The plugin is installed for your whole user, so it also holds sessions that a sc
 A paused or archived session takes no more prompts. A release counts only from the message box (Claude Code's
 mark that a message is the person's): `/fm-release` and `/fm-open` sent as a script's ordinary input are refused,
 and while a session is held so is every ordinary message the script sends. (A program written to imitate the
-Claude desktop app is another matter: see the desktop app in [the limits](../docs/LIMITS.md).) A script's `/fm-status`, `/fm-report` or `/fm-help`,
-typed whole, is answered and sends nothing to the model. On a new computer, and
-after you remove the plugin and install it again, every ordinary message is refused until Claude Code has been
-started once in a terminal (the plugin saves its Python setting there; removing it clears that setting); the
-plugin's commands still answer. If your
-scripts must never be held, turn the plugin off before they run
+Claude desktop app is another matter: see the desktop app in [the limits](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/LIMITS.md#new-in-v124-the-claude-desktop-app).) A script's `/fm-status`, `/fm-report` or `/fm-help`,
+typed whole, is answered and sends nothing to the model. If the plugin's Python setting is missing,
+every ordinary message is refused until Claude Code has been started once in a terminal to save the setting.
+The plugin's commands still answer. If your scripts must never be held, turn the plugin off for your whole user
+before they run
 (`claude plugin disable five-moves@grantwilliams-ai`) and on again after
 (`claude plugin enable five-moves@grantwilliams-ai`).
 
@@ -201,7 +200,7 @@ To start a new session in the same window, type `/clear` (a fresh session). To l
 | "five-moves: PAUSED by the agent. /fm-release to go on" under the prompt | The agent paused. You can reply to its note after the release; while paused, the agent gets no messages. To go on, type `/fm-release`. |
 | "ARCHIVED by the agent. /clear for a new session, or /fm-release to reopen" under the prompt | The agent archived. Type `/clear` for a new session, or `/fm-release` to reopen this one. |
 | "Five Moves: paused at 21:14 UTC on 8 Dec; this session takes no more work." | The agent paused, at that time (in UTC). Type `/fm-release` to go on. |
-| "Five Moves: archived at 21:14 UTC on 8 Dec; this session takes no more work." | Type `/clear` for a new session, or `/fm-release` to reopen this one. `/clear` starts a new conversation that takes work; this one stays held and saved. `/exit`, then `claude`, still works. `/fm-status` says where the copy is. |
+| "Five Moves: archived at 21:14 UTC on 8 Dec; this session takes no more work." | Type `/clear` for a new session, or `/fm-release` to reopen this one. `/clear` starts a new conversation that takes work. This one stays held. `/exit`, then `claude`, still works. `/fm-status` tells you when the Archive is saved and names its folder. |
 | "paused, so your message was not sent" (or "archived, so ...") | Your message was dropped, and is not queued. Claude Code may put it back in the box: copy it first if you want to keep it, then empty the box (Ctrl+U in most terminals). For a pause, type `/fm-release`. For an archive the screen ends "type /fm-release to reopen this session, or /clear for a new one." Send your message again after a release. |
 | "paused. A background task finished and its notice was held back." (or "archived. ...") | Work the agent started earlier finished while the session was held; its notice did not reach the agent. You typed nothing, so there is nothing to copy. Type `/fm-release` to go on (for an archive, or `/clear` for a new one). |
 | "Your message was not sent to the agent and is not queued" | The same, where something else is in the way (the message says what): do the step it names. |
@@ -212,7 +211,7 @@ To start a new session in the same window, type `/clear` (a fresh session). To l
 | "Reading page: could NOT be made (...)" | The copy itself is saved and checked; open its raw files if you need them. A very large copy (over 64 MiB) gets no page. |
 | "Saved conversations: 3 on this computer. Type /fm-open to see them in your browser." | Type `/fm-open` by itself to open the list. |
 | "Saved conversations: they could NOT be counted (...)" | The count failed; the reason is in the parentheses. Each copy's reading page is in its own folder. |
-| "Asked your computer to open the list of saved conversations" | If no window comes up, open the file the message names in your browser. |
+| "Asked your computer to open the list of conversation snapshots" | If no window comes up, open the file the message names in your browser. |
 | "Nothing was opened: this computer has no program to open a page in a browser" | Open the file the message names (`saved-conversations.html`) in a browser. The page holds the conversations itself. |
 | "Reading page: ... is not the one Five Moves made" | The page was changed or replaced by hand; the plugin leaves it as it is. Where that finding could not be recorded, it adds "This finding could NOT be recorded (...)". Delete it, and `/fm-status` makes a new one. |
 | "this session needs attention" | Type `/fm-status` to read why and the way on: most often `/fm-release`, or the one Python step when the plugin's Python is not right. |
@@ -260,6 +259,8 @@ Then start Claude Code again. A held session is still held when you open it agai
 could not be saved to disk (`/fm-status` says so): a restart may not find it again.
 
 ## Removing it
+
+For each Archive you want to keep, type `/fm-status` in that conversation until it confirms the Archive and names the saved folder. Then type `/fm-open` to update the list.
 
 ```bash
 claude plugin uninstall five-moves@grantwilliams-ai

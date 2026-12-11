@@ -71,7 +71,7 @@ reopen the session by typing `/fm-release`.
 
 To read them, type **`/fm-open`** by itself in the message box. It writes one page,
 `saved-conversations.html`, and asks your computer to open it. The page lists every saved conversation,
-newest first, with its first words, and under the list holds the reading view of each. The page is made
+newest first, with its first words, and under the list holds the reading view of each where one is available. The page is made
 only then. **The plugin opens nothing unless you type `/fm-open`; then it opens that one page, and nothing
 else.** It does not change the session. If no window comes up, it names the file to open in your browser
 yourself. What the page shows, and how to read it on another computer:

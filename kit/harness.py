@@ -25,13 +25,14 @@ PLUGIN = os.path.abspath(os.environ.get("FM_PLUGIN", os.path.join(KIT, "..", "fi
 # machine is written here any more).
 def _scratch():
     if os.name == "nt":
-        return os.environ.get("FM_SCRATCH") or os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "fm122")
+        base = os.environ.get("FM_SCRATCH") or os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "fm122")
+    else:
+        base = os.environ.get("FM_SCRATCH") or os.path.join(tempfile.gettempdir(), "fm-kit-v1.22", "runs")
     # Spelled as the system resolves it, links taken out. On a Mac the temporary
     # folder is under /var/folders, and /var is a link to /private/var: Claude Code names the workspace by
     # its real path, so the folder the kit marks as trusted must be spelled that way too.
-    base = os.environ.get("FM_SCRATCH") or os.path.join(tempfile.gettempdir(), "fm-kit-v1.22", "runs")
     os.makedirs(base, exist_ok=True)
-    return os.path.realpath(base)
+    return tempfile.mkdtemp(prefix="", dir=os.path.realpath(base))
 
 
 SCRATCH = _scratch()

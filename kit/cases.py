@@ -11,7 +11,7 @@ Usage:  python3 -I cases.py            every group
 Groups: P pause, A archive, R release, H helper agents and running work, G gate failures,
         F copied sessions, T the interactive app (pseudo-terminal), U parts tested alone,
         I install, update and removal from the marketplace (v1.22; needs git, and bwrap for no network),
-        D the mode the Claude desktop app runs Claude Code in (v1.24; its file is not in the public copy for now:
+        D the mode the Claude desktop app runs Claude Code in (v1.24; its file is appmode.py, beside this one:
           without it the group is named "not in this copy" and counts nothing).
 
 Every case checks its own expectations. The run ends with a table and exits 1 if any check
@@ -697,7 +697,7 @@ def group_H():
     # The move is written twice, as the plugin's own named row and as the line. "Could
     # not be written" is both failing, so the deliberate fault takes out both.
     NAMED = "  const isNamed = await markHold($, { move, toolUseId, at, madeBy: agentId })\n"
-    NAMED_AGAIN = "  let isIn = await markHold($, { move: h.move, toolUseId: h.toolUseId, at: h.at, madeBy: h.agentId })\n"
+    NAMED_AGAIN = "  let isIn = !h.rowMissing || await markHold($, { move: h.move, toolUseId: h.toolUseId, at: h.at, madeBy: h.agentId })\n"
 
     def no_line_at_the_move(dest):
         p = os.path.join(dest, "hooks", "register.ts")
@@ -726,7 +726,7 @@ def group_H():
     def no_line_ever(dest):
         p = os.path.join(dest, "hooks", "register.ts")
         src_ = open(p).read()
-        again = "    const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: helperLine(h.move, h.toolUseId, h.at, h.note) }] } })"
+        again = "      const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: helperLine(h.move, h.toolUseId, h.at, h.note) }] } })"
         assert src_.count(APPEND) == 1 and src_.count(again) == 1 and src_.count(NAMED) == 1 and src_.count(NAMED_AGAIN) == 1
         open(p, "w").write(src_.replace(APPEND, REFUSED).replace(again, "    const row = await Promise.reject<{ deny?: string }>(new Error('deliberate test fault'))")
                            .replace(NAMED, "  const isNamed = false as boolean\n").replace(NAMED_AGAIN, "  let isIn = false as boolean\n"))
@@ -1143,7 +1143,45 @@ def group_G_rest():
 
 
 # ------------------------------------------------------------------ F: copied sessions
+def fork_helper_moves():
+    # Each c.run opens a fresh Claude Code. Supply just the side-file evidence for a
+    # later move by a helper already in the copied history (no named or readable row).
+    for move, held in (("pause", "PAUSED"), ("archive", "ARCHIVED")):
+        c = Case(f"F14_{move}_by_a_helper_after_a_fork")
+        trust(c)
+        parent = c.run({"main": [[CHILD], [{"text": "done."}]], "child": [[{"text": "done."}]]}).session
+        before = c.run({}, resume=parent, fork=True, prompt="/fm-status").session
+        helpers = list(pathlib.Path(c.transcript_path(parent)).with_suffix("").glob("subagents/agent-*.jsonl"))
+        c.check(len(helpers) == 1 and c.state(before) == "ACTIVE", "the active fork inherited one helper call", len(helpers))
+        if len(helpers) != 1:
+            done(c)
+            continue
+        agent = helpers[0].stem.removeprefix("agent-")
+        record = pathlib.Path(c.data, "helper-holds", agent + ".json")
+        record.parent.mkdir(exist_ok=True)
+        record.write_text(json.dumps(dict(v=2, session=parent, madeBy=agent, move=move, toolUseId="toolu_later", at="2026-12-10T12:00:00Z")), encoding="utf-8")
+        c.run({}, resume=parent, prompt="/fm-status")
+        after = c.run({}, resume=parent, fork=True, prompt="/fm-status").session
+        c.run({}, resume=before, prompt="/fm-status")
+        c.check(c.state(before) == "ACTIVE", "the earlier child reopened in a new process stays ACTIVE", c.state(before))
+        c.check(c.state(parent) == held and c.state(after) == held, "the parent and later fork both found the move", [c.state(parent), c.state(after)])
+        # Try both release orders across the two cases.
+        first, second = (parent, after) if move == "pause" else (after, parent)
+        for sid in (first, second):
+            t = Tui(c, {}, "release_" + sid, resume=sid)
+            t.type("/fm-release", 4)
+            t.type("/exit", 2)
+            t.close("wait")
+            c.run({}, resume=sid, prompt="/fm-status")
+            c.check(c.state(sid) == "ACTIVE", "the released side reopens ACTIVE", c.state(sid))
+            if sid == first:
+                c.run({}, resume=second, prompt="/fm-status")
+                c.check(c.state(second) == held, "the other side keeps its hold", c.state(second))
+        done(c)
+
+
 def group_F():
+    fork_helper_moves()
     c = Case("F1_copy_of_a_paused_session_and_its_own_release")
     trust(c)
     a = c.run({"main": [[PAUSE]]})
@@ -3015,8 +3053,8 @@ def pad_transcript(path, target):
 
 def more_G():
     # A saved ACTIVE state and a conversation the plugin cannot read.
-    unreadable = edit_source("conversation_unreadable", "async function lineage($: Engine, session: string, accept: (rel: SeenRelease) => boolean): Promise<Lineage> {\n",
-                             "async function lineage($: Engine, session: string, accept: (rel: SeenRelease) => boolean): Promise<Lineage> {\n  throw new Error('deliberate test fault: conversation unreadable')\n")
+    unreadable = edit_source("conversation_unreadable", "async function lineage($: Engine, session: string, birth?: Born | 'fork'): Promise<Lineage> {\n",
+                             "async function lineage($: Engine, session: string, birth?: Born | 'fork'): Promise<Lineage> {\n  throw new Error('deliberate test fault: conversation unreadable')\n")
     c = Case("G20_saved_ACTIVE_and_a_conversation_that_cannot_be_read")
     a = c.run({"main": [[bash("echo first >> canary.txt")]]})
     c.check(c.state(a.session) == "ACTIVE" and c.canary() == ["first"], "a healthy launch leaves a saved ACTIVE state", [c.state(a.session), c.canary()])
@@ -7692,7 +7730,7 @@ def v125_T():
         t.type("/fm-open", 8)
         shown = since(t, mark)
         got = open(handed, encoding="utf-8").read().split("\n") if os.path.exists(handed) else []
-        c.check("Askedyourcomputertoopenthelistofsavedconversations(oneonthiscomputer).Ifnowindowcomesup,openthefile" in shown, "/fm-open says it asked the computer to open the list, and names the file for when nothing comes up", shown[-400:])
+        c.check("Askedyourcomputertoopenthelistofconversationsnapshots(oneonthiscomputer).Ifnowindowcomesup,openthefile" in shown, "/fm-open says it asked the computer to open the list, and names the file for when nothing comes up", shown[-400:])
         c.check(len(got) >= 3 and got[0] == "1" and os.path.isabs(got[1]) and os.path.exists(got[1]) and os.path.samefile(got[1], index),
                 "the opener was given one argument: the list page itself, by its full path", got)
         c.check(len(got) >= 3 and got[2] == "the-persons-own-environment", "the opener has the person's own environment (the helper is not started with a cut-down one)", got)
@@ -8420,12 +8458,13 @@ def v122u_U():
             "eleventh pass (B5): a page that failed stays failed at a later look, and is made at the next /fm-status once the maker works", [failed, later, status])
     # B5: a part file left by a maker that was stopped is removed once old; a young one is left to its maker.
     root, dest = _u38_copy(c, sid, "2026-12-05T10-00-14-000Z_after-turn_abcdef")
-    part_old, part_young = (os.path.join(dest, fm.PAGE_PART + x) for x in ("0ld0ld00", "y0un9y00"))
-    for p_ in (part_old, part_young):
+    part_old, part_young, near = (os.path.join(dest, fm.PAGE_PART + x) for x in ("0123abcd", "fedcba98", "0123abcd.bak"))
+    for p_ in (part_old, part_young, near):
         open(p_, "wb").write(b"<html>half")
+    os.utime(near, (time.time() - 3600, time.time() - 3600))
     os.utime(part_old, (time.time() - 3600, time.time() - 3600))
     ask(fm, root, dest, "status")
-    c.check(not os.path.lexists(part_old) and os.path.isfile(part_young),
+    c.check(not os.path.lexists(part_old) and os.path.isfile(part_young) and os.path.isfile(near),
             "eleventh pass (B5): an old part file of a stopped maker is removed; a young one is left", sorted(os.listdir(dest)))
     # A9: where the page record cannot be written, no page is made: "failed", "write", and nothing left behind.
     root, dest = _u38_copy(c, sid, "2026-12-05T10-00-15-000Z_after-turn_abcdef")
@@ -10532,7 +10571,7 @@ GROUPS = {"P": both(both(both(both(group_P, more_P), v16_P), v115_P), v121_P), "
           "G": both(both(both(both(both(both(both(both(both(group_G, more_G), v13_G), v14_G), v15_G), v16_G), v17_G), v115_G), v122d_G), v122g_G), "F": both(both(both(both(group_F, more_F), v15_F), v16_F), v121_F),
           "T": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_T, more_T), v124_T), v125_T), v13_T), v14_T), v15_T), v16_T), v17_T), v18_T), v121_T), v121b_T), v121c_T), v122_T), v122c_T), v122f_T), v122t_T), v122v_T), v123_T), v124w_T), v124x_T), "U": both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(both(group_U, v16_U), v17_U), v18_U), v19_U), v122_U), v122d_U), v122e_U), v122g_U), v122h_U), v122h_U2), v122h_U3), v122t_U), v122t_U2), v122u_U), v122v_U), v122v_U2), v122v_U3), v122v_U4), v122w_U), v123_U), v123_T5_U), v124_U), v124b_U), v125_U), v124w_U), v124x_U), v124y_U), "I": both(both(both(both(both(both(both(both(both(v122_I, v122f_I), v123_I), v123b_I), v124w_I), install_gap_I), install_gap_old_line_I), install_gap_no_python_I), install_gap_old_python_I), install_gap_repair_I)}
 # v1.24 second pass (D7): group D, the mode the Claude desktop app runs Claude Code in, in a file of its own. Third pass
-# (E12): that file is not in the public copy for now. It is looked for beside this file, or in the folder FM_PRIVATE_KIT
+# (E12): that file is appmode.py. It is looked for beside this file, or in the folder FM_PRIVATE_KIT
 # names; where it is not there, group D is named as not in this copy and runs nothing. Tenth pass (T6, C9): it is then
 # counted once, as D, in the total and among the cases NOT RUN on this system, and in no other count.
 HELPER_ALONE = set()  # cases of other groups that start no Claude Code (counted with group U's)
@@ -10552,7 +10591,7 @@ else:
     # Tenth pass T6: the missing group is counted in the summary as a case NOT RUN on this system, named "D", so that a run
     # without it is never read as a run with it (C9: in the total and the NOT RUN line only; group_missing marks it).
     def _group_D_missing():
-        print("   not in this copy: the file of group D (the Claude desktop app's mode) is not published for now; nothing was run, and the summary counts the group as NOT RUN on this system")
+        print("   not in this copy: the file of group D (the Claude desktop app's mode, kit/appmode.py) is missing; nothing was run, and the summary counts the group as NOT RUN on this system")
         DONE.append({"case": "D", "passed": False, "limit": False, "not_run": True, "note": None, "skipped": 0, "notes": 0, "checks": [], "group_missing": True})
     GROUPS["D"] = _group_D_missing
 GROUPS["D"].chained = True  # each case is guarded by itself there

@@ -1370,6 +1370,7 @@ class LibraryConversation:
     session_id: str
     first_words: str
     copies: Sequence[LibraryCopy]
+    receipt: str = "unconfirmed"
 
 
 @dataclass(frozen=True)
@@ -1456,16 +1457,16 @@ def _library_head(has_entries):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{CSP}">
 <meta name="referrer" content="no-referrer">
-<title>Saved conversations</title>
+<title>Conversation snapshots</title>
 <style>{STYLE}{LIBRARY_STYLE}</style>
 </head>
 <body>
 <main>
-<section id="{LIST_ID}" aria-label="Saved conversations">
+<section id="{LIST_ID}" aria-label="Conversation snapshots">
 <p class="brand">{MARK}Five Moves</p>
-<h1>Saved conversations</h1>
-<p>The conversations Five Moves saved when an agent chose Archive, newest first.
-Saved dates use this computer’s time ({html(zone)}). This page contains private conversation.</p>
+<h1>Conversation snapshots</h1>
+<p>Snapshots taken for Archive, newest first.
+Snapshot dates use this computer’s time ({html(zone)}). This page contains private conversation.</p>
 {entries}
 """.encode("utf-8")
 
@@ -1492,7 +1493,7 @@ def _catalog_offer(outcome, prefix):
 GOOD_STATES = ("verified", "recorded")
 
 
-def _catalog_row(first_words, copies, states, offer, length=b""):
+def _catalog_row(group, copies, states, offer, length=b""):
     def details(number):
         copy, state = copies[number], states[number]
         note = PAGE_STATES[state]
@@ -1500,9 +1501,12 @@ def _catalog_row(first_words, copies, states, offer, length=b""):
             note = f"{note.removesuffix('.')} ({copy.reason.removesuffix('.')})."
         return f'{html(note)} Saved files in <bdi>{html(os.fspath(copy.folder))}</bdi>.'
 
+    first_words = group.first_words
+    receipt = {"owed": "An Archive copy is still owed.", "confirmed": "Archive receipt confirmed."}.get(group.receipt, "Archive receipt not confirmed.")
     shown = html(first_words) if first_words else '<span class="muted">(no words of the person’s at its start)</span>'
     attention = "" if states[0] in GOOD_STATES else " attention"
     row = [f'<li><p class="when">{html(_copy_stamp(copies[0].at))}</p>',
+           f'<p>{receipt}</p>',
            f'<p class="words" dir="auto">{shown}</p>',
            f'<p class="length">{length.decode("utf-8")}</p>' if length else "",
            f'<p class="copy{attention}">{details(0)}</p>']
@@ -1678,7 +1682,7 @@ def write_library(out, conversations, *, max_bytes, max_seconds):
         prefix = f"copy-{number}-"
         states = [_library_state(copy) for copy in copies]
         fallback = _catalog_offer("size" if "recorded" in states else "unavailable", prefix)
-        row = _catalog_row(group.first_words, copies, states, fallback)
+        row = _catalog_row(group, copies, states, fallback)
         rows.append(row)
         plans.append((prefix, states))
         size += len(row)
@@ -1710,9 +1714,9 @@ def write_library(out, conversations, *, max_bytes, max_seconds):
                 break
         # The row's date and words are the newest copy's: a length only from that copy's own view.
         length = _view_length(section) if section is not None and outcome == "newest" else b""
-        row = _catalog_row(group.first_words, copies, states, _catalog_offer(outcome, prefix), length)
+        row = _catalog_row(group, copies, states, _catalog_offer(outcome, prefix), length)
         if section is not None and len(row) + len(section) > room:
-            row = _catalog_row(group.first_words, copies, states, _catalog_offer("size", prefix))
+            row = _catalog_row(group, copies, states, _catalog_offer("size", prefix))
             section = None
         # The reserved "size" note and "recorded" labels are the longest choices.
         remaining += len(rows[i]) - len(row)

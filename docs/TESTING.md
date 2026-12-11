@@ -10,12 +10,12 @@ your own Claude Code is read or changed.
 
 What was run on this build, v1.24, and what was not. Each part has its own entry further down.
 
-- **The whole test kit, on Linux:** a frozen copy of commit `71a7772`, on the project's own desktop computer, on Claude Code 2.1.341 and again on 2.1.340; then a frozen copy of commit `8b1137d` (the same build with one more fix and small changes to the pages) on 2.1.341 and again on 2.1.337: 263 cases each time, none failed. After the install line was changed, a frozen copy of commit `10c15f4` on 2.1.341 and again on 2.1.340: 268 cases each time, none failed ([the entry](#this-build-v124)).
+- **The whole test kit, on Linux:** a frozen copy of commit `71a7772`, on the project's own desktop computer, on Claude Code 2.1.341 and again on 2.1.340; then a frozen copy of commit `8b1137d` (the same build with one more fix and small changes to the pages) on 2.1.341 and again on 2.1.337: 263 cases each time, none failed. After the install line was changed, a frozen copy of commit `10c15f4` on 2.1.341 and again on 2.1.340: 268 cases each time, none failed. After the repairs of 2026-12-10, a frozen copy of commit `8b71005`, the build as it is now, on 2.1.341 and again on 2.1.340: 270 cases each time, none failed ([the entry](#this-build-v124)).
 - **Parts of the kit, on Linux:** the earlier passes of this build ran chosen groups on Claude Code 2.1.337, 2.1.336 and 2.1.335 (the desktop app's own copy).
 - **A scripted stand-in, not a real model:** every case of the kit, the offline tests and the runner's dry run use a stand-in for the model on the same computer. Group D runs Claude Code the way the desktop app runs it; it does not run the app itself.
 - **A real model:** the supervised test with three Claude models (Opus 5.5, Sonnet 5.5 and Haiku 5.5; Linux, ten short sessions each) ran on v1.23, not on this build ([the runner](RUNNER.md)).
 - **By hand:** Grant Williams used v1.22 on his Linux and Windows 11 computers, and v1.23 on the Windows 11 computer, with a real model. His try of this build in the desktop app is on [the front page](../README.md#where-this-release-runs).
-- **Windows:** the whole kit ran on commit `71a7772` on the project's Windows 11 laptop, on Claude Code 2.1.337, once with Python 3.13 and once with Python 3.10: 246 cases, then the 18 of the desktop app's mode, none failed. The same kit then ran there on commit `6d7c1cb` on Claude Code 2.1.341, again with both Pythons: 246 cases, then the 18 of the desktop app's mode, none failed. After the install line was changed, the kit ran there on commit `10c15f4` on Claude Code 2.1.341 with both Pythons: 251 cases, then the 18 of the desktop app's mode, none failed.
+- **Windows:** the whole kit ran on commit `71a7772` on the project's Windows 11 laptop, on Claude Code 2.1.337, once with Python 3.13 and once with Python 3.10: 246 cases, then the 18 of the desktop app's mode, none failed. The same kit then ran there on commit `6d7c1cb` on Claude Code 2.1.341, again with both Pythons: 246 cases, then the 18 of the desktop app's mode, none failed. After the install line was changed, the kit ran there on commit `10c15f4` on Claude Code 2.1.341 with both Pythons: 251 cases, then the 18 of the desktop app's mode, none failed. After the repairs of 2026-12-10, the kit ran there on commit `8b71005`, the build as it is now, on Claude Code 2.1.341 with both Pythons: 270 cases, none failed. Two offline tests that the node program runs were not run there: that laptop has no node.
 - **Not tested:** Macs (only group R and the offline tests ran on one of GitHub's Macs, with v1.22), VS Code, Remote Control, auto permission mode with a real model, models of other labs, and a stranger installing it unaided.
 - **Known limits:** every one is in [LIMITS.md](LIMITS.md).
 
@@ -24,7 +24,7 @@ What was run on this build, v1.24, and what was not. Each part has its own entry
 | Where | What it is |
 |---|---|
 | `five-moves/hooks/register.test.ts` | The offline tests of the main part: `claude plugin test five-moves` (no session, no model). |
-| `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22), D the desktop app's mode (v1.24; its file is not in the public copy for now, see the second and third passes below). |
+| `kit/cases.py` | The kit: real Claude Code sessions against the stand-in, each case checking itself. Groups P pause, A archive, R release, H helper agents, G gate failures, F copied sessions, T the interactive app, U the helper alone, I install, update and removal (v1.22), D the desktop app's mode (v1.24; its file is `kit/appmode.py`, see the second and third passes below). |
 | `kit/drawn.py` | Plays what the app sends onto a terminal of its size, so that the cases read words as they were drawn, not only as sent (Claude Code 2.1.337 sends only the letters that changed; v1.22's fifteenth pass). A failed case keeps `drawn_<name>.txt` beside `screen_<name>.txt`. |
 | `kit/reading/` | The reading page's own tests (`test_reading.py`) and the one-page library's (`test_library.py`, 14 tests), Python alone, and their two sample copies, made-up conversations written for the tests (v1.22's eleventh pass; no real session's record); `offline.py test` runs both. |
 | `kit/agree.py` | Checks that the pages and files agree with each other: the plugin's version, the Claude Code version it was tested on (in the code, the workflow and the pages), the links between the pages, the command that turns the plugin off in every message that says work stays refused, and the commands on both front pages. Python alone; `offline.py test` runs it. |
@@ -179,8 +179,8 @@ itself refuses to install the old builds they update from, which need 2.1.336); 
 I9 and U4. Not tried: the desktop app itself by the kit, how the app draws these lines, VS Code, Remote Control,
 Windows and Mac.
 
-**Third pass (2026-12-08 and 9): what two outside reads found.** Group D's file is not in the public copy for now:
-it writes the field by which a program declares a message as the person's. Without it `cases.py` names group D as
+**Third pass (2026-12-08 and 9): what two outside reads found.** Group D's file
+writes the field by which a program declares a message as the person's. Without that file `cases.py` names group D as
 not in this copy and counts nothing (tried). Group D now has 13 cases: D1 to D9 as above, made stricter (each
 answer counted in the text, the two reports read one after the other, the opener given exactly the list page and
 every `/fm-open` sent only with the stand-in opener proved in place, the tool's own deny and reason, the hook's
@@ -316,6 +316,25 @@ again with Python 3.10: 251 cases, 222 passed, 16 confirmed a known limit, 13 no
 and 1755 checks, all held); then the 18 cases of the desktop app's mode, 17 passed, 1 not run, 0 failed. The
 Windows install line was also typed there five ways, from
 PowerShell 5.1, and did what the front page says each time.
+
+**The build as it is now (2026-12-10 and 11): the whole kit on 2.1.341 and 2.1.340, and on Windows.** After one
+outside read of the whole project, four repairs and the changes to the pages went in, and the tests of the desktop
+app's mode (group D, `kit/appmode.py`) were put into the repository. The project manager ran a frozen copy of commit
+`8b71005` on Linux (the same computer), on Claude Code 2.1.341 and again on 2.1.340, the same both times: 257 cases
+(184 in the real app, 17 in the desktop app's mode, 56 of the helper alone), 237 passed, 19 confirmed a known
+limit, 1 not run (U18, Windows only), 0 failed; 1995 of 1995 checks held, 5 more skipped on this system. One block
+of 13 cases (G20 to G25c) did not run in that pass: a line of the kit's own set-up no longer matched the plugin's
+file after a repair, and the kit said so. With that line of the kit brought up to date (commit `77eb14e`, the kit
+only), the 13 ran on both versions: 13 passed, 76 of 76 checks held. On each version: the offline tests 877 of 877,
+the reading suite 53 of 53, the Python note's tests, the scoring tests 48 of 48, and both validations passed; the
+runner's dry run ran to its end. On the Windows 11 laptop, on Claude Code 2.1.341, with Python 3.13 and again with
+Python 3.10, the same both times: 257 cases, 229 passed, 16 confirmed a known limit, 12 not run on Windows, 0
+failed (1891 of 1891 checks held, 37 more skipped); then the same 13 cases, 13 passed, 76 of 76 checks held. There
+the offline tests were 877 of 877, the reading suite 53 with 2 skipped, the scoring tests and both validations
+passed. Two things were NOT RUN on Windows, because that laptop has no node program: the Python note's tests, and
+one test of the reading suite (the Archive receipt arriving after the first copy). Both passed on Linux. In the
+first pass there they stopped with an error for want of node; the kit now says NOT RUN instead (commit `d18c6c8`,
+the kit only). The plugin's own files are the same in `8b71005`, `77eb14e` and `d18c6c8`.
 
 **[WHOLE-KIT RESULTS GO HERE: the project manager's whole-kit runs of this build on 2.1.337, 2.1.336 and
 2.1.335. Until they are written in, this page does not say the whole kit ran on this build.]**
@@ -524,7 +543,7 @@ What a results folder holds: `run_output.txt` (or `run_output_of_groups_<letters
 (what the app showed, as text), named under `screens` in its `<case>.json`. Group U is the helper
 alone, with Python and no Claude Code, except U31, which hands the main part's words to the helper and
 needs the `claude` program; without it U31 is counted not run. Test runs go to `fm-kit-v1.22/runs/` in the system's temporary folder, and to `fm122` in the user folder
-on Windows (set `FM_SCRATCH` to move them); results to `kit/results/` (on Windows: `kit/results-windows/`).
+on Windows (set `FM_SCRATCH` to move them). Each kit invocation creates its own subfolder there. Results go to `kit/results/` (on Windows: `kit/results-windows/`).
 
 **How the kit keeps the tests apart from real use:** every case gets its own empty `CLAUDE_CONFIG_DIR` and
 `HOME`, a workspace of its own, and Claude Code pointed at `127.0.0.1` only, with telemetry, updates

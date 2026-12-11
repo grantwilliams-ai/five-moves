@@ -3,7 +3,7 @@ import type { On } from 'claude-code'
 import { SEQ_CASES_JSON, SEQ_MAX as SHARED_SEQ_MAX } from './examples/seq-cases'
 import { RECEIPT_CASES_JSON } from './examples/receipts'
 import { WORDS_JSON } from './examples/words'
-import { nextSeq, SEQ_MAX } from './register'
+import { nextSeq, noteInLine, raise, SEQ_MAX } from './register'
 import { buildIdOf, BUILD_FILES } from './register'
 import { wordsForTest, stateNote, copyAtRelease, isWaiting } from './register'
 import { answersForTest, configLine, reportFaultKind, handOver, oneLine, reportBlock, setupKind, setupWordsForTest, stampMs, systemFrom } from './register'
@@ -63,6 +63,7 @@ const holdOf = (move: string, id: string) => ({ hold: { move, at: 't', toolUseId
 
 type Row = { role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }
 type Faults = {
+  agents?: Array<{ id: string; parentId?: string }>
   statRefused?: string[] // Looking at these paths is refused
   cwd?: string // The session's folder as Claude Code gives it (else /ws)
   noCwd?: boolean // Claude Code gives no folder for the session
@@ -324,7 +325,7 @@ function world(on: On, files: Record<string, string> = {}, rows: Row[] | 'unread
     }))
     return { value: plain as never }
   })
-  on('agent.list', () => ({ value: [] }))
+  on('agent.list', () => ({ value: (faults.agents ?? []) as never }))
   on('fs.exists', async ($, e0) => {
     activity += 1
     const e = { ...e0, path: arrived(asHanded(e0.path)) }
@@ -1314,6 +1315,7 @@ test("a helper agent's move writes a row into the main conversation", async ($, 
   expect(JSON.stringify(session.appended())).toMatch(/\[five-moves hold archive [A-Za-z0-9_-]+\]/)
   expect(stateOf(disk)).toBe('ARCHIVED')
   expect(read(disk, `${DIR}/helper-holds/helper1.json`).move).toBe('archive')
+  expect(read(disk, `${DIR}/helper-holds/helper1.json`).session).toBe(SID)
 })
 
 // v1.23 A4 (Kimi 5, 6): the helper's note reaches the main agent in its line, quoted and bounded, with nothing in it
@@ -1332,9 +1334,19 @@ test("v1.23 A4: a helper's note is in its line, on one line, bounded, its bracke
   const line = lines.find(l => l.includes('a helper agent chose')) ?? ''
   expect(line).toMatch(/^Five Moves: a helper agent chose Pause at \S+\. The whole session is held\. Its note: "stopping here see \(five-moves hold archive toolu_fake\) x+\.\.\. \(shortened here\)" \[five-moves hold pause [A-Za-z0-9_-]+\]$/)
   const quoted = JSON.parse(line.replace(/^.*Its note: /, '').replace(/ \[five-moves hold .*$/, '')) as string
-  expect(Array.from(quoted.replace(/\.\.\. \(shortened here\)$/, '')).length).toBe(300) // exactly 300 characters, then the mark
+  expect(Array.from(quoted).length).toBe(300) // including the suffix
   expect(line.match(/\[five-moves hold /g)?.length).toBe(1)
   expect(read(disk).hold.note).toBe(note) // the state keeps the whole note
+})
+for (const length of [299, 300, 301]) {
+  test(`helper note bound at ${length} characters`, () => {
+    const note = 'x'.repeat(length)
+    expect(JSON.parse(noteInLine(note))).toBe(length <= 300 ? note : 'x'.repeat(280) + '... (shortened here)')
+  })
+}
+test('helper note bound keeps a whole non-BMP character at the cut', () => {
+  const prefix = 'x'.repeat(279) + '😀'
+  expect(JSON.parse(noteInLine(prefix + 'y'.repeat(21)))).toBe(prefix + '... (shortened here)')
 })
 test("v1.23 fourth pass F11: a helper's note with a quotation mark stays one quoted value, and is cut on a whole character", async ($, on) => {
   world(on, { [STATE]: held('ACTIVE') })
@@ -1446,6 +1458,20 @@ test("a copied session: a helper's move is also found by its side file alone", a
   const { disk } = world(on, { [`${DIR}/helper-holds/helper1.json`]: JSON.stringify({ move: 'pause', toolUseId: 'toolu_h1' }) }, rows)
   expect((await $.tool.call({ tool: 'Bash', command: 'echo x' })).deny).toMatch(/Five Moves: paused(?: at \d\d:\d\d UTC on \d{1,2} [A-Z][a-z]{2})?[;,] /)
   expect(stateOf(disk)).toBe('PAUSED')
+})
+
+test('a fork releases both inherited side-file moves after their files are replaced', async ($, on) => {
+  const files = sideFiles()
+  const { disk } = world(on, files, helperRows)
+  mock.session(on)
+  await reportedAsCopy($)
+  expect((await $.tool.call(BASH)).deny).toBeDefined()
+  for (const [path, text] of Object.entries(files)) {
+    disk.set(path, JSON.stringify({ ...JSON.parse(text), session: OTHER, toolUseId: 'toolu_later' }))
+  }
+  await release($)
+  expect(read(disk).lastRelease.covers.sort()).toEqual(['toolu_x1', 'toolu_x2'])
+  expect(stateOf(disk)).toBe('ACTIVE')
 })
 
 test("a copied session: a helper's side file that cannot be read means FAULT, not ACTIVE", async ($, on) => {
@@ -1642,6 +1668,52 @@ test("a helper's line that cannot be written: the receipt and the state say so, 
   expect(read(disk).hold.rowMissing).toBeUndefined()
   expect(stateOf(disk)).toBe('PAUSED')
 })
+
+test('a refused readable helper line is retried with its note and no second named mark', async ($, on) => {
+  let refusing = true
+  const { disk, named, appended, clock } = world(on, { [STATE]: held('ACTIVE') }, [], { noPlainAppend: () => refusing })
+  const r = await $.tool.call({ tool: PAUSE, agentId: 'helper1', note: 'Please check the scope.' } as never)
+  expect(String(r.result)).toContain("Claude Code refused the helper's readable line")
+  expect(String(r.result)).toContain('append refused')
+  expect(read(disk).hold.lineMissing).toBe(true)
+  expect(named.filter(r => r.name === HOLD_NAME).length).toBe(1)
+  expect(appended.length).toBe(0)
+  await status($) // still refused on the first later try
+  refusing = false
+  await clock.advance(4000)
+  await status($)
+  expect(rowTexts(appended)).toEqual([`Five Moves: a helper agent chose Pause at ${read(disk).hold.at}. The whole session is held. Its note: "Please check the scope." [five-moves hold pause ${read(disk).hold.toolUseId}]`])
+  expect(named.filter(r => r.name === HOLD_NAME).length).toBe(1)
+  expect(read(disk).hold.lineMissing).toBeUndefined()
+})
+
+test('a refused named hold is retried without repeating an accepted readable line', async ($, on) => {
+  const faults: Faults = { named: [], holdRefused: true }
+  const { named, appended, disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  await $.tool.call({ tool: PAUSE, agentId: 'helper1', note: 'Once.' } as never)
+  expect(appended.length).toBe(1)
+  expect(read(disk).hold.rowMissing).toBe(true)
+  faults.holdRefused = false
+  await status($)
+  expect(named.filter(r => r.name === HOLD_NAME).length).toBe(1)
+  expect(appended.length).toBe(1)
+  expect(read(disk).hold.rowMissing).toBeUndefined()
+})
+
+for (const failed of ['nested', 'outer']) {
+  test(`a nested helper reports partial side files when the ${failed} write fails`, async ($, on) => {
+    const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], {
+      noAppend: () => true, noWrite: p => p.endsWith('/helper-holds/' + failed + '.json'),
+      agents: [{ id: 'nested', parentId: 'outer' }, { id: 'outer' }],
+    })
+    const r = await $.tool.call({ tool: PAUSE, agentId: 'nested' } as never)
+    expect(disk.has(`${DIR}/helper-holds/nested.json`)).toBe(failed !== 'nested')
+    expect(disk.has(`${DIR}/helper-holds/outer.json`)).toBe(failed !== 'outer')
+    expect(String(r.result)).toContain(failed === 'outer'
+      ? 'Only some helper side files were written. The file the main conversation reads did not receive this move.'
+      : 'Only some helper side files were written. The file the main conversation reads received this move.')
+  })
+}
 
 // ================================================================ v1.3: the reviewers' cases
 const sha = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), x => x.toString(16).padStart(2, '0')).join('')
@@ -7989,7 +8061,7 @@ test('v1.22 seventeenth pass: /fm-open opens the list, in a held session too, an
   expect(disk.has('/cfg/five-moves/saved-conversations.html.opened')).toBe(false)
   await archivedWithCopy($, disk)
   const before = disk.get(STATE)
-  expect(await openCmd($)).toBe('Asked your computer to open the list of saved conversations (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
+  expect(await openCmd($)).toBe('Asked your computer to open the list of conversation snapshots (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
   expect(disk.get('/cfg/five-moves/saved-conversations.html.opened')).toBe('1')
   expect(disk.get(STATE)).toBe(before)
   expect(stateOf(disk)).toBe('ARCHIVED')
@@ -8046,9 +8118,9 @@ test('v1.23 fifth pass G7: /fm-open says how many conversations can be read in t
   const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
   on('turn.complete', ($, e) => ({ text: e.answer }))
   await archivedWithCopy($, disk)
-  expect(await openCmd($)).toBe('Asked your computer to open the list of saved conversations (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
+  expect(await openCmd($)).toBe('Asked your computer to open the list of conversation snapshots (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
   faults.openIncluded = 0
-  expect(await openCmd($)).toBe('Asked your computer to open the list of saved conversations (one on this computer; none of them can be read in the page itself). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
+  expect(await openCmd($)).toBe('Asked your computer to open the list of conversation snapshots (one on this computer; none of them can be read in the page itself). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
 })
 // Sixth pass H5 (Astra 5): a session folder the helper could not list is not an empty one: the count and /fm-open say
 // how many could not be read, and never "No conversation is saved yet" then (kit U53 has the helper's side).
@@ -8062,9 +8134,9 @@ test('v1.23 sixth pass H5: conversations that could not be read are said, never 
   await archivedWithCopy($, disk)
   expect(await status($)).toContain('Saved conversations: one on this computer, and one conversation could NOT be read (the plugin could not list its folder). Type /fm-open to see them in your browser.')
   faults.unlisted = 2
-  expect(await openCmd($)).toBe('Asked your computer to open the list of saved conversations (one on this computer). 2 more conversations could NOT be read (the plugin could not list their folders), so they are not in the list. If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
+  expect(await openCmd($)).toBe('Asked your computer to open the list of conversation snapshots (one on this computer). 2 more conversations could NOT be read (the plugin could not list their folders), so they are not in the list. If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
   faults.unlisted = 0
-  expect(await openCmd($)).toBe('Asked your computer to open the list of saved conversations (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
+  expect(await openCmd($)).toBe('Asked your computer to open the list of conversation snapshots (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
 })
 // Part 2: /fm-open right after an Archive waits a short while for the reading page this window is making.
 test('v1.22 eighteenth pass: /fm-open right after an Archive waits for the reading page being made', async ($, on) => {
@@ -8825,7 +8897,7 @@ test('v1.24 second pass D1: /fm-open typed as text: refused from anywhere but th
   expect(logText(logs).pop()).toBe('/fm-open works only typed by itself in the Claude Code message box; this one arrived as "sdk". Nothing was opened. /fm-open writes the list as the file saved-conversations.html in /cfg/five-moves.')
   expect(disk.has('/cfg/five-moves/saved-conversations.html.opened')).toBe(false)
   expect((await typedAs($, '/fm-open')).drop).toBe(answeredAsText('fm-open'))
-  expect(logText(logs).pop()).toBe('Asked your computer to open the list of saved conversations (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
+  expect(logText(logs).pop()).toBe('Asked your computer to open the list of conversation snapshots (one on this computer). If no window comes up, open the file /cfg/five-moves/saved-conversations.html in your browser.')
   expect(disk.get('/cfg/five-moves/saved-conversations.html.opened')).toBe('1')
   expect(stateOf(disk)).toBe('ARCHIVED')
 })
@@ -9531,4 +9603,201 @@ test('v1.24 ninth pass L3: the losing window, with an Archive landing while the 
   expect(recordsOf(disk, 'release-not-needed')[0]?.state).toBe('ARCHIVED')
   expect(notesOf(session.appended())).toBe(0)
   expect(String(statusLines[statusLines.length - 1])).toMatch(/^ARCHIVED/)
+})
+
+test('recovery keeps its target when release checks run out and accepts a later checked release', async () => {
+  const target = JSON.parse(held('PAUSED', holdOf('pause', 'toolu_1')))
+  let pass = 0
+  const host = {
+    clock: { now: async () => 1800000000000 },
+    env: { get: async () => '/cfg' },
+    fs: {
+      exists: async () => true,
+      read: async (path: string) => {
+        if (path.endsWith('/sessions/' + SID + '.json')) {
+          const by = 'otherrelease' + ++pass
+          return held('ACTIVE', { ended: [{ hold: 'toolu_1', by }] })
+        }
+        if (path.endsWith('/releases/otherrelease8.json')) return releaseFile('otherrelease8', ['toolu_1'])
+        throw new Error('no release on file')
+      },
+    },
+  } as unknown as Parameters<typeof raise>[0]
+  const unresolved = await raise(host, SID, target)
+  expect(pass).toBe(6)
+  expect(unresolved.isSaved).toBe(false)
+  expect(unresolved.isChanged).toBe(false)
+  expect(unresolved.state).toEqual(target)
+  const resolved = await raise(host, SID, target)
+  expect(pass).toBe(8)
+  expect(resolved.isSaved).toBe(true)
+  expect(resolved.isChanged).toBe(false)
+  expect(resolved.state.state).toBe('ACTIVE')
+})
+
+for (const legacy of [false, true]) {
+  test(`released inherited Archive finds a late receipt and stops copying (legacy: ${legacy})`, async ($, on) => {
+    const { disk, calls, clock } = world(on, { [TRANSCRIPT]: SETTINGS_ROWS }, [HELPER_LINE])
+    await reportedAsCopy($)
+    await seeTranscript($)
+    await status($)
+    expect(read(disk, COPY_STATUS).status).toBe('owed')
+    await release($)
+    const released = read(disk)
+    expect(released.state).toBe('ACTIVE')
+    expect(released.copyOwed).toEqual(['toolu_h1'])
+    if (legacy) {
+      delete released.inheritedCopyOwed
+      disk.set(STATE, JSON.stringify(released))
+    } else expect(released.inheritedCopyOwed).toEqual(['toolu_h1'])
+    for (const [path, text] of Object.entries(await parentCopy(withArchive('toolu_h1')))) disk.set(path, text)
+    await status($)
+    expect(read(disk, COPY_STATUS).status).toBe('owed') // the previous search was less than a minute ago
+    await clock.advance(60001)
+    await status($)
+    const saved = read(disk, COPY_STATUS)
+    expect(saved.status).toBe('saved')
+    expect(saved.owed).toEqual([])
+    expect(saved.elsewhere[0].session).toBe(OTHER)
+    const copies = () => calls.filter(c => c.op === 'copy').length
+    const before = copies()
+    expect(before).toBeGreaterThan(0)
+    disk.set(TRANSCRIPT, SETTINGS_ROWS + 'later work\n')
+    await clock.advance(60001)
+    await status($)
+    expect(copies()).toBe(before)
+    expect(read(disk, COPY_STATUS).tries).toBe(saved.tries)
+  })
+}
+
+test('released local Archive still requires a receipt in its own copy', async ($, on) => {
+  const { disk, clock } = world(on, { [STATE]: held('ACTIVE'), [TRANSCRIPT]: SETTINGS_ROWS })
+  await seeTranscript($)
+  await $.tool.call({ tool: ARCHIVE })
+  const id = read(disk).hold.toolUseId
+  await release($)
+  expect(read(disk).inheritedCopyOwed).toEqual([])
+  const text = withArchive(id)
+  const other = await parentCopy(text)
+  const statusFile = `${DIR}/copies/${OTHER}.json`
+  const st = JSON.parse(other[statusFile])
+  st.good.holds = [id]
+  other[statusFile] = JSON.stringify(st)
+  for (const [path, content] of Object.entries(other)) disk.set(path, content)
+  await clock.advance(60001)
+  await status($)
+  expect(read(disk, COPY_STATUS).status).toBe('owed')
+  expect(read(disk, COPY_STATUS).elsewhere).toBeUndefined()
+})
+
+test('a successful release reports a newer Archive and keeps its close-time check', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, calls, statusLines } = world(on, { [STATE]: held('PAUSED', { hold: { move: 'pause', at: 't', toolUseId: 'toolu_1', agentId: 'helper1' } }), [TRANSCRIPT]: withArchive('toolu_next') }, [], faults)
+  const session = mock.session(on)
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  await seeTranscript($)
+  faults.putLost = (path, written) => {
+    if (path === STATE && written && stateOf(disk) === 'ACTIVE') {
+      const current = read(disk)
+      disk.set(STATE, JSON.stringify({ ...current, ...holdOf('archive', 'toolu_next'), state: 'ARCHIVED', seq: current.seq + 1 }))
+    }
+    return undefined
+  }
+  const answer = await release($)
+  expect(answer.text).toContain('it is now ARCHIVED')
+  expect(statusLines.at(-1)).toMatch(/^ARCHIVED/)
+  expect(read(disk, `${DIR}/helper-released/${SID}/helper1.json`).now).toBe('ARCHIVED')
+  expect(JSON.stringify(session.appended())).toContain('a newer move holds this session again')
+  await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+  expect(calls.some(c => c.op === 'copy' && c.label === 'at-close')).toBe(true)
+})
+
+test('a delayed helper note reports ACTIVE after a newer Archive was also released', async ($, on) => {
+  const faults: Faults = {}
+  const { disk } = world(on, { [STATE]: held('ACTIVE') }, [], faults)
+  const session = mock.session(on)
+  on('turn.start', ($, e) => e as never)
+  await $.tool.call({ tool: PAUSE, agentId: 'helper1' } as never)
+  faults.putLost = (path, written) => {
+    if (path === STATE && written && stateOf(disk) === 'ACTIVE') {
+      faults.putLost = undefined
+      const current = read(disk)
+      disk.set(STATE, JSON.stringify({ ...current, ...holdOf('archive', 'toolu_next'), state: 'ARCHIVED', seq: current.seq + 1 }))
+    }
+    return undefined
+  }
+  await release($)
+  expect(stateOf(disk)).toBe('ARCHIVED')
+  await release($)
+  expect(stateOf(disk)).toBe('ACTIVE')
+  const before = session.appended().length
+  await $.turn.start({ turnId: 'first', agentId: 'helper1', text: '' } as never)
+  await $.turn.start({ turnId: 'second', agentId: 'helper1', text: '' } as never)
+  const notes = rowTexts(session.appended().slice(before))
+  expect(notes.length).toBe(1)
+  expect(notes[0]).toContain('The Pause you chose earlier has ended, and the session is ACTIVE again.')
+})
+
+test('a successful release respects the later release of a remembered Archive', async ($, on) => {
+  const faults: Faults = {}
+  const { disk, statusLines } = world(on, { [STATE]: held('PAUSED', holdOf('pause', 'toolu_first')), [COPY_STATUS]: copyOnFile(['toolu_next']) }, [], faults)
+  mock.session(on)
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+  let observed: unknown
+  faults.onRead = async path => {
+    if (path !== `${DIR}/released/${SID}.json` || stateOf(disk) !== 'ACTIVE') return
+    faults.onRead = undefined
+    const current = read(disk)
+    disk.set(STATE, held('ARCHIVED', { ...holdOf('archive', 'toolu_next'), seq: current.seq + 1 }))
+    observed = (await $.tool.call(BASH)).deny
+    disk.set(`${DIR}/releases/laterrelease.json`, releaseFile('laterrelease', ['toolu_next']))
+    disk.set(STATE, JSON.stringify({ ...current, seq: current.seq + 2, ended: [...current.ended, { hold: 'toolu_next', by: 'laterrelease' }] }))
+  }
+  const answer = await release($)
+  expect(observed).toMatch(/archived/i)
+  expect(answer.text).toContain('The session is ACTIVE again.')
+  expect(statusLines.at(-1)).toBeUndefined()
+  let checkedAtClose = false
+  faults.onRead = path => { if (path === COPY_STATUS) checkedAtClose = true }
+  await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+  expect(checkedAtClose).toBe(false)
+})
+
+for (const newer of ['FAULT', 'PAUSED']) {
+  test(`a successful Archive release reports a newer ${newer} and clears the Archive watch`, async ($, on) => {
+    const faults: Faults = {}
+    const { disk } = world(on, { [STATE]: held('ARCHIVED', holdOf('archive', 'toolu_first')), [COPY_STATUS]: copyOnFile(['toolu_first']) }, [], faults)
+    mock.session(on)
+    on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
+    faults.putLost = (path, written) => {
+      if (path === STATE && written && stateOf(disk) === 'ACTIVE') {
+        const current = read(disk)
+        const parts = newer === 'FAULT' ? { fault: 'the newer state needs attention' } : holdOf('pause', 'toolu_next')
+        disk.set(STATE, JSON.stringify({ ...current, state: newer, seq: current.seq + 1, ...parts }))
+      }
+      return undefined
+    }
+    const answer = await release($)
+    expect(answer.text).toContain(newer === 'FAULT' ? 'it now needs attention' : 'it is now PAUSED')
+    let checkedAtClose = false
+    faults.onRead = path => { if (path === COPY_STATUS) checkedAtClose = true }
+    await $.session.end({ sessionId: SID, reason: 'exit' } as never)
+    expect(checkedAtClose).toBe(false)
+  })
+}
+
+test('an earlier tool-settings stop is filtered after the tools change and both foreign stops survive', async ($, on) => {
+  on('prompt.attachment', ($, e) => ({ text: (e as { text: string }).text }))
+  let missing = [ARCHIVE]
+  world(on, { [STATE]: held('ACTIVE') }, [], { leftOut: () => missing })
+  const stopped = await $.classic.PostToolBatch({ tool_calls: [] } as never)
+  expect(stopped.stopReason).toMatch(/tool settings leave out Archive/)
+  missing = []
+  expect((await $.prompt.submit({ text: 'hello' } as never)).drop).toBeUndefined()
+  const ask = (reason: string) => $.prompt.attachment({ type: 'hook_stopped_continuation', text: 'PostToolBatch hook stopped continuation: ' + reason, origin: { kind: 'hook', event: 'PostToolBatch' } } as never)
+  expect(await ask(String(stopped.stopReason))).toEqual({ text: null })
+  for (const reason of ['Five Moves was active when the formatter stopped.', 'Five Moves: paused checks are required by my formatter.']) {
+    const text = 'PostToolBatch hook stopped continuation: ' + reason
+    expect(await ask(reason)).toEqual({ text })
+  }
 })

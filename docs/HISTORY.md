@@ -50,7 +50,7 @@ accepts a typed `/fm-release` when Claude Code marks it as the person's, with th
 - **The first start with no terminal** is refused, once, with one step: one start in a terminal.
 - **`/fm-report`** says where it runs and how the commands were answered.
 - **Claude Code 2.1.335**, the app's own copy, is now the lowest version (it was 2.1.336). Kit group D
-  (the app's mode; its file is not in the public copy for now) runs the app's mode; one of its cases shows the limit: a program that imitates the app can end a
+  (the app's mode) runs the app's mode; one of its cases shows the limit: a program that imitates the app can end a
   hold.
 
 **Third pass (2026-12-08): what two outside reads of the second pass found** (GPT-6.2 Astra, Kimi K3.1 Pro).
@@ -67,7 +67,7 @@ Still 1.24.0.
   error's text or a command to copy put into them is shown as it is.
 - **`/fm-report`:** "Commands answered since Five Moves last loaded".
 - **The kit:** more exact checks of what reaches the model and of the first message, and every process a case
-  starts is closed after it. The file of group D is kept out of the public copy for now.
+  starts is closed after it.
 
 **Ninth pass (2026-12-09): a narrow check** (GPT-6.2 Astra). Still 1.24.0. Words marked new await Grant's OK.
 
