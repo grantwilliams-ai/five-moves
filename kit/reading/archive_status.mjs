@@ -66,7 +66,7 @@ async function inspect() {
 }
 const early = await inspect()
 assert.match(early.text, /Archive copy: (being made|NOT saved)/)
-assert.match(early.text, /Archive receipts confirmed: 0\. Still owed: 1\./)
+assert.match(early.text, /Archive receipts recorded: 0\. Still owed: 1\./)
 assert.match(early.page, /An Archive copy is still owed\./)
 const record = join(root, 'five-moves', 'copies', session + '.json')
 const earlyFolder = JSON.parse(await fs.readFile(record)).good.dest
@@ -78,7 +78,7 @@ assert.ok(existsSync(join(earlyFolder, session + '.jsonl')))
 assert.match(later.text, /Archive copy: saved and checked/i)
 assert.ok(later.text.includes(folder), later.text)
 assert.match(later.text, /Saved conversations: one on this computer/)
-assert.match(later.page, /Archive receipt confirmed\./)
+assert.match(later.page, /Archive receipt recorded\./)
 assert.doesNotMatch(later.page, /An Archive copy is still owed\./)
 
 await fs.unlink(record)

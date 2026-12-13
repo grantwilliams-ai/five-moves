@@ -1,6 +1,6 @@
 # Removing saved copies
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 Removing the plugin keeps its data folder, including your saved copies. For each Archive you want to keep, type `/fm-status` in that conversation until it confirms the Archive and names the saved folder. Then type `/fm-open` to update the list. If your folder is not the default, type
 `/fm-status details` before you remove the plugin, while it still answers: it names the folder. The two lines that remove the

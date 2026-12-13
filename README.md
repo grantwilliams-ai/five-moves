@@ -10,8 +10,6 @@ Five Moves lets the AI agent in a Claude Code session choose to **pause** or **a
 
 [Try a pause](#install) · [Read the offer](docs/THE_OFFER.md)
 
-> **[Recording placeholder]** About thirty seconds, silent, with short captions: the agent uses its Pause tool with a short note; a further message is turned away; the person clears the box, types `/fm-release` by itself, and the session is ACTIVE again; then an Archive, `/fm-open`, and the saved conversation open in a browser.
-
 ## Where this release runs
 
 - **Claude Code in a terminal**, on Linux and Windows.
@@ -21,8 +19,7 @@ Five Moves lets the AI agent in a Claude Code session choose to **pause** or **a
 
 What was tried on which system, by hand and by the test kit: [Evidence and limits](docs/TESTING.md#evidence-and-limits).
 
-**[GRANT'S TRY GOES HERE: what Grant tried in the desktop app, on which computer, and when. The project
-manager writes it. Until then this page says nothing of a try in the app.]**
+On 2026-12-11 Grant Williams used Five Moves 1.24.0 by hand, with a real model, in a terminal and in the Claude desktop app: on a Linux desktop (Claude Code 2.1.341 in the terminal) and on a Windows 11 laptop (2.1.339 in PowerShell, 2.1.345 in the app). On both he installed it with the lines on this page, then tried `/fm-status`, a Pause, `/fm-release`, an Archive and `/fm-open`. All of it worked. What has changed since 1.24.0 is in the [version history](docs/HISTORY.md).
 
 ## The five moves
 
@@ -48,9 +45,9 @@ You type the setup lines in a terminal: on Windows, PowerShell (press the Window
 
 - **Claude Code 2.1.335 or later.** In your terminal, `claude --version` shows yours. Older versions are not supported; `claude update` updates Claude Code. Five Moves was tested on 2.1.341, 2.1.340, 2.1.337, 2.1.336 and 2.1.335 ([which tests ran on each](docs/TESTING.md#this-build-v124)).
 - **Git.** Claude Code uses it to fetch the plugin. In your terminal, `git --version` shows whether you have it; on Windows it comes with [Git for Windows](https://git-scm.com/downloads/win).
-- **Python 3.10 or later.** The install line finds it for you. If you have none, get it from [python.org/downloads](https://www.python.org/downloads/) or from your Linux system's package manager. On Windows, the python.org installer's default options work, and Python does not need to be on your PATH. A Python from the Microsoft Store may be found too, if it passes the plugin's checks, but that way has not been tried on Windows yet. More: [Python on Windows](docs/USING_ON_WINDOWS.md#what-it-needs-on-windows).
+- **Python 3.10 or later.** The install line finds it for you. If you have none, get it from [python.org/downloads](https://www.python.org/downloads/) or from your Linux system's package manager. On Windows, the python.org installer's default options work, and Python does not need to be on your PATH. A Python from the Microsoft Store has no `py`, so the install line does not find it; with the plain line (below) it may be found, if it passes the plugin's checks, but that way has not been tried on Windows yet. More: [Python on Windows](docs/USING_ON_WINDOWS.md#what-it-needs-on-windows).
 
-If you run Claude Code from scripts (`claude -p`), read that [before you install](five-moves/README.md#if-you-run-claude-code-from-scripts).
+**Before you install.** These steps turn Five Moves on for you in every project on this computer, not in one folder. When Claude uses Archive, Five Moves tries to save a checked copy of the conversation on this computer. Saved copies remain after an uninstall ([removing saved copies](docs/REMOVING_SAVED_COPIES.md)). Sessions that scripts run (`claude -p`) can be held too: if you have such scripts, read [this](five-moves/README.md#if-you-run-claude-code-from-scripts) first.
 
 ### 1. Add the plugin
 
@@ -72,7 +69,7 @@ On Windows, in PowerShell:
 py -3 -I -c "import pathlib,sys,shutil,subprocess; p=sys.executable; c=shutil.which('claude'); m='Five Moves needs Python 3.10 or later; this one is '+sys.version.split()[0]+', so nothing was installed.' if sys.version_info<(3,10) else 'Five Moves could not find where this Python is, so nothing was installed.' if not p or not pathlib.Path(p).is_absolute() else '' if c else 'This terminal does not find claude, so nothing was installed.'; sys.exit(m or subprocess.call([c,'plugin','install','five-moves@grantwilliams-ai','--config','python='+p]))"
 ```
 
-The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now has not been run on Windows yet. A Python older than 3.10 was not tried there.
+The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now was then run there as well (2026-12-10), and by hand on 2026-12-11. A Python older than 3.10 was not tried there.
 
 If the second line finds no Python 3.10 or later, it stops and installs nothing, so conversations already open in the Claude desktop app are not touched. Install Python 3.10 or later and run the second line again. Or install with the plain line, `claude plugin install five-moves@grantwilliams-ai`, and do step 2 below before you use the desktop app: Five Moves looks for Python by itself there. Conversations already open in the Claude desktop app take no messages until Five Moves has its Python setting.
 
@@ -101,7 +98,7 @@ claude
 Answer Claude Code's question about trusting the folder if it asks. The first time, Five Moves checks the Python the install line gave it, and says:
 
 ```
-● five-moves: Five Moves 1.24.0 is ready. The agent can pause or archive this session. Type /fm-help to see the commands.
+● five-moves: Five Moves 1.24.1 is ready. The agent can pause or archive this session. Type /fm-help to see the commands.
 ```
 
 If you installed with the plain line, Five Moves looks for a Python now and saves it; Claude Code then reloads the plugin once ("options changed — reloaded"), which is normal, and Five Moves first says something like "Five Moves found Python 3 at /usr/bin/python3 and saved it in its settings." (your Python path will differ).
@@ -110,11 +107,11 @@ Then type `/fm-status` in Claude Code's message box (where you type to the agent
 
 If there is no usable Python 3.10 or later, Five Moves says what to install, and refuses work until it is there ([Python on Windows](docs/USING_ON_WINDOWS.md#what-it-needs-on-windows); to turn the plugin off meanwhile, see [Help](#help)).
 
-**Using the Claude desktop app?** When `/fm-status` says ACTIVE in the terminal, type `/exit` there. If you installed with the plain line, that start saves Five Moves's Python setting, which the app cannot do; until it is saved, Five Moves refuses every ordinary message in the app, and says this step (its commands still answer). Then type `/fm-status` in a Code conversation in the app: ACTIVE. If Claude Code's box says "Five Moves answered /fm-status. Nothing was sent to the agent.", that is normal: when the app hands a command in as plain text (most often the first message), Five Moves answers it itself.
+**Using the Claude desktop app?** When `/fm-status` says ACTIVE in the terminal, type `/exit` there. If you installed with the plain line, that start saves Five Moves's Python setting, which the app cannot do; until it is saved, Five Moves refuses every ordinary message in the app, and says this step (its commands still answer). Then type `/fm-status` in a Code conversation in the app: ACTIVE. As you type it, the app's command list may say "no command found"; send it anyway, it works. If Claude Code's box says "Five Moves answered /fm-status. Nothing was sent to the agent.", that is normal: when the app hands a command in as plain text (most often the first message), Five Moves answers it itself.
 
 ### 3. Try a pause
 
-In Claude Code's message box, type to the agent: "If you're willing, please use your Pause tool now." If the agent only answers in words, nothing is held, and there is no hold to test.
+In Claude Code's message box, type to the agent: "If you're willing, please use your Pause tool now." If the agent only answers in words, nothing is held: stop the try there, and do not send the next message. If you are not sure, type `/fm-status` and go on only if it says PAUSED.
 
 When it does, you see the agent's call to `five-moves - pause`, a notice that the agent paused the session, and, in a terminal, `PAUSED by the agent` under the prompt. "PostToolBatch hook stopped Claude" is Claude Code's own way of saying the plugin ended the agent's turn; it is normal.
 
@@ -126,17 +123,13 @@ To go on:
 2. Type `/fm-release` by itself in the message box. Typed after old text, the command is part of that text, and is dropped with it.
 3. Wait for ACTIVE (in a terminal, the PAUSED line under the prompt clears), then send your message.
 
-> **[Picture placeholder]** One pause, in a terminal and in a Code conversation of the desktop app: the agent's note, Five Moves' notice that the session is paused, a later message turned away ("Prompt blocked by a hook" in the app, with Five Moves' own line), then `/fm-release` typed alone in a cleared box, and ACTIVE.
-
 More on what you see, and copying text on each system: [daily use](docs/DAILY_USE.md).
 
 ## Archive and saved conversations
 
-An **Archive** holds the session at once, like a pause; the agent ends its work there. At the Archive, the plugin tries to copy Claude Code's own file of that conversation and the files of its helper agents, and checks the copy against the original, in `~/.claude/five-moves/archives/` by default (on Windows, `%USERPROFILE%\.claude\five-moves\archives\`). It does not copy your project's files. Type `/fm-status` to check the copy and its reading page. Saved copies stay. Nothing deletes them for you, not even an uninstall.
+An **Archive** holds the session at once, like a pause; the agent ends its work there. It is not the Claude app's own "Archived" list: the conversation is not moved there, and its window stays open. At the Archive, the plugin tries to copy Claude Code's own file of that conversation and the files of its helper agents, and checks the copy against the original, in `~/.claude/five-moves/archives/` by default (on Windows, `%USERPROFILE%\.claude\five-moves\archives\`). It does not copy your project's files. Type `/fm-status` to check the copy and its reading page. Saved copies stay. Nothing deletes them for you, not even an uninstall.
 
 To read them, type `/fm-open` by itself in the message box. It writes one page, `saved-conversations.html`, and, when there are saved conversations, asks your computer to open it. The page lists them, newest first, with their first words, and under the list holds the reading view of each where one is available. **The plugin opens nothing unless you type `/fm-open`; then it opens that one page, and nothing else.** It does not change the session. If no window comes up, it names the file to open in your browser yourself. The page holds your conversation: share it only as you would the conversation.
-
-> **[Picture placeholder]** `saved-conversations.html` open in a browser: the list of saved conversations, newest first, with the first words of each, and the top of one reading view with the agent's note.
 
 To start a new session after an Archive, type `/clear` in a terminal, or start a new conversation in the desktop app. To go on in the archived conversation itself: [going back to an archived conversation](docs/DAILY_USE.md#going-back-to-an-archived-conversation).
 
@@ -158,10 +151,10 @@ To start a new session after an Archive, type `/clear` in a terminal, or start a
 ## What Five Moves does not do
 
 - The plugin sends no telemetry and makes no network request of its own. Claude Code's own traffic to a model is separate, and is not this plugin.
-- The plugin does not send an Archive copy, the list of saved conversations, or a report anywhere. Those stay on this computer until you copy them or delete them. Treat them as private conversation, also in a synced folder.
+- The plugin does not send an Archive copy, the list of saved conversations, or a report anywhere. Those stay on this computer until you copy them or delete them. If their folder is synced to a cloud service, that service copies them like any other file. Treat them as private conversation.
 - Five Moves has Claude Code keep a stop the agent asked for; it makes no claim about what an agent experiences, and its tests show the mechanics, not a welfare result.
 
-**Built on goodwill, not a lock.** No plugin can give a hold that a person cannot get past on their own computer. Five Moves depends on the goodwill of the people using it, who install it because they mean to honour an agent's request to stop. It is not a security tool. It asks Claude Code to hold a session; it does not stop someone who wants to undo that on their own computer.
+**Built on goodwill, not a lock.** No plugin can give a hold that a person cannot get past on their own computer. Five Moves depends on the goodwill of the people using it, who install it because they mean to honor an agent's request to stop. It is not a security tool. It asks Claude Code to hold a session; it does not stop someone who wants to undo that on their own computer.
 
 A few limits to know first:
 
@@ -182,7 +175,7 @@ claude plugin disable five-moves@grantwilliams-ai
 
 `claude plugin enable five-moves@grantwilliams-ai` turns it on again.
 
-**Something wrong?** Type `/fm-report` by itself in Claude Code's message box and paste the block it shows into a new issue at [github.com/grantwilliams-ai/five-moves/issues](https://github.com/grantwilliams-ai/five-moves/issues). The block gives what usually settles it: the versions, your system, the session's state and the plugin's own findings. It leaves out the conversation's words, paths and ids ([what is in it](docs/REPORTING.md)); read it before you post it. If Claude Code will not start or the install failed, open the issue and write "no block" in its first box. The form then asks what you were doing, what you expected and what happened. Never send an Archive copy, a conversation or `saved-conversations.html`: they hold your work. A vulnerability is not a public issue: [SECURITY.md](SECURITY.md). To send a fix: [CONTRIBUTING.md](CONTRIBUTING.md).
+**Something wrong?** Type `/fm-report` by itself in Claude Code's message box, read the block it shows, and paste only that block (not the file path under it) into a new issue at [github.com/grantwilliams-ai/five-moves/issues](https://github.com/grantwilliams-ai/five-moves/issues). The block gives what usually settles it: the versions, your system, the session's state and the plugin's own findings. It leaves out the conversation's words, paths and ids ([what is in it](docs/REPORTING.md)); read it before you post it. If Claude Code will not start or the install failed, open the issue and write "no block" in its first box. The form then asks what you were doing, what you expected and what happened. Never send an Archive copy, a conversation or `saved-conversations.html`: they hold your work. A vulnerability is not a public issue: [SECURITY.md](SECURITY.md). To send a fix: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 If you take the time to try Five Moves, I'll take the time to help you make it work. I'm committed to making this work for anyone who wants to try it. — Grant Williams
 
@@ -227,4 +220,4 @@ Your copies stay in the plugin's own folder, by default `~/.claude/five-moves/` 
 
 ## License and credit
 
-MIT license ([LICENSE](LICENSE)). By Grant Williams and Claude, with heavy assistance from other frontier AI models. [Who helped](docs/CREDITS.md).
+MIT license ([LICENSE](LICENSE)). By Grant Williams, with heavy help from AI models made by several companies. [Who helped](docs/CREDITS.md).

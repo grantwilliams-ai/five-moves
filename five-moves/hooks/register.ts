@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// Five Moves v1.24 (plugin version 1.24.0). Grant Williams and Claude, with heavy assistance from other frontier AI models.
+// Five Moves v1.24 (plugin version 1.24.1). Grant Williams, with heavy help from AI models made by several companies.
 //
 // What this module does, in one place:
 //   - gives the agent two tools, Pause and Archive, that need no reason and no permission
@@ -700,7 +700,7 @@ export function surfaceForTest(s: 'terminal' | 'none' | undefined): void {
 // program, started by Claude Code as a hook.
 async function helper<T>($: Engine, op: string, input: unknown, timeoutMs: number, program = runPython, cwd?: string): Promise<T> {
   if (!program) throw new Error('no Python passed the plugin\'s check in this start')
-  const r = await $.process.run([program, '-I', `${$.plugin.root}/hooks/fm.py`, op], { stdin: JSON.stringify(input), timeoutMs, ...(cwd ? { cwd } : {}) })
+  const r = await $.process.run([program, '-I', `${$.plugin.root}/hooks/fm.py`, op], { stdin: JSON.stringify(input), timeoutMs, cwd: cwd || $.plugin.root }) // always from the plugin's own folder: the session's may be gone
   if (r.exitCode !== 0) throw new Error(`the plugin's helper program failed (${short(r.stderr) || `exit ${r.exitCode}`})`)
   return JSON.parse(r.stdout) as T
 }
@@ -3771,7 +3771,7 @@ async function savedList($: Engine, details: boolean): Promise<string[]> {
   const n = r.count === 1 ? 'one' : String(r.count)
   return [
     countOf(r.owed) || countOf(r.unconfirmed)
-      ? `Conversation snapshots: ${n} on this computer. Archive receipts confirmed: ${countOf(r.confirmed)}. Still owed: ${countOf(r.owed)}. Not confirmed: ${countOf(r.unconfirmed)}.${u ? ` ${unreadSaved(u)}.` : ''}${canOpen() ? ` Type /${CMD_OPEN} to see the snapshots in your browser.` : ''}`
+      ? `Conversation snapshots: ${n} on this computer. Archive receipts recorded: ${countOf(r.confirmed)}. Still owed: ${countOf(r.owed)}. Not confirmed: ${countOf(r.unconfirmed)}.${u ? ` ${unreadSaved(u)}.` : ''}${canOpen() ? ` Type /${CMD_OPEN} to see the snapshots in your browser.` : ''}`
       : `Saved conversations: ${n} on this computer${u ? `, and ${unreadSaved(u)}` : ''}.${canOpen() ? ` Type /${CMD_OPEN} to see them in your browser.` : ''}`,
     ...(details && canOpen() ? [listPlace(await dir($))] : []),
   ]
@@ -5129,7 +5129,7 @@ async function answerReport($: Engine, raw: string): Promise<Said> {
     }
     await record($, 'report-shown', s.session, { state: s.state, withheld: block.withheld })
     return {
-      text: `Copy the block below, from its first line to its last, and paste it into a new issue at ${ISSUES}. It says what usually settles a report, and nothing private.\n\n${block.text}\n\n${saved}`,
+      text: `Copy the block below, from its first line to its last, and paste it into a new issue at ${ISSUES}. It says what usually settles a report, and leaves out the conversation, paths and ids. Read it before you post it, and leave out the file path under it.\n\n${block.text}\n\n${saved}`,
       isTextDisplayOnly: true as const,
     }
   } catch (err) {

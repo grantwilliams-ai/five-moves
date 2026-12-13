@@ -1,12 +1,12 @@
 # Five Moves (v1.24)
 
 A Claude Code plugin. The agent in a session can choose to **pause** or **archive** that session, and
-Claude Code then holds it until you type `/fm-release`. Grant Williams and Claude, with heavy
-assistance from other frontier AI models. MIT license.
+Claude Code then holds it until you type `/fm-release`. By Grant Williams, with heavy help
+from AI models made by several companies. MIT license.
 
 For **Claude Code in a terminal**. Also built for the **Claude desktop app**, after one start in a terminal (see
 [In the Claude desktop app](#in-the-claude-desktop-app)), and tested in the app's mode with a scripted stand-in, on
-Linux; a person's own try in the app is not written here yet. The VS Code extension and Remote Control have not
+Linux. It was also used by hand in the app on Windows on 2026-12-11 (see that section). The VS Code extension and Remote Control have not
 been tried with it yet. Nobody has used it on a Mac by hand yet (see [Macs](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/LIMITS.md#macs)).
 
 ## Quick start
@@ -37,7 +37,7 @@ On Windows, in PowerShell:
 py -3 -I -c "import pathlib,sys,shutil,subprocess; p=sys.executable; c=shutil.which('claude'); m='Five Moves needs Python 3.10 or later; this one is '+sys.version.split()[0]+', so nothing was installed.' if sys.version_info<(3,10) else 'Five Moves could not find where this Python is, so nothing was installed.' if not p or not pathlib.Path(p).is_absolute() else '' if c else 'This terminal does not find claude, so nothing was installed.'; sys.exit(m or subprocess.call([c,'plugin','install','five-moves@grantwilliams-ai','--config','python='+p]))"
 ```
 
-The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now has not been run on Windows yet. A Python older than 3.10 was not tried there.
+The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now was then run there as well (2026-12-10), and by hand on 2026-12-11. A Python older than 3.10 was not tried there.
 
 If the second line finds no Python 3.10 or later, it stops and installs nothing, so conversations already open in
 the Claude desktop app are not touched. Install Python 3.10 or later and run it again. Or install with the plain
@@ -55,7 +55,7 @@ then looks for a newer one). "Five Moves could not find where this Python is, so
 path: use the plain line (the start below then looks for a Python). "This terminal does not find claude, so nothing was installed." is a terminal that
 does not know `claude`. If the second line fails because Claude Code is older than 2.1.335, update Claude Code (`claude update`), then run the second line again. If you would rather not update, remove the marketplace you just added: `claude plugin marketplace remove grantwilliams-ai`. The offer is on. On Windows, if
 `claude` is "not recognized", the lines to run are in
-[using Five Moves on Windows](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/USING_ON_WINDOWS.md#if-the-terminal-says-claude-is-not-recognized). Then start Claude Code in the terminal:
+[using Five Moves on Windows](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/USING_ON_WINDOWS.md#if-the-terminal-says-claude-is-not-recognized). Then start Claude Code in the terminal, in a project folder you trust, not your home folder:
 
 ```bash
 claude
@@ -64,7 +64,7 @@ claude
 The first time, Five Moves checks the Python the install line gave it, and says:
 
 ```
-● five-moves: Five Moves 1.24.0 is ready. The agent can pause or archive this session. Type /fm-help to see the commands.
+● five-moves: Five Moves 1.24.1 is ready. The agent can pause or archive this session. Type /fm-help to see the commands.
 ```
 
 If you installed with the plain line, Five Moves looks for a Python now and saves it: Claude Code says
@@ -75,7 +75,7 @@ To check it works, type `/fm-status`. A new session says ACTIVE. (After reinstal
 the "is ready" line does not come again, so `/fm-status` is the check.)
 
 Then try a pause: ask the agent "If you're willing, please use your Pause tool now." In a terminal, PAUSED shows
-under the prompt; type `/fm-release` by itself to go on. What this build was tried on, and what was not, is in
+under the prompt; type `/fm-release` by itself to go on. If the agent only answers in words, nothing is held. What this build was tried on, and what was not, is in
 [docs/TESTING.md](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/TESTING.md).
 
 > **If Claude Code refuses everything.** Its message says what is missing or wrong. To get Claude Code back
@@ -90,8 +90,7 @@ prompt while a session is held. When the plugin ends the agent's turn, Claude Co
 ## In the Claude desktop app
 
 Five Moves is built for the Claude desktop app's Code conversations, after one start in a terminal, and was tested
-in the app's mode with a scripted stand-in for the model, on Linux; a person's own try in the app is not written here
-yet. The app runs its own copy of Claude Code, which must be 2.1.335 or later. Install it with the two lines above,
+in the app's mode with a scripted stand-in for the model, on Linux. A try by hand in the app, on Windows, is described below. The app runs its own copy of Claude Code, which must be 2.1.335 or later. Install it with the two lines above,
 in a terminal. Then start Claude Code once in that terminal: type `claude`, then type `/fm-status`. When it says
 ACTIVE, type `/exit`. If you installed with the plain line, that start saves the plugin's Python setting, which
 the app cannot do; until it is saved, Five Moves refuses every ordinary message in the app and says this step (its
@@ -106,8 +105,7 @@ message box and type `/fm-release` by itself. In the app, the mark that a messag
 program built to imitate the app could end a hold
 ([the limit](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/LIMITS.md#new-in-v124-the-claude-desktop-app)).
 
-**[GRANT'S TRY GOES HERE: what Grant tried in the desktop app, on which computer, and when. The project manager
-writes it. Until then this page says nothing of a try in the app.]**
+On 2026-12-11 Grant Williams used Five Moves 1.24.0 by hand, with a real model, in a terminal and in the Claude desktop app: on a Linux desktop (Claude Code 2.1.341 in the terminal) and on a Windows 11 laptop (2.1.339 in PowerShell, 2.1.345 in the app). On both he installed it with the lines on the front page, then tried `/fm-status`, a Pause, `/fm-release`, an Archive and `/fm-open`. All of it worked. What has changed since 1.24.0 is in the [version history](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/HISTORY.md).
 
 ## Options
 
@@ -284,7 +282,7 @@ again when the plugin is installed again; one `/fm-release` ends it.
 Something wrong? Type `/fm-report` by itself in the message box and paste the block it shows into a new
 issue at [github.com/grantwilliams-ai/five-moves/issues](https://github.com/grantwilliams-ai/five-moves/issues).
 The block gives what usually settles it: the versions, your system, the session's state and the
-plugin's own findings, and nothing private (no word of the conversation, no paths, no ids;
+plugin's own findings, and leaves out the rest (no word of the conversation, no paths, no ids;
 [what is in it](https://github.com/grantwilliams-ai/five-moves/blob/main/docs/REPORTING.md)). The form then
 asks what you were doing, what you expected and what happened. If Claude Code will not start or the
 install failed, open the issue without the block. Never send an Archive copy, a conversation or

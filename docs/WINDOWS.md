@@ -1,6 +1,6 @@
 # Running the kit on Windows
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 This page is for people who test the plugin. To install and use Five Moves on Windows, see
 [USING_ON_WINDOWS.md](USING_ON_WINDOWS.md). The log of past Windows runs is kept apart, in

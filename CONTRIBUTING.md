@@ -1,6 +1,6 @@
 # Contributing
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 Be decent. A short note is enough. The plugin's icon is drawn by `five-moves/.claude-plugin/make_icon.py`. You do not need to run it.
 

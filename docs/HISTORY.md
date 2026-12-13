@@ -1,10 +1,39 @@
 # Five Moves: version history
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
-The current release is 1.24.0. The sections for v1.24, v1.23 and v1.22 are the record of those versions. Everything below the v1.22 section is a record of older pages, kept as they were, including pages that said the project was not released.
+The current release is 1.24.1. The sections for v1.24, v1.23 and v1.22 are the record of those versions. Everything below the v1.22 section is a record of older pages, kept as they were, including pages that said the project was not released.
 
 Everything that was said version by version on the pages up to v1.21 is kept here, as it was, so that nothing of the record is lost. The newest is at the top. Where an older page spoke of Windows in the present, it now says when that was true: v1.22 ran on Windows on 2026-12-05 (see `WINDOWS_RUNS.md`, the log of those runs, not the current kit guide). Records that were kept outside the repository are not named here; what they showed is said where they were cited.
+
+## 1.24.1 (2026-12-12): the first public release
+
+The build is 1.24.0 as it was tested and used by hand on 2026-12-10 and 11, with these changes. Most are changes of
+words; three are repairs:
+
+- The pages: the front page says before the install lines that Five Moves is turned on for every project on the
+  computer and that Archive copies stay after an uninstall; the pause try says to go on only when `/fm-status` says
+  PAUSED; an Archive is told apart from the Claude app's own "Archived" list; the app's "no command found" at
+  `/fm-status` is named; the sentences that said the Windows install line had not been run are brought up to date;
+  Grant's hand tries of 2026-12-11 are written in; the unfinished picture and recording notes are gone.
+- The list of saved conversations and `/fm-status` say "Archive receipt recorded" where they said "confirmed": the
+  list reads what was recorded at the Archive and does not check the copy again.
+- `/fm-report` no longer says the block holds "nothing private"; it says what is left out, to read it first, and to
+  leave out the file path shown under it.
+- The credit line is "By Grant Williams, with heavy help from AI models made by several companies."
+- A new version number, so that `claude plugin update` fetches this build.
+- One repair, from Gemini 4 Neon's read of 2026-12-12: when Claude Code's settings folder is reached through a
+  link, the list of saved conversations called a good Archive copy "not confirmed". It now compares the two
+  places as the same folder (`fm.py`, with a test of its own).
+- Two repairs from Gemini 4 Neon's second read of 2026-12-12. After Claude Code removes its own conversation file
+  (it cleans up after about 30 days), the list of saved conversations and `/fm-status` called a whole Archive copy
+  "not confirmed"; a copy that the plugin's own re-read found whole now counts as recorded (`fm.py`). And the
+  plugin's helper program is now always started from the plugin's own folder: started from a session's working
+  folder that had since been deleted, it could not run, and a Pause was not saved to disk (`register.ts`).
+- The kit's offline tests say NOT RUN on a Node too old for them, where they gave an error.
+- The kit: Claude Code 2.1.346 asks for a session's title more than once, with a line of its own before the
+  text. Three checks (T5, T7, T9) counted that as something sent; they now allow a title request that carries the
+  person's earlier prompt alone, and T33's control reads the new form.
 
 ## v1.24 (2026-12-08): 1.24.0, six changes of words and `/fm-help`
 

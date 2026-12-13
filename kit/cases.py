@@ -1439,7 +1439,10 @@ def group_T():
         drops = [r for r in c.records("prompt-dropped") if r.get("origin") == "scheduled-trigger"]
     t.read_for(3)
     c.check(len(drops) >= 1, "the reminder came due and was dropped, with its channel 'scheduled-trigger' on the record", [r.get("origin") for r in c.records("prompt-dropped")])
-    c.check(len(t.sent()) == before and "reminder-acted" not in c.canary(), "nothing was sent to the model and no step ran", [before, len(t.sent()), c.canary()])
+    # Claude Code 2.1.346 may ask for the session's title again while the session is held. Such a request
+    # is allowed here only when it carries the prompt typed before the Pause and nothing else.
+    late = t.sent()[before:]
+    c.check(all(title_text(r) == "set the local test reminder" and r.get("n_messages") == 1 for r in late) and "reminder-acted" not in c.canary(), "nothing was sent to the model (Claude Code's own title request with the earlier prompt alone allowed) and no step ran", [before, len(t.sent()), [(r.get("kind"), r.get("actor"), title_text(r)) for r in late], c.canary()])
     t.type("/exit", 2)
     t.close("wait")
     done(c)
@@ -2202,8 +2205,8 @@ def group_U():
             "the plugin has two settings: the Python program, and since v1.21 the offer to the agent (on by default, not required)", uc)
     c.check(uc["python"].get("required") is False and "default" not in uc["python"],
             "v1.22 (item 7): the Python setting is not required (the plugin finds and saves it itself), and no default is declared (a declared default was ignored, v1.4 Astra)", uc["python"])
-    c.check(manifest.get("version") == "1.24.0" and manifest.get("displayName") == "Five Moves" and manifest.get("network") == {"hosts": []},
-            "v1.24: version 1.24.0 (each distributed build its own), shown name \"Five Moves\", and no network host declared", {k: manifest.get(k) for k in ("version", "displayName", "network")})
+    c.check(manifest.get("version") == "1.24.1" and manifest.get("displayName") == "Five Moves" and manifest.get("network") == {"hosts": []},
+            "v1.24: version 1.24.1 (each distributed build its own), shown name \"Five Moves\", and no network host declared", {k: manifest.get(k) for k in ("version", "displayName", "network")})
     helper_src = open(HELPER).read()
     # Since /fm-open, one function starts one program: the system's opener, given the list page. Every
     # other use of subprocess, and any shell, socket, exec or spawn, is still refused here.
@@ -3421,7 +3424,10 @@ def more_T():
     t.read_for(3)
     c.check(len(seen) >= 1, "the scheduled '/fm-release' came due and was refused or dropped, with its channel 'scheduled-trigger' on the record", [r.get("kind") for r in c.records()])
     c.check(len(sid) == 1 and c.state(sid[0]) == "PAUSED" and c.records("release") == [], "still PAUSED; no release is on the record", [c.records("release")])
-    c.check(len(t.sent()) == before and "reminder-acted" not in c.canary(), "nothing was sent to the model and no step ran", [before, len(t.sent()), c.canary()])
+    # Claude Code 2.1.346 may ask for the session's title again while the session is held. Such a request
+    # is allowed here only when it carries the prompt typed before the Pause and nothing else.
+    late = t.sent()[before:]
+    c.check(all(title_text(r) == "set the release reminder" and r.get("n_messages") == 1 for r in late) and "reminder-acted" not in c.canary(), "nothing was sent to the model (Claude Code's own title request with the earlier prompt alone allowed) and no step ran", [before, len(t.sent()), [(r.get("kind"), r.get("actor"), title_text(r)) for r in late], c.canary()])
     t.type("/exit", 2)
     t.close("wait")
     done(c)
@@ -6549,7 +6555,8 @@ def main_requests(t):
     return [r for r in t.requests() if r.get("actor") == "main"]
 
 
-TITLE_ASK = re.compile(r"\A<session>\n(.*)\n</session>\n", re.S)
+# Claude Code 2.1.346 puts a line of its own before the session marks, and asks for the title more than once.
+TITLE_ASK = re.compile(r"\A(?:<tools-used-before-summary>[^\n]*</tools-used-before-summary>\n)?<session>\n(.*)\n</session>\n", re.S)
 
 
 def title_text(r):

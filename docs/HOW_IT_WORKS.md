@@ -1,6 +1,6 @@
 # How Five Moves works
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 This page is the long account. The front page (`../README.md`) says what it is and how to install it.
 
@@ -218,6 +218,10 @@ a refusal never names a command that does not exist (G23, G23b).
 is not cut off. In the kit the stand-in counts everything Claude Code sends it: every POST (agent steps, side
 requests such as titles, token counts, anything else), every GET and every HEAD. A blocked launch must show
 none.
+
+One thing Claude Code sends by itself: since 2.1.346 it asks for the session's title more than once, and one of
+those side requests can go out while a session is held. It carries what the person typed before the hold and
+nothing else: no step of the agent, and nothing the plugin dropped (kit T5, T9, T33).
 
 **The agent's own tool call, refused during its Pause or Archive,** is told to the agent. The words start with the person's first sentence: the call was refused and did not run, and only the person can end it by typing `/fm-release` by itself. They end "until then every other tool call is refused the same way. Claude Code's own EndConversation still works." While the session is paused by the agent's own Pause, the first of those sentences adds ", except an Archive called in the same message as the Pause", and the Pause tool's description and its receipt say the same: such an Archive still takes effect, and the session ends ARCHIVED (kit A4). A hold found as a line, a hold released in another session, and a Pause or Archive called again while held get the agent's own words too. The line hold keeps "the plugin cannot tell the two apart". The Archive receipt says "The person can type /clear for a new session, or reopen this one by typing /fm-release by itself in the message box." The runner's prefix match still holds. The person's own screens are the ones on the plugin's page.
 

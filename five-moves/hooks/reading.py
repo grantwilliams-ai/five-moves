@@ -1502,7 +1502,7 @@ def _catalog_row(group, copies, states, offer, length=b""):
         return f'{html(note)} Saved files in <bdi>{html(os.fspath(copy.folder))}</bdi>.'
 
     first_words = group.first_words
-    receipt = {"owed": "An Archive copy is still owed.", "confirmed": "Archive receipt confirmed."}.get(group.receipt, "Archive receipt not confirmed.")
+    receipt = {"owed": "An Archive copy is still owed.", "confirmed": "Archive receipt recorded."}.get(group.receipt, "Archive receipt not confirmed.")
     shown = html(first_words) if first_words else '<span class="muted">(no words of the person’s at its start)</span>'
     attention = "" if states[0] in GOOD_STATES else " attention"
     row = [f'<li><p class="when">{html(_copy_stamp(copies[0].at))}</p>',

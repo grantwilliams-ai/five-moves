@@ -1,6 +1,6 @@
 # Five Moves: the runner for a supervised test with a real model
 
-Grant Williams and Claude, with heavy assistance from other frontier AI models. Built for prototype v1.19 from the
+Grant Williams, with heavy help from AI models made by several companies. Built for prototype v1.19 from the
 project's plan for a test with a real model (not in this repository), updated for v1.20, v1.21,
 v1.22 (Claude Code 2.1.336, the plugin's words; see `HISTORY.md`) and v1.23 (the revised scoring, then
 its eighth pass of 2026-12-08, after three outside reads of the real-model round).

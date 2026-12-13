@@ -3585,7 +3585,17 @@ def archive_receipt(root, session_id, folders):
         receipts.update(good["holds"])
     if any(owed not in receipts for owed in state.get("copyOwed", [])):
         return "owed"
-    if kind == "saved" and good and receipts and os.path.normpath(good["dest"]) in folders:
+    try:
+        # The record names its copy as the mod wrote it, the list by the folder as it was given now: the same
+        # folder by another spelling (through a link, or in other letter case on Windows) is the same folder.
+        # A checked copy whose original has since gone (Claude Code removes its own old conversation files) and which
+        # was then read again by itself and found whole is "kept", not "saved": it still holds its receipt.
+        again = _readable_of(st)
+        whole = kind == "saved" or (kind == "kept" and again is not None and again.get("intact") is True)
+        listed = whole and good and receipts and any(same_path(good["dest"], f) for f in folders)
+    except (OSError, ValueError):
+        listed = False
+    if listed:
         return "confirmed"
     return "unconfirmed"
 

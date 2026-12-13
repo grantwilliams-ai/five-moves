@@ -1,6 +1,6 @@
 # Using Five Moves on Windows
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 This page is for using the plugin on Windows. People who test the plugin use another page,
 [WINDOWS.md](WINDOWS.md). That page is not part of installing.
@@ -29,7 +29,7 @@ and choose Copy. On Windows Terminal, Ctrl+C copies only when text is already hi
   default options work; Python does not need to be on your PATH. The front page's install line for Windows starts
   the `py` launcher's newest Python 3 (python.org's installer and the install manager put `py` in), which checks
   that it is 3.10 or later and then installs Five Moves with itself as the Python setting.
-  The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now has not been run on Windows yet. A Python older than 3.10 was not tried there.
+  The Windows line, before its check that Python gives its full path was added, was run on the project's Windows 11 laptop (Windows PowerShell 5.1, Claude Code 2.1.341): with `py`; without `py`, where nothing was installed; with a Python whose path has a space; and with `claude` as a `.cmd` file in a folder with a space. The line as it is now was then run there as well (2026-12-10), and by hand on 2026-12-11. A Python older than 3.10 was not tried there.
   If PowerShell says `py` is not recognized, or the line says the Python is too old, nothing is installed:
   install Python 3.10 or later and run the line again in a new terminal window, or install with the plain line,
   `claude plugin install five-moves@grantwilliams-ai`. After the plain line the first start in the terminal looks for Python:

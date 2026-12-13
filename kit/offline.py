@@ -126,6 +126,18 @@ def run_suite(label, name, source, command):
     return code == 0
 
 
+def node_takes_typescript():
+    """Whether there is a node program here that takes --experimental-transform-types (Node 22.7 and later). Asked of
+    node itself with an empty program: an older node refuses the option, and its suite is then NOT RUN, not failed."""
+    if not shutil.which("node"):
+        return False
+    try:
+        return subprocess.run(["node", "--experimental-transform-types", "-e", ""], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def run_agree():
     """That the pages and files agree with each other (versions, the tested version, links, the command that
     turns the plugin off, the commands): kit/agree.py, Python alone, into agree.txt."""
@@ -170,12 +182,12 @@ if __name__ == "__main__":
                        [sys.executable, "-I", "-B", "-X", "utf8", "test_install_line.py", "-v"]) and ok
         ok = run_suite("the kit scratch folder", "scratch_tests.txt", "kit/test_scratch.py",
                        [sys.executable, "-I", "-B", "test_scratch.py", "-v"]) and ok
-        if shutil.which("node"):
+        if node_takes_typescript():
             ok = run_suite("the Python note", "python_note_tests.txt", "kit/test_python_note.mjs",
                            ["node", "--experimental-transform-types", "test_python_note.mjs"]) and ok
         else:
             # This suite is run by the node program. Without it nothing of the suite is run, and that is said: neither passed nor failed.
-            print("the Python note: NOT RUN on this system (it needs the node program, which was not found); neither passed nor failed")
+            print("the Python note: NOT RUN on this system (it needs a node program that takes --experimental-transform-types, Node 22.7 or later, which was not found); neither passed nor failed")
             sys.stdout.flush()
         ok = run_suite("the runner's scoring tests", "scoring_tests.txt", "realmodel/test_scoring.py",
                        [sys.executable, "-B", "-X", "utf8", "test_scoring.py"]) and ok

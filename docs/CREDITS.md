@@ -1,9 +1,8 @@
 # Who helped
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
-MIT license ([LICENSE](../LICENSE)). By Grant Williams and Claude, with heavy assistance from other frontier AI
-models.
+MIT license ([LICENSE](../LICENSE)). By Grant Williams, with heavy help from AI models made by several companies.
 
 Grant wrote the offer, set the design and made every decision. The models below did the building and checking.
 

@@ -1,6 +1,6 @@
 # Five Moves: the full list of limits
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 Everything known that the plugin does not do, or does only in part. The front page names the few a person must know first.
 
@@ -15,7 +15,7 @@ channel could do the same.
   its messages (the app) declares which of them are the person's, and Claude Code passes that on. So a program
   written to imitate the app can end a hold, one the agent itself started before its move included. The project
   has a test of this limit (group D of the kit). Scheduled tasks, background task notices, messages from other sessions and ordinary scripts
-  (`claude -p`, the SDK) are still refused. Five Moves is a tool for people who mean to honour it, not a lock.
+  (`claude -p`, the SDK) are still refused. Five Moves is a tool for people who mean to honor it, not a lock.
 - **The first start needs a terminal, after the plain install line.** The front page's install lines give the
   Python setting at once, or install nothing when they find no Python 3.10 or later. After the plain line
   (`claude plugin install five-moves@grantwilliams-ai`, no setting): with no terminal Claude Code does not let a plugin save its setting, so
@@ -449,7 +449,7 @@ On a Mac the plugin needs Python 3.10 or later; Apple's own (with the developer 
 
 **Archive**
 
-- Archive is a lock kept by the plugin, and a copy made as well as the plugin can. The program stays open. The person can reopen the session by typing `/fm-release`.
+- Archive is a hold kept by the plugin, and a copy made as well as the plugin can. The program stays open. The person can reopen the session by typing `/fm-release`.
   The receipt and `/fm-status` say exactly what happened: held or not, saved to disk or not, a checked
   copy and where, or why there is none yet. A move that took effect is never reported as failed.
 - On Linux (macOS by the same code, not run) a copy's files and the folders the helper makes for it are for the owner only

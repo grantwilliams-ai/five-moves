@@ -1,6 +1,6 @@
 # Daily use
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 What you see when the agent pauses or archives, how to copy and clear the message box, the desktop app, and
 how to go back to an archived conversation. Installing, the commands and removing the plugin are on
@@ -52,7 +52,8 @@ The commands are the same as in a terminal. Where Claude Code does not run a typ
 conversation's first message can arrive before Five Moves has made its commands), Five Moves answers it itself.
 In a terminal it does not: there such text is an ordinary message, as before. Claude Code's box for the
 message says "Five Moves answered /fm-status. Nothing was sent to the agent.", and the answer is Five Moves'
-own line. To end a hold in the app, clear the message box and type `/fm-release` by itself.
+own line. As you type a Five Moves command, the app's command list may say "no command found"; send it anyway, it
+works. To end a hold in the app, clear the message box and type `/fm-release` by itself.
 
 In the app, the mark that a message is yours is set by the app, not by a keyboard: a program built to imitate
 the app could end a hold ([the limit](LIMITS.md#new-in-v124-the-claude-desktop-app)).
@@ -89,6 +90,10 @@ start again with `claude`. To go on in the archived conversation itself:
    list, but no PAUSED or ARCHIVED line appears under the prompt until you type `/fm-status` or send a
    message. A message sent while it is held is dropped. Type `/fm-status` first.
 3. Clear the message box if Claude Code put old text back in it, and type `/fm-release` by itself.
+
+Before you reopen an archived conversation, type `/fm-status` and see that its copy is saved. If it says the copy
+is NOT saved and you reopen anyway, a copy made later holds the conversation as it is then, with what came after
+the Archive in it. To keep later work apart from the Archive, start a new conversation instead.
 4. Wait for ACTIVE, then send your message.
 
 ## The commands, typed

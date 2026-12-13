@@ -1,6 +1,6 @@
 # Testing Five Moves
 
-Five Moves, v1.24. Grant Williams and Claude, with heavy assistance from other frontier AI models.
+Five Moves, v1.24. Grant Williams, with heavy help from AI models made by several companies.
 
 Everything here runs against a scripted stand-in for the model on `127.0.0.1`: no account, no key,
 no real model. Every launch gets an empty Claude Code config folder and home of its own, so nothing of
@@ -336,8 +336,30 @@ one test of the reading suite (the Archive receipt arriving after the first copy
 first pass there they stopped with an error for want of node; the kit now says NOT RUN instead (commit `d18c6c8`,
 the kit only). The plugin's own files are the same in `8b71005`, `77eb14e` and `d18c6c8`.
 
-**[WHOLE-KIT RESULTS GO HERE: the project manager's whole-kit runs of this build on 2.1.337, 2.1.336 and
-2.1.335. Until they are written in, this page does not say the whole kit ran on this build.]**
+The whole kit was not run on this build on 2.1.337, 2.1.336 or 2.1.335. What ran on those versions is in the
+dated entries above, each for the build of its day.
+
+**By hand (2026-12-11).** On 2026-12-11 Grant Williams used Five Moves 1.24.0 by hand, with a real model, in a terminal and in the Claude desktop app: on a Linux desktop (Claude Code 2.1.341 in the terminal) and on a Windows 11 laptop (2.1.339 in PowerShell, 2.1.345 in the app). On both he installed it with the lines on the front page, then tried `/fm-status`, a Pause, `/fm-release`, an Archive and `/fm-open`. All of it worked. His two tries on
+the Linux desktop were made with Five Moves installed for one folder only (local scope), on a computer that had
+an earlier build before; the Windows tries followed an uninstall that keeps the plugin's saved settings. So these
+are not tries on a computer that never had Five Moves.
+
+**1.24.1 (2026-12-12).** The whole kit ran on the 1.24.1 build (commit `c169c05`) with the scripted stand-in, on
+the project's own computers.
+
+- Linux, Claude Code 2.1.346 and again 2.1.341: 270 cases each, 250 passed, 19 confirmed a known limit, 1 not
+  run (U18, for Windows only), 0 failed; 2071 of 2071 checks held both times.
+- On the Windows 11 computer, Claude Code 2.1.341, with Python 3.13 and again with Python 3.10: 270 cases each,
+  242 passed, 16 known limits, 12 not run on that system, 0 failed; 1967 of 1967 checks held both times.
+- Beside each run: the offline tests 877 of 877, the reading suite 55 of 55 (two new), the scoring tests 48 of
+  48, the pages-agree check and both validations. On Linux the dry run's rows all ran to their end with every
+  check held.
+- An earlier run the same day, of this build before its last two repairs (commit `c3eaa93`), was clean on
+  Linux with 2.1.341 and on Windows, and on Linux with 2.1.346 missed one check each in T7 and T9 (T5 too in two
+  more runs of group T). The cause was in the kit. Claude Code 2.1.346 asks for a session's title more than once
+  and writes the request in a new form, and the checks counted such a request as something sent. In every run
+  the plugin dropped the message it had to drop, and the extra request carried the prompt typed before the Pause
+  and nothing else. The three checks now allow that request alone.
 
 **What the front page said, moved here on 2026-12-09.** The front page carried this paragraph, written at the first pass
 (2026-12-08), until it was shortened. It is kept here as it was, with only its links changed to point within this folder ("He installed it from this

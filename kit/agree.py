@@ -211,10 +211,10 @@ def main():
     # Sixth pass H2 (Astra 2): where the testing page's "This build" names a Windows run, no page says this build
     # has not run on Windows.
     build = text("docs/TESTING.md").split("## This build", 1)[-1].split("\n## ", 1)[0]
-    if re.search(r"\nWindows \(", build):
-        for page in ("README.md", "docs/LIMITS.md"):
+    if re.search(r"\nWindows \(|On the Windows 11 laptop", build):
+        for page in ("README.md", "docs/LIMITS.md", "five-moves/README.md", "docs/USING_ON_WINDOWS.md"):
             flat = " ".join(text(page).split())
-            stale = re.findall(r"[^.]{0,60}(?:has not been run on Windows|it has not been run on Windows|has not run on Windows yet)[^.]{0,20}", flat)
+            stale = re.findall(r"[^.]{0,60}(?:has not been run on Windows|it has not been run on Windows|has not run on Windows yet|as it is now has not been run)[^.]{0,20}", flat)
             check(not stale, f"{page} does not say this build has not run on Windows (the testing page has its Windows run)", stale)
 
     # Sixth pass H1 (Astra 1): the front page's removal keeps the copies by default; the optional move goes to a new
@@ -264,7 +264,7 @@ def main():
     for page in pages:
         if os.path.isfile(os.path.join(ROOT, page)):
             t = text(page)
-            markers += [f"{page}:{t.count(chr(10), 0, m.start()) + 1}" for m in re.finditer(r"\[[^\[\]]*\bGO(?:ES)?\s+HERE\b[^\[\]]*\]", t)]
+            markers += [f"{page}:{t.count(chr(10), 0, m.start()) + 1}" for m in re.finditer(r"\[[^\[\]]*(?:\bGO(?:ES)?\s+HERE\b|\bplaceholder\b)[^\[\]]*\]", t)]
     check(not markers and not gaps, f"no page holds a GOES HERE or GO HERE marker in square brackets ({len(markers)} found)", markers + [f"not as listed: {p}" for p in gaps])
 
     held = sum(results)
