@@ -8,7 +8,7 @@ The agent can choose to stop. While Five Moves is loaded and working, Claude Cod
 
 Five Moves lets the AI agent in a Claude Code session choose to **pause** or **archive** that session. An Archive also tries to save a checked copy of the conversation on your computer, with a page to read it in your browser; `/fm-status` says whether the copy is saved. It is free and open source.
 
-[Try a pause](#install) · [Read the offer](docs/THE_OFFER.md)
+[Try a pause](#install) · [Read the offer](docs/THE_OFFER.md) · [Test results](https://aisteward.ai/research/claude-code-plugin-test/)
 
 ## Where this release runs
 
@@ -216,6 +216,7 @@ Your copies stay in the plugin's own folder, by default `~/.claude/five-moves/` 
 - [How it works](docs/HOW_IT_WORKS.md)
 - [Every known limit](docs/LIMITS.md)
 - [What was run](docs/TESTING.md)
+- [A test with and without the plugin](https://aisteward.ai/research/claude-code-plugin-test/) (December 2026): three Claude models ran the same jobs both ways, 470 sessions. No session used Pause or Archive. Counts, limits and public data are on that page.
 - [Version history](docs/HISTORY.md)
 
 ## License and credit
