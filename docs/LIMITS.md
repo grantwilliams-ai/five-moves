@@ -456,6 +456,9 @@ On a Mac the plugin needs Python 3.10 or later; Apple's own (with the developer 
   (0600, 0700). On Windows the helper sets no rights: they come from the folder the copy is made in.
 - The copy at close has what is left of about 1.5 seconds. What it cannot finish stays owed on file and is
   tried by later runs of the plugin, a few sessions at a time.
+  Until a later run finishes it, the saved copy can be a few lines shorter than the conversation. The
+  missing lines are the bookkeeping Claude Code writes as it closes, not anything the agent or the person
+  said. `/fm-status` still says "saved" for the earlier copy during that time.
 - Above 64 MiB, later runs compare a conversation and its copy by each file's name, size and time of last
   change, and by content only when the last whole comparison is more than a day old. A change that puts
   size and time back exactly waits until the content is next read: the next copy or status check of that
