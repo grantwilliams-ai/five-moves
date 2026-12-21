@@ -157,10 +157,11 @@ At every start the main part settles which Python this launch uses, by one rule,
    `/fm-status details`); a save that fails keeps the earlier note and says why, with one
    step. If the setting changed while the plugin was searching, the person's value is kept. When the
    setting no longer names the noted value, the note is retired: the value is then the person's. Claude
-   Code then loads the main part again with the option ("options changed — reloaded"); the same load has
-   already made the commands and the tools, so a save that no reload follows still leaves both. It leaves
-   the start's lines (such as the first-run line) to the load that follows the save, which runs at the same
-   time.
+   Code then reloads the main part with the saved option. Earlier versions could show
+   "options changed — reloaded". [Claude Code 2.1.347](https://github.com/anthropics/claude-code/releases/tag/v2.1.347)
+   stopped showing routine reload messages. The original load has already created the commands and tools,
+   so they remain available even if the reload never comes. It leaves announcements such as the first-run
+   line to the new load. Kit case T25 checks each reload in the plugin's `session-start` records.
 5. **A guard before the start.** The session's start always makes its own check, with the
    folder Claude Code gives it, whatever a guard did before it. A guard that comes before the start does not
    settle the load: with no setting it refuses that one event ("has not checked its Python in this start

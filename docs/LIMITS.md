@@ -193,11 +193,13 @@ channel could do the same.
   Code's own plugin cache (`plugins/cache/grantwilliams-ai/five-moves/1.23.0`), which is Claude Code's,
   not the plugin's. The plugin's option (`pluginConfigs`) is emptied by the uninstall.
 - **An update takes effect at the next start.** `claude plugin update` says "Restart to apply changes".
-  A plugin whose files change in place (loaded with `--plugin-dir`, or from a marketplace that is a
-  folder on the same computer) is loaded again at once by an open Claude Code ("five-moves: reloaded"):
-  the hold stays when the new load can see it: a saved state, or the move's call (and receipt) or a hold
-  line in the conversation. What the earlier load said is not said again (anything new
-  is), and the earlier load's proof file is removed (kit T25). A hold that lived only in memory (its state
+  When the files change in place (with `--plugin-dir` or a local marketplace), an open Claude Code
+  reloads the plugin right away. Earlier versions could show "five-moves: reloaded".
+  [Claude Code 2.1.347](https://github.com/anthropics/claude-code/releases/tag/v2.1.347) stopped
+  showing routine reload messages. Use `/fm-status` to check whether the session is held.
+  The hold stays if the new load finds the saved state, the move's call and receipt, or a hold line
+  in the conversation. Five Moves still shows new announcements, skips repeats and removes the
+  previous load's proof file (kit T25). A hold that lived only in memory (its state
   could not be saved) is gone with that memory; the move's call and receipt in the conversation hold the
   session again, once Claude Code has written them where the new load reads them. If neither is there
   yet, the new load cannot know of that hold.

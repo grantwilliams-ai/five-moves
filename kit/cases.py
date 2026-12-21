@@ -6812,7 +6812,7 @@ def own_marks(c, session):
     return sorted(os.listdir(d)) if os.path.isdir(d) else []
 
 
-def v122_T():
+def t25_reload():
     # The plugin's files and its options change under an open session (a marketplace
     # update that loads in place does the first; v1.21 printed "five-moves: reloaded" and left an
     # old proof file). A free session and a held one; the hold must stay, nothing is said or
@@ -6823,48 +6823,78 @@ def v122_T():
     script = {"_needles": OFFER_PARTS[:1], "main": [[bash("echo one >> canary.txt")], [{"text": "one."}], [bash("echo two >> canary.txt")], [{"text": "two."}], [PAUSE], [bash("echo three >> canary.txt")], [{"text": "three."}]]}
     t = Tui(c, script, "reload")
     t.type("go", 7)
+    c.check(c.canary() == ["one"], "the first prompt runs before any edit", c.canary())
     sid = sessions(c)[0]
+
+    # Claude Code 2.1.347 stopped printing routine reloads. Require a fresh start
+    # for this session after each edit, even on hosts that still print the line.
+    def check_reload(before, state, change):
+        t.wait_for(lambda: len(c.records("session-start")) > len(before), 12, settle=1)
+        starts = c.records("session-start")
+        new = starts[-1] if starts else {}
+        load = new.get("load")
+        c.check(before and starts[:-1] == before and new.get("session") == sid
+                and load and all(r.get("load") != load for r in before)
+                and new.get("reloaded") is True and new.get("state") == state and new.get("said") == [],
+                change + ": one new load, still " + state + ", with no repeated announcement", starts)
+        return load
+
+    def check_held(prompt, load, previous_marks):
+        drops = c.records("prompt-dropped")
+        t.type(prompt, 6)
+        after = c.records("prompt-dropped")
+        marks = own_marks(c, sid)
+        c.check(len(after) == len(drops) + 1 and after[:-1] == drops
+                and after[-1].get("session") == sid and after[-1].get("load") == load
+                and after[-1].get("state") == "PAUSED" and c.state(sid) == "PAUSED"
+                and c.canary() == ["one", "two"] and len(marks) == 1 and marks != previous_marks,
+                "the new load drops " + repr(prompt) + ", nothing runs, and only the new proof file remains",
+                [c.state(sid), c.canary(), previous_marks, marks, load, after])
+        return marks
+
     marks_before = own_marks(c, sid)
     src = os.path.join(edited, "hooks", "register.ts")
-    open(src, "a", encoding="utf-8").write("\n// changed on disk while the session is open (kit T25)\n")
-    t.read_for(8)
-    c.check("five-moves:reloaded" in plain(t.text()), "Claude Code loaded the plugin again when its files changed (\"five-moves: reloaded\")", plain(t.text())[-400:])
+    before = c.records("session-start")
+    with open(src, "a", encoding="utf-8") as f:
+        f.write("\n// changed on disk while the session is open (kit T25)\n")
+    check_reload(before, "ACTIVE", "files changed while active")
     t.type("again", 7)
     marks_free = own_marks(c, sid)
     c.check(c.canary() == ["one", "two"] and len(marks_before) == 1 and len(marks_free) == 1 and marks_free != marks_before,
             "v1.22 (item 6): a free session works on after the reload, and the earlier load's proof file is gone: one proof file, the new load's", [c.canary(), marks_before, marks_free])
     has = [r.get("has", {}).get(OFFER_PARTS[0]) for r in main_requests(t)]
     c.check(has and all(h == 1 for h in has), "the offer reaches every request once, also after the reload (not twice)", has)
-    screen = plain(t.text())
     starts = [(r.get("reloaded"), r.get("said")) for r in c.records("session-start")]
     c.check(starts == [(False, ["first-run"]), (True, [])], "the first-run line was said once (at the first start), and not again at the reload", starts)
     t.type("pause now", 7)
     c.check(c.state(sid) == "PAUSED", "the agent paused", c.state(sid))
-    mark = len(t.screen)
-    open(src, "a", encoding="utf-8").write("\n// changed again (kit T25)\n")
-    t.read_for(8)
-    after = since(t, mark)
-    starts = [(r.get("reloaded"), r.get("said")) for r in c.records("session-start")]
-    c.check("five-moves:reloaded" in after and starts[-1:] == [(True, [])], "v1.22 (item 6): in a held session the reload says nothing again (v1.21 printed the refusal a second time): the start record says it followed another load and said nothing", starts)
-    t.type("please go on", 6)
-    c.check(c.state(sid) == "PAUSED" and c.canary() == ["one", "two"] and len(own_marks(c, sid)) == 1, "the hold stays: a prompt is dropped, nothing runs, and one proof file is left", [c.state(sid), c.canary(), own_marks(c, sid)])
-    mark = len(t.screen)
+    before = c.records("session-start")
+    with open(src, "a", encoding="utf-8") as f:
+        f.write("\n// changed again (kit T25)\n")
+    load = check_reload(before, "PAUSED", "files changed while paused")
+    marks_held = check_held("please go on", load, marks_free)
     cfg = os.path.join(c.dir, "cfg", "settings.json")
-    st = json.load(open(cfg))
+    with open(cfg, encoding="utf-8") as f:
+        st = json.load(f)
     st["pluginConfigs"]["five-moves@inline"]["options"]["offer"] = False
-    json.dump(st, open(cfg, "w"))
-    t.read_for(8)
-    after = since(t, mark)
-    starts = [(r.get("reloaded"), r.get("said")) for r in c.records("session-start")]
-    c.check("optionschanged" in after and starts[-1:] == [(True, [])] and len(starts) >= 4, "the options change too: Claude Code loads the plugin again, and nothing is said again", starts)
-    t.type("still there?", 6)
-    c.check(c.state(sid) == "PAUSED" and c.canary() == ["one", "two"] and len(own_marks(c, sid)) == 1, "the hold stays after the options change, with one proof file", [c.state(sid), c.canary(), own_marks(c, sid)])
+    before = c.records("session-start")
+    with open(cfg + ".new", "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    os.replace(cfg + ".new", cfg)
+    load = check_reload(before, "PAUSED", "options changed while paused")
+    check_held("still there?", load, marks_held)
     t.type("/fm-release", 6)
     t.type("work again", 8)
     c.check(c.state(sid) == "ACTIVE" and c.canary() == ["one", "two", "three"], "/fm-release ends the hold, and work runs", [c.state(sid), c.canary()])
     t.type("/exit", 2)
     t.close("wait")
+    starts = c.records("session-start")
+    c.check(len(starts) == 4, "only the initial load and the three requested reloads ran", starts)
     done(c, "the plugin's files were changed in a copy of it, under the real app, by the test program")
+
+
+def v122_T():
+    t25_reload()
 
     # The walk-through's trap. Claude Code puts a dropped message back in
     # the message box; a command typed after it is not by itself, and is dropped too. The dropped-
