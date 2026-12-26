@@ -1,7 +1,7 @@
 > [!NOTE]
 > **There's a newer, simpler Five Moves, now in beta: [five-moves-beta](https://github.com/grantwilliams-ai/five-moves-beta).**
 >
-> Remove this version before you install it:
+> The beta needs Claude Code 2.1.353 or later. It has been tested on Windows and Linux, and not yet on a Mac. Remove this version before you install it:
 >
 > ```bash
 > claude plugin uninstall five-moves@grantwilliams-ai
