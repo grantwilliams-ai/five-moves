@@ -1,3 +1,14 @@
+> [!NOTE]
+> **There's a newer, simpler Five Moves, now in beta: [five-moves-beta](https://github.com/grantwilliams-ai/five-moves-beta).**
+>
+> Remove this version before you install it:
+>
+> ```bash
+> claude plugin uninstall five-moves@grantwilliams-ai
+> ```
+>
+> Clarify, Dissent, Decline and Archive are now called Ask, Disagree, Say no and End here. Pause is still Pause. This version stays available.
+
 <p align="center">
   <img src="five-moves/.claude-plugin/icon.png" width="76" height="76" alt="Five Moves icon">
 </p>
